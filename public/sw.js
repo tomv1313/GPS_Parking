@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baquia-estacionar-v1';
+const CACHE_NAME = 'baquia-estacionar-v2';
 const STATIC_ASSETS = ['/', '/manifest.webmanifest', '/icon.svg', '/data/feriados_ar.json', '/data/barrios_index.json'];
 
 self.addEventListener('install', (event) => {
@@ -19,7 +19,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never intercept range requests (.pmtiles), API time calls, or external Firebase/Auth calls
+  // Never intercept range requests (.pmtiles), API time calls, or external Firebase/Auth/map tile calls
   if (
     event.request.method !== 'GET' ||
     event.request.headers.has('range') ||
@@ -29,6 +29,49 @@ self.addEventListener('fetch', (event) => {
   ) {
     return;
   }
+
+  // Content-hashed Vite bundles (/assets/*): cache-first for instant loads and offline resilience
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then(
+        (cached) =>
+          cached ||
+          fetch(event.request).then((res) => {
+            if (res.ok && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});
+            }
+            return res;
+          }),
+      ),
+    );
+    return;
+  }
+
+  // Static JSON metadata & icons: stale-while-revalidate for fast startup in poor signal
+  if (
+    url.pathname.startsWith('/data/') ||
+    url.pathname === '/icon.svg' ||
+    url.pathname === '/manifest.webmanifest'
+  ) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        const net = fetch(event.request)
+          .then((res) => {
+            if (res.ok && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || net;
+      }),
+    );
+    return;
+  }
+
+  // Navigation / index.html: network-first with cache fallback
   event.respondWith(
     fetch(event.request)
       .then((res) => {
@@ -38,6 +81,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request)),
+      .catch(() => caches.match(event.request).then((c) => c || caches.match('/'))),
   );
 });

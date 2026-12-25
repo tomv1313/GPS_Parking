@@ -79,6 +79,16 @@ export async function syncOfficialClock(): Promise<ClockStatus> {
   return getClockStatus();
 }
 
+export async function syncOfficialClockIfStale(minIntervalMs = 5 * 60_000): Promise<ClockStatus> {
+  if (
+    currentStatus.source === 'server' &&
+    perfNow() - currentStatus.syncedAtPerfMs < minIntervalMs
+  ) {
+    return getClockStatus();
+  }
+  return syncOfficialClock();
+}
+
 export function syncFromGpsTimestamp(gpsEpochMs: number): ClockStatus {
   // Only adopt GPS timestamp if we haven't synced with server yet
   if (currentStatus.source === 'server') {

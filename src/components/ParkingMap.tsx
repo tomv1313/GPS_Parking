@@ -13,6 +13,7 @@ import type {
   VeredaProps,
 } from '../types/parking';
 import type { RegimeWindowResult } from '../core/parkingRules';
+import type { MapViewport } from '../core/preferences';
 
 let pmtilesProtocolRegistered = false;
 function ensurePmtilesProtocol() {
@@ -31,6 +32,7 @@ export interface ParkingMapHandle {
 
 interface ParkingMapProps {
   darkMode: boolean;
+  initialView: MapViewport;
   layers: LayerVisibility;
   aveWindow: RegimeWindowResult;
   medWindow: RegimeWindowResult;
@@ -47,6 +49,7 @@ interface ParkingMapProps {
     lado: 'I' | 'D' | '';
     barrio: string;
   }) => void;
+  onMoveEnd?: (view: MapViewport) => void;
   onGpsUpdate?: (lng: number, lat: number, timestampMs: number) => void;
   mapHandleRef: React.MutableRefObject<ParkingMapHandle | null>;
 }
@@ -106,6 +109,7 @@ function computeDynamicColors(
 
 export function ParkingMap({
   darkMode,
+  initialView,
   layers,
   aveWindow,
   medWindow,
@@ -115,12 +119,14 @@ export function ParkingMap({
   reportPickMode,
   onSelectFeature,
   onPickReportLocation,
+  onMoveEnd,
   onGpsUpdate,
   mapHandleRef,
 }: ParkingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
+  const hoverCountRef = useRef(0);
 
   // Keep latest callbacks/props in refs for event listeners
   const propsRef = useRef({
@@ -133,6 +139,7 @@ export function ParkingMap({
     reportPickMode,
     onSelectFeature,
     onPickReportLocation,
+    onMoveEnd,
     onGpsUpdate,
   });
   propsRef.current = {
@@ -145,23 +152,15 @@ export function ParkingMap({
     reportPickMode,
     onSelectFeature,
     onPickReportLocation,
+    onMoveEnd,
     onGpsUpdate,
   };
 
-  function syncDataAndStyles(map: maplibregl.Map) {
+  function syncStyleAndVisibility(map: maplibregl.Map) {
     if (!styleReadyRef.current) return;
-    const {
-      layers: ly,
-      aveWindow: aveW,
-      medWindow: medW,
-      cajWindow: cajW,
-      reports: repList,
-      activeSession: sess,
-    } = propsRef.current;
-
+    const { layers: ly, aveWindow: aveW, medWindow: medW, cajWindow: cajW } = propsRef.current;
     const c = computeDynamicColors(aveW, medW, cajW);
 
-    // 1. Dynamic rule filters for solid vs dashed veredas
     const solidRules: number[] = [0, 2, 4];
     const dashedRules: number[] = [];
     if (c.aveDashed) dashedRules.push(1, 3);
@@ -201,14 +200,9 @@ export function ParkingMap({
       map.setLayoutProperty('veredas-dashed', 'visibility', ly.veredas ? 'visible' : 'none');
     }
     if (map.getLayer('veredas-alert-casing')) {
-      map.setLayoutProperty(
-        'veredas-alert-casing',
-        'visibility',
-        ly.veredas ? 'visible' : 'none',
-      );
+      map.setLayoutProperty('veredas-alert-casing', 'visibility', ly.veredas ? 'visible' : 'none');
     }
 
-    // Metered zone polygons (visible z10..z13.5 so low-zoom shows metered coverage)
     if (map.getLayer('zonas-tarifadas-fill')) {
       map.setPaintProperty('zonas-tarifadas-fill', 'fill-color', [
         'match',
@@ -230,7 +224,6 @@ export function ParkingMap({
       map.setLayoutProperty('zonas-tarifadas-line', 'visibility', ly.veredas ? 'visible' : 'none');
     }
 
-    // Cajones especiales
     if (map.getLayer('cajones-circle')) {
       map.setPaintProperty('cajones-circle', 'circle-color', [
         'match',
@@ -251,7 +244,6 @@ export function ParkingMap({
       map.setLayoutProperty('cajones-circle', 'visibility', ly.cajones ? 'visible' : 'none');
     }
 
-    // Toggle remaining layers
     const visMap: [string, boolean][] = [
       ['ciclovias-line', ly.ciclovias],
       ['metrobus-line', ly.metrobus],
@@ -268,7 +260,6 @@ export function ParkingMap({
       }
     }
 
-    // Filter Mapillary signs strictly to recent no_parking/no_stopping when onlyMapillaryAlerts is ON
     if (map.getLayer('mapillary-signs-circle')) {
       map.setFilter(
         'mapillary-signs-circle',
@@ -277,41 +268,45 @@ export function ParkingMap({
           : ['==', ['get', 'recent'], 1],
       );
     }
+  }
 
-    // Update community reports GeoJSON source
+  function syncReportsSource(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
     const repSrc = map.getSource('community-reports') as maplibregl.GeoJSONSource | undefined;
-    if (repSrc) {
-      repSrc.setData({
-        type: 'FeatureCollection',
-        features: repList.map((r) => ({
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
-          properties: {
-            id: r.id,
-            category: r.category,
-            street: r.street,
-            altura: r.altura,
-          },
-        })),
-      });
-    }
+    if (!repSrc) return;
+    const repList = propsRef.current.reports;
+    repSrc.setData({
+      type: 'FeatureCollection',
+      features: repList.map((r) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
+        properties: {
+          id: r.id,
+          category: r.category,
+          street: r.street,
+          altura: r.altura,
+        },
+      })),
+    });
+  }
 
-    // Update active parked car pin
+  function syncParkedCarSource(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
     const carSrc = map.getSource('parked-car') as maplibregl.GeoJSONSource | undefined;
-    if (carSrc) {
-      carSrc.setData({
-        type: 'FeatureCollection',
-        features: sess
-          ? [
-              {
-                type: 'Feature',
-                geometry: { type: 'Point', coordinates: [sess.lng, sess.lat] },
-                properties: { label: 'Mi auto' },
-              },
-            ]
-          : [],
-      });
-    }
+    if (!carSrc) return;
+    const sess = propsRef.current.activeSession;
+    carSrc.setData({
+      type: 'FeatureCollection',
+      features: sess
+        ? [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [sess.lng, sess.lat] },
+              properties: { label: 'Mi auto' },
+            },
+          ]
+        : [],
+    });
   }
 
   function addParkingLayers(map: maplibregl.Map) {
@@ -509,7 +504,7 @@ export function ParkingMap({
       },
     });
 
-    // 8. Community Sign Reports (live Firestore GeoJSON)
+    // 8. Community Sign Reports (on-demand GeoJSON)
     map.addSource('community-reports', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
@@ -553,7 +548,10 @@ export function ParkingMap({
     });
 
     styleReadyRef.current = true;
-    syncDataAndStyles(map);
+    hoverCountRef.current = 0;
+    syncStyleAndVisibility(map);
+    syncReportsSource(map);
+    syncParkedCarSource(map);
   }
 
   // Initialize MapLibre once
@@ -564,8 +562,8 @@ export function ParkingMap({
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: darkMode ? STYLE_DARK : STYLE_LIGHT,
-      center: [-58.4027, -34.5917], // Recoleta / Palermo border (great initial demo!)
-      zoom: 15,
+      center: [initialView.lng, initialView.lat],
+      zoom: initialView.zoom,
       minZoom: 10.5,
       maxZoom: 19,
       maxBounds: [
@@ -597,6 +595,36 @@ export function ParkingMap({
       addParkingLayers(map);
     });
 
+    // Save viewport cleanly after panning/zooming (debounced)
+    let moveTimer: number | null = null;
+    map.on('moveend', () => {
+      if (moveTimer !== null) window.clearTimeout(moveTimer);
+      moveTimer = window.setTimeout(() => {
+        const c = map.getCenter();
+        propsRef.current.onMoveEnd?.({ lng: c.lng, lat: c.lat, zoom: map.getZoom() });
+      }, 450);
+    });
+
+    // Native layer-scoped hover cursor ONLY on fine-pointer (mouse) devices — avoids per-pixel queryRenderedFeatures
+    const hasFinePointer =
+      typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
+    if (hasFinePointer) {
+      for (const lid of INTERACTIVE_LAYERS) {
+        map.on('mouseenter', lid, () => {
+          hoverCountRef.current += 1;
+          if (!propsRef.current.reportPickMode) {
+            map.getCanvas().style.cursor = 'pointer';
+          }
+        });
+        map.on('mouseleave', lid, () => {
+          hoverCountRef.current = Math.max(0, hoverCountRef.current - 1);
+          if (!propsRef.current.reportPickMode && hoverCountRef.current === 0) {
+            map.getCanvas().style.cursor = '';
+          }
+        });
+      }
+    }
+
     map.on('click', (e) => {
       const { reportPickMode: picking, onPickReportLocation: pickCb, onSelectFeature: selCb, reports: repList } =
         propsRef.current;
@@ -627,7 +655,6 @@ export function ParkingMap({
         return;
       }
 
-      // Priority order
       const top = hits[0];
       const lid = top.layer.id;
       const lngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat];
@@ -649,16 +676,6 @@ export function ParkingMap({
       }
     });
 
-    map.on('mousemove', (e) => {
-      if (propsRef.current.reportPickMode) {
-        map.getCanvas().style.cursor = 'crosshair';
-        return;
-      }
-      const availableLayers = INTERACTIVE_LAYERS.filter((l) => map.getLayer(l));
-      const hits = map.queryRenderedFeatures(e.point, { layers: availableLayers });
-      map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
-    });
-
     mapHandleRef.current = {
       flyTo: (lng: number, lat: number, zoom = 16) => {
         map.flyTo({ center: [lng, lat], zoom, duration: 750 });
@@ -666,6 +683,7 @@ export function ParkingMap({
     };
 
     return () => {
+      if (moveTimer !== null) window.clearTimeout(moveTimer);
       mapHandleRef.current = null;
       styleReadyRef.current = false;
       map.remove();
@@ -685,11 +703,52 @@ export function ParkingMap({
     map.setStyle(darkMode ? STYLE_DARK : STYLE_LIGHT);
   }, [darkMode]);
 
-  // Sync dynamic paint, layer visibility, community reports, and parked car marker
+  // 1. Update paint/filters/visibility ONLY when actual regime booleans or layer toggles change (NOT every 30s!)
+  const styleKey = [
+    aveWindow.nowActive,
+    aveWindow.crossesIntoActive,
+    medWindow.nowActive,
+    medWindow.crossesIntoActive,
+    cajWindow.nowActive,
+    cajWindow.crossesIntoActive,
+    layers.veredas,
+    layers.busZones,
+    layers.garages,
+    layers.cajones,
+    layers.mapillary,
+    layers.ciclovias,
+    layers.metrobus,
+    layers.community,
+    layers.onlyMapillaryAlerts,
+  ].join('|');
+
   useEffect(() => {
     const map = mapRef.current;
-    if (map) syncDataAndStyles(map);
-  }, [layers, aveWindow, medWindow, cajWindow, reports, activeSession]);
+    if (map) syncStyleAndVisibility(map);
+  }, [styleKey]);
+
+  // 2. Update community GeoJSON source only when reports list changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncReportsSource(map);
+  }, [reports]);
+
+  // 3. Update parked car marker only when active session changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncParkedCarSource(map);
+  }, [activeSession?.id, activeSession?.lat, activeSession?.lng]);
+
+  // 4. Reflect reportPickMode immediately on cursor
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor = reportPickMode
+      ? 'crosshair'
+      : hoverCountRef.current > 0
+        ? 'pointer'
+        : '';
+  }, [reportPickMode]);
 
   return <div ref={containerRef} className="map-canvas" />;
 }

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  CalendarPlus,
   Car,
   ChevronDown,
   ChevronUp,
@@ -25,11 +26,13 @@ import {
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
 import { CATEGORY_LABELS, ReportModal } from './components/ReportModal';
+import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
   getClockStatus,
   getOfficialNowMs,
   syncFromGpsTimestamp,
   syncOfficialClock,
+  syncOfficialClockIfStale,
   type ClockStatus,
 } from './core/officialClock';
 import {
@@ -46,22 +49,17 @@ import {
   toArtParts,
 } from './core/parkingRules';
 import {
-  auth,
-  clearParkingSession,
-  clearSignReportsCache,
-  createSignReport,
-  deleteSignReport,
-  fetchPublicSignReports,
-  fetchVotesForReport,
-  getStandaloneAuthUrl,
-  saveParkingSession,
-  signInWithGoogle,
-  signOutUser,
-  subscribeAuth,
-  subscribeUserSessions,
-  updateSignReportsCache,
-  voteSignReport,
-} from './firebase/client';
+  DEFAULT_CABA_VIEW,
+  loadPreferences,
+  savePreferencesPatch,
+  type MapViewport,
+} from './core/preferences';
+import {
+  hasPriorFirebaseSession,
+  loadFirebaseClient,
+  markAuthHint,
+  type FirebaseClientModule,
+} from './firebase/lazyClient';
 import type {
   BarrioIndexItem,
   HolidayItem,
@@ -112,7 +110,15 @@ const MLY_LABELS: Record<string, string> = {
 };
 
 export function App() {
+  const initialPrefsRef = useRef(loadPreferences());
+  const initialMapViewRef = useRef<MapViewport>(
+    initialPrefsRef.current.mapView ?? DEFAULT_CABA_VIEW,
+  );
+
   const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof initialPrefsRef.current.darkMode === 'boolean') {
+      return initialPrefsRef.current.darkMode;
+    }
     if (typeof window === 'undefined') return true;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
@@ -122,13 +128,17 @@ export function App() {
   const [liveNowMs, setLiveNowMs] = useState<number>(() => getOfficialNowMs());
   const [timeMode, setTimeMode] = useState<'live' | 'custom'>('live');
   const [customStartMs, setCustomStartMs] = useState<number>(() => getOfficialNowMs());
-  const [stayHours, setStayHours] = useState<number>(3);
+  const [stayHours, setStayHours] = useState<number>(() => initialPrefsRef.current.stayHours ?? 3);
   const [holidaysList, setHolidaysList] = useState<HolidayItem[]>([]);
   const [barriosList, setBarriosList] = useState<BarrioIndexItem[]>([]);
 
-  // Configurable Reminder (opt-in + user lead minutes)
-  const [remEnabled, setRemEnabled] = useState<boolean>(true);
-  const [remLeadMin, setRemLeadMin] = useState<number>(30);
+  // Configurable Reminder (opt-in + user lead minutes, persisted locally)
+  const [remEnabled, setRemEnabled] = useState<boolean>(
+    () => initialPrefsRef.current.remEnabled ?? true,
+  );
+  const [remLeadMin, setRemLeadMin] = useState<number>(
+    () => initialPrefsRef.current.remLeadMin ?? 30,
+  );
 
   // Map layers & interaction
   const [layers, setLayers] = useState<LayerVisibility>(DEFAULT_LAYERS);
@@ -150,7 +160,11 @@ export function App() {
   const [searchText, setSearchText] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
 
-  // Firebase Auth + On-Demand Community Data
+  // Lazy Firebase Auth + On-Demand Community Data
+  const fbRef = useRef<FirebaseClientModule | null>(null);
+  const authAttachedRef = useRef(false);
+  const unsubAuthRef = useRef<(() => void) | null>(null);
+  const unsubSessionsRef = useRef<(() => void) | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
@@ -160,11 +174,12 @@ export function App() {
   const votesByReportRef = useRef<Record<string, ReportVoteSummary>>({});
   votesByReportRef.current = votesByReport;
 
-  // Toasts
+  // Toasts & Timers
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(1);
   const mapHandleRef = useRef<ParkingMapHandle | null>(null);
   const reminderTimerRef = useRef<number | null>(null);
+  const firedReminderKeyRef = useRef<string>('');
 
   const pushToast = useCallback(
     (
@@ -183,34 +198,59 @@ export function App() {
     [],
   );
 
-  // Apply dark mode class
+  // Apply dark mode class & persist user preferences locally
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    savePreferencesPatch({ darkMode });
   }, [darkMode]);
 
-  // Sync official server time on mount, on visibilitychange, and tick live minute clock
+  useEffect(() => {
+    savePreferencesPatch({ stayHours, remEnabled, remLeadMin });
+  }, [stayHours, remEnabled, remLeadMin]);
+
+  // Sync official server time on mount, throttle resync on visibilitychange (5m), and pause clock while hidden
   useEffect(() => {
     let mounted = true;
-    const doSync = async () => {
-      const st = await syncOfficialClock();
+    let intervalId: number | null = null;
+
+    const startTick = () => {
+      if (intervalId !== null) return;
+      intervalId = window.setInterval(() => {
+        if (!document.hidden) setLiveNowMs(getOfficialNowMs());
+      }, 30_000);
+    };
+    const stopTick = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const doSync = async (forceInitial: boolean) => {
+      const st = forceInitial ? await syncOfficialClock() : await syncOfficialClockIfStale(5 * 60_000);
       if (!mounted) return;
       setClockStatus(st);
       setLiveNowMs(getOfficialNowMs());
     };
-    doSync();
+
+    doSync(true);
+    if (!document.hidden) startTick();
 
     const onVis = () => {
-      if (document.visibilityState === 'visible') doSync();
+      if (document.visibilityState === 'visible') {
+        setLiveNowMs(getOfficialNowMs());
+        startTick();
+        doSync(false);
+      } else {
+        stopTick();
+      }
     };
     document.addEventListener('visibilitychange', onVis);
-    const interval = window.setInterval(() => {
-      setLiveNowMs(getOfficialNowMs());
-    }, 30_000);
 
     return () => {
       mounted = false;
       document.removeEventListener('visibilitychange', onVis);
-      window.clearInterval(interval);
+      stopTick();
     };
   }, []);
 
@@ -231,21 +271,19 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  // Firebase Auth + private user parkingSessions listener only (community data is loaded on demand)
-  useEffect(() => {
-    let unsubSessions: (() => void) | null = null;
-
-    const cleanupSessions = () => {
-      unsubSessions?.();
-      unsubSessions = null;
-    };
-
-    const unsubAuth = subscribeAuth((u) => {
+  // Lazy Firebase Auth attachment (only downloads vendor-firebase if returning signed-in user or user triggers auth)
+  const attachFirebaseAuth = useCallback((fb: FirebaseClientModule) => {
+    fbRef.current = fb;
+    if (authAttachedRef.current) return;
+    authAttachedRef.current = true;
+    unsubAuthRef.current = fb.subscribeAuth((u) => {
       setUser(u);
+      markAuthHint(Boolean(u));
       if (u) setAuthFallbackUrl(null);
-      cleanupSessions();
+      unsubSessionsRef.current?.();
+      unsubSessionsRef.current = null;
       if (u) {
-        unsubSessions = subscribeUserSessions(u.uid, setSessions, (err) => {
+        unsubSessionsRef.current = fb.subscribeUserSessions(u.uid, setSessions, (err) => {
           console.error(err);
         });
       } else {
@@ -253,22 +291,42 @@ export function App() {
         setReports([]);
         setVotesByReport({});
         setLayers((prev) => (prev.community ? { ...prev, community: false } : prev));
-        clearSignReportsCache();
+        fb.clearSignReportsCache();
       }
     });
-
-    return () => {
-      unsubAuth();
-      cleanupSessions();
-    };
   }, []);
+
+  const ensureFirebaseReady = useCallback(async (): Promise<FirebaseClientModule> => {
+    const fb = fbRef.current ?? (await loadFirebaseClient());
+    attachFirebaseAuth(fb);
+    return fb;
+  }, [attachFirebaseAuth]);
+
+  useEffect(() => {
+    let active = true;
+    hasPriorFirebaseSession().then((hasPrior) => {
+      if (!active || !hasPrior) return;
+      loadFirebaseClient().then((fb) => {
+        if (active) attachFirebaseAuth(fb);
+      });
+    });
+    return () => {
+      active = false;
+      unsubAuthRef.current?.();
+      unsubSessionsRef.current?.();
+      unsubAuthRef.current = null;
+      unsubSessionsRef.current = null;
+      authAttachedRef.current = false;
+    };
+  }, [attachFirebaseAuth]);
 
   const loadCommunityReports = useCallback(
     async (force = false) => {
-      if (!auth.currentUser) return;
+      const fb = fbRef.current;
+      if (!fb || !fb.auth.currentUser) return;
       setLoadingReports(true);
       try {
-        const res = await fetchPublicSignReports({ force });
+        const res = await fb.fetchPublicSignReports({ force });
         setReports(res.items);
         if (force) {
           pushToast(
@@ -294,6 +352,8 @@ export function App() {
   }, [user, layers.community, loadCommunityReports]);
 
   const loadReportVotes = useCallback(async (reportId: string, uid: string, force = false) => {
+    const fb = fbRef.current;
+    if (!fb) return;
     const existing = votesByReportRef.current[reportId];
     if (!force && existing && !existing.loading && Date.now() - existing.loadedAtMs < 5 * 60_000) {
       return;
@@ -309,7 +369,7 @@ export function App() {
       },
     }));
     try {
-      const list = await fetchVotesForReport(reportId);
+      const list = await fb.fetchVotesForReport(reportId);
       let confirm = 0;
       let gone = 0;
       let mine: 'confirm' | 'gone' | undefined;
@@ -362,7 +422,7 @@ export function App() {
 
   const activeSession = useMemo(() => sessions.find((s) => s.active) || null, [sessions]);
 
-  // Schedule local relative-delay reminder timer for user's active parked session!
+  // Schedule local relative-delay reminder timer + missed-alert recovery when returning from background
   useEffect(() => {
     if (reminderTimerRef.current !== null) {
       window.clearTimeout(reminderTimerRef.current);
@@ -370,16 +430,24 @@ export function App() {
     }
     if (!activeSession || !activeSession.reminderEnabled || !activeSession.nextChangeMs) return;
 
-    const nowOfficial = getOfficialNowMs();
-    const delayMs = activeSession.nextChangeMs - activeSession.reminderLeadMin * 60_000 - nowOfficial;
-    if (delayMs <= 0 || delayMs > 24 * 3600_000) return;
+    const triggerMs = activeSession.nextChangeMs - activeSession.reminderLeadMin * 60_000;
+    const alertKey = `${activeSession.id}:${activeSession.nextChangeMs}:${activeSession.reminderLeadMin}`;
 
-    reminderTimerRef.current = window.setTimeout(() => {
+    const fireAlert = () => {
+      if (firedReminderKeyRef.current === alertKey) return;
+      firedReminderKeyRef.current = alertKey;
       const isMed = activeSession.rule === 5 || activeSession.rule === 6;
-      const title = isMed
-        ? `🔔 En ${activeSession.reminderLeadMin} min arranca Blinkay`
-        : `🔔 En ${activeSession.reminderLeadMin} min pasa a PROHIBIDO`;
-      const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, getOfficialNowMs())}).`;
+      const nowMs = getOfficialNowMs();
+      const minsLeft = Math.max(0, Math.round((activeSession.nextChangeMs - nowMs) / 60_000));
+      const title =
+        minsLeft <= 1
+          ? isMed
+            ? '🔔 ¡Arrancó el horario Blinkay!'
+            : '🔔 ¡Pasó a PROHIBIDO ESTACIONAR!'
+          : isMed
+            ? `🔔 En ${minsLeft} min arranca Blinkay`
+            : `🔔 En ${minsLeft} min pasa a PROHIBIDO`;
+      const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, nowMs)}).`;
       pushToast(
         title,
         body,
@@ -390,20 +458,43 @@ export function App() {
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, icon: '/icon.svg' });
       }
-    }, delayMs);
+    };
+
+    const scheduleOrRecover = () => {
+      const nowOfficial = getOfficialNowMs();
+      const delayMs = triggerMs - nowOfficial;
+      if (delayMs <= 0) {
+        // Recover missed alarm if browser suspended the tab while parked (within +20m of change)
+        if (nowOfficial <= activeSession.nextChangeMs + 20 * 60_000) {
+          fireAlert();
+        }
+        return;
+      }
+      if (delayMs > 24 * 3600_000) return;
+      if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
+      reminderTimerRef.current = window.setTimeout(fireAlert, delayMs);
+    };
+
+    scheduleOrRecover();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') scheduleOrRecover();
+    };
+    document.addEventListener('visibilitychange', onVis);
 
     return () => {
+      document.removeEventListener('visibilitychange', onVis);
       if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
     };
   }, [activeSession, pushToast]);
 
-  // Helper: ensure signed in (deferred sign-in on save/report/vote)
-  const ensureSignedIn = useCallback(async (): Promise<User | null> => {
-    if (auth.currentUser) return auth.currentUser;
-    const res = await signInWithGoogle();
-    if (res.user) return res.user;
+  // Helper: ensure signed in (lazy-loads Firebase SDK + triggers Google Sign-In on first save/report/vote/community)
+  const ensureSignedIn = useCallback(async (): Promise<{ user: User; fb: FirebaseClientModule } | null> => {
+    const fb = await ensureFirebaseReady();
+    if (fb.auth.currentUser) return { user: fb.auth.currentUser, fb };
+    const res = await fb.signInWithGoogle();
+    if (res.user) return { user: res.user, fb };
     if (res.needsExternalBrowser) {
-      setAuthFallbackUrl(getStandaloneAuthUrl());
+      setAuthFallbackUrl(fb.getStandaloneAuthUrl());
       pushToast(
         'Inicio de sesión requerido',
         'Si tu navegador bloqueó la ventana de Google, abrí la app en una pestaña nueva para iniciar sesión.',
@@ -411,14 +502,15 @@ export function App() {
       );
     }
     return null;
-  }, [pushToast]);
+  }, [ensureFirebaseReady, pushToast]);
 
   const handleManualSignIn = async () => {
-    const res = await signInWithGoogle();
+    const fb = await ensureFirebaseReady();
+    const res = await fb.signInWithGoogle();
     if (res.user) {
       pushToast('Sesión iniciada', `Hola, ${res.user.displayName?.split(' ')[0] || 'Conductor'}.`, 'ok');
     } else if (res.needsExternalBrowser) {
-      setAuthFallbackUrl(getStandaloneAuthUrl());
+      setAuthFallbackUrl(fb.getStandaloneAuthUrl());
     }
   };
 
@@ -456,8 +548,8 @@ export function App() {
   }) => {
     setSavingParking(true);
     try {
-      const u = await ensureSignedIn();
-      if (!u) return;
+      const authCtx = await ensureSignedIn();
+      if (!authCtx) return;
 
       if (remEnabled && 'Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {});
@@ -470,7 +562,7 @@ export function App() {
           : '';
 
       const activeIds = sessions.filter((s) => s.active).map((s) => s.id);
-      await saveParkingSession(
+      await authCtx.fb.saveParkingSession(
         {
           lat: vereda.lngLat[1],
           lng: vereda.lngLat[0],
@@ -521,13 +613,13 @@ export function App() {
   }) => {
     setSubmittingReport(true);
     try {
-      const u = await ensureSignedIn();
-      if (!u) return;
-      const created = await createSignReport(payload);
+      const authCtx = await ensureSignedIn();
+      if (!authCtx) return;
+      const created = await authCtx.fb.createSignReport(payload);
       setReports((prev) => {
         const next = [created, ...prev.filter((x) => x.id !== created.id)];
-        if (prev.length > 0) updateSignReportsCache(next);
-        else clearSignReportsCache();
+        if (prev.length > 0) authCtx.fb.updateSignReportsCache(next);
+        else authCtx.fb.clearSignReportsCache();
         return next;
       });
       setLayers((prev) => (prev.community ? prev : { ...prev, community: true }));
@@ -552,11 +644,11 @@ export function App() {
   };
 
   const handleVote = async (reportId: string, vote: 'confirm' | 'gone') => {
-    const u = await ensureSignedIn();
-    if (!u) return;
+    const authCtx = await ensureSignedIn();
+    if (!authCtx) return;
     try {
-      await voteSignReport(reportId, vote);
-      await loadReportVotes(reportId, u.uid, true);
+      await authCtx.fb.voteSignReport(reportId, vote);
+      await loadReportVotes(reportId, authCtx.user.uid, true);
       pushToast(
         vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
         'Gracias por ayudar a mantener el mapa al día.',
@@ -638,9 +730,9 @@ export function App() {
   };
 
   const toggleLayer = async (k: keyof LayerVisibility) => {
-    if (k === 'community' && !layers.community && !auth.currentUser) {
-      const u = await ensureSignedIn();
-      if (!u) return;
+    if (k === 'community' && !layers.community && !user) {
+      const authCtx = await ensureSignedIn();
+      if (!authCtx) return;
       setLayers((prev) => ({ ...prev, community: true }));
       return;
     }
@@ -849,7 +941,10 @@ export function App() {
             <button
               type="button"
               className="btn chip"
-              onClick={() => signOutUser()}
+              onClick={async () => {
+                const fb = await ensureFirebaseReady();
+                await fb.signOutUser();
+              }}
               title={`Salir (${user.displayName || user.email || ''})`}
             >
               <LogOut size={12} /> {user.displayName?.split(' ')[0] || 'Cuenta'}
@@ -938,6 +1033,7 @@ export function App() {
         <div className="map-pane">
           <ParkingMap
             darkMode={darkMode}
+            initialView={initialMapViewRef.current}
             layers={layers}
             aveWindow={aveWindow}
             medWindow={medWindow}
@@ -950,6 +1046,7 @@ export function App() {
               if (f) setDrawerCollapsed(false);
             }}
             onPickReportLocation={(info) => setReportDraft(info)}
+            onMoveEnd={(view) => savePreferencesPatch({ mapView: view })}
             onGpsUpdate={(_lng, _lat, ts) => {
               const st = syncFromGpsTimestamp(ts);
               setClockStatus(st);
@@ -1105,7 +1202,10 @@ export function App() {
                   <button
                     type="button"
                     className="btn chip danger"
-                    onClick={() => clearParkingSession(activeSession.id)}
+                    onClick={async () => {
+                      const fb = await ensureFirebaseReady();
+                      await fb.clearParkingSession(activeSession.id);
+                    }}
                     title="Quitar estacionamiento guardado"
                   >
                     <Trash2 size={12} />
@@ -1122,8 +1222,32 @@ export function App() {
                   ? ` · Próx. cambio: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
                   : ' · Sin vencimiento 24 h'}
               </div>
-              {activeSession.blinkayAddress && (
-                <div style={{ marginTop: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
+                {activeSession.nextChangeMs > 0 && (
+                  <button
+                    type="button"
+                    className="btn chip"
+                    onClick={() => {
+                      downloadParkingReminderIcs({
+                        street: activeSession.street,
+                        altura: activeSession.altura,
+                        barrio: activeSession.barrio,
+                        targetMs: activeSession.nextChangeMs,
+                        leadMin: activeSession.reminderLeadMin,
+                        isMetered: activeSession.rule === 5 || activeSession.rule === 6,
+                        blinkayAddress: activeSession.blinkayAddress,
+                      });
+                      pushToast(
+                        '📅 Alarma .ics descargada',
+                        `Abrí el archivo para agendar el aviso ${activeSession.reminderLeadMin} min antes en tu calendario nativo (funciona aun con el navegador cerrado).`,
+                        'ok',
+                      );
+                    }}
+                  >
+                    <CalendarPlus size={12} /> Agendar alarma (.ics)
+                  </button>
+                )}
+                {activeSession.blinkayAddress && (
                   <button
                     type="button"
                     className="btn chip primary"
@@ -1136,8 +1260,8 @@ export function App() {
                   >
                     <Copy size={12} /> Copiar &ldquo;{activeSession.blinkayAddress}&rdquo; y abrir Blinkay
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
 
@@ -1407,10 +1531,11 @@ export function App() {
                             type="button"
                             className="btn chip danger"
                             onClick={async () => {
-                              await deleteSignReport(r.id);
+                              const fb = await ensureFirebaseReady();
+                              await fb.deleteSignReport(r.id);
                               setReports((prev) => {
                                 const next = prev.filter((x) => x.id !== r.id);
-                                updateSignReportsCache(next);
+                                fb.updateSignReportsCache(next);
                                 return next;
                               });
                               setSelected(null);
@@ -1449,7 +1574,7 @@ export function App() {
 
           {/* Configurable Reminder Card */}
           <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6, flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
                 <input
                   type="checkbox"
@@ -1458,33 +1583,64 @@ export function App() {
                 />
                 {remEnabled ? <Bell size={13} /> : <BellOff size={13} />} Recordatorio configurable
               </label>
-              <button
-                type="button"
-                className="btn chip"
-                onClick={() => {
-                  if (!remEnabled) {
-                    pushToast('Recordatorio desactivado', 'Activalo para recibir avisos previos al cambio horario.', 'info');
-                    return;
-                  }
-                  if (!reminderPreview) {
-                    pushToast('Sin cambios próximos', 'La ventana actual no tiene vencimiento inmediato.', 'ok');
-                    return;
-                  }
-                  const fireTxt = fmtArtShort(
-                    Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
-                    activeStartMs,
-                  );
-                  pushToast(
-                    `🔔 Vista previa (${fireTxt})`,
-                    `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, activeStartMs)}).`,
-                    reminderPreview.isMed ? 'warn' : 'danger',
-                    reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
-                    reminderPreview.isMed ? 'Abrir Blinkay' : undefined,
-                  );
-                }}
-              >
-                Probar aviso
-              </button>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {remEnabled && reminderPreview && (
+                  <button
+                    type="button"
+                    className="btn chip"
+                    title="Agendar alarma offline en tu calendario nativo (.ics)"
+                    onClick={() => {
+                      const selVer = selected?.type === 'vereda' ? selected.props : null;
+                      downloadParkingReminderIcs({
+                        street: selVer ? selVer.calle : reminderPreview.title,
+                        altura: selVer ? selVer.alt : '',
+                        barrio: selVer ? selVer.barrio : '',
+                        targetMs: reminderPreview.atMs,
+                        leadMin: remLeadMin,
+                        isMetered: reminderPreview.isMed,
+                        blinkayAddress:
+                          selVer && reminderPreview.isMed
+                            ? normalizeStreetForBlinkay(selVer.calle, selVer.alt)
+                            : undefined,
+                      });
+                      pushToast(
+                        '📅 Alarma .ics lista',
+                        `Abrí el archivo para agendar el aviso ${remLeadMin} min antes (funciona aun con la app cerrada).`,
+                        'ok',
+                      );
+                    }}
+                  >
+                    <CalendarPlus size={12} /> .ics
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn chip"
+                  onClick={() => {
+                    if (!remEnabled) {
+                      pushToast('Recordatorio desactivado', 'Activalo para recibir avisos previos al cambio horario.', 'info');
+                      return;
+                    }
+                    if (!reminderPreview) {
+                      pushToast('Sin cambios próximos', 'La ventana actual no tiene vencimiento inmediato.', 'ok');
+                      return;
+                    }
+                    const fireTxt = fmtArtShort(
+                      Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
+                      activeStartMs,
+                    );
+                    pushToast(
+                      `🔔 Vista previa (${fireTxt})`,
+                      `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, activeStartMs)}).`,
+                      reminderPreview.isMed ? 'warn' : 'danger',
+                      reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
+                      reminderPreview.isMed ? 'Abrir Blinkay' : undefined,
+                    );
+                  }}
+                >
+                  Probar aviso
+                </button>
+              </div>
             </div>
 
             <div style={{ opacity: remEnabled ? 1 : 0.45, display: 'flex', flexDirection: 'column', gap: 6 }}>

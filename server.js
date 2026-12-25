@@ -110,16 +110,31 @@ app.use(
   }),
 );
 
-// Serve built SPA static assets
+// Serve content-hashed Vite bundles as immutable (1 year)
+app.use(
+  '/assets',
+  express.static(path.join(DIST_DIR, 'assets'), {
+    immutable: true,
+    maxAge: '1y',
+  }),
+);
+
+// Serve built SPA static assets (ensure sw.js always revalidates)
 app.use(
   express.static(DIST_DIR, {
     index: false,
     maxAge: '1h',
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+    },
   }),
 );
 
-// SPA fallback
+// SPA fallback (always revalidate index.html so clients pick up new hashed bundles immediately)
 app.get('/{*splat}', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(DIST_DIR, 'index.html'));
 });
 
