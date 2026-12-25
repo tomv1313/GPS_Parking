@@ -18,8 +18,7 @@ export function loadFirebaseClient(): Promise<FirebaseClientModule> {
 
 export function markAuthHint(signedIn: boolean): void {
   try {
-    if (signedIn) window.localStorage.setItem(AUTH_HINT_KEY, '1');
-    else window.localStorage.removeItem(AUTH_HINT_KEY);
+    window.localStorage.setItem(AUTH_HINT_KEY, signedIn ? '1' : '0');
   } catch {
     // ignore
   }
@@ -27,7 +26,9 @@ export function markAuthHint(signedIn: boolean): void {
 
 export async function hasPriorFirebaseSession(): Promise<boolean> {
   try {
-    if (window.localStorage.getItem(AUTH_HINT_KEY) === '1') return true;
+    const hint = window.localStorage.getItem(AUTH_HINT_KEY);
+    if (hint === '1') return true;
+    if (hint === '0') return false;
     if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
       const dbs = await indexedDB.databases();
       if (dbs.some((d) => d.name === 'firebaseLocalStorageDb')) return true;

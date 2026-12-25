@@ -18,14 +18,16 @@ export interface ClockStatus {
 }
 
 const SKEW_THRESHOLD_MS = 90_000;
+const GPS_RESYNC_MIN_INTERVAL_MS = 5 * 60_000;
+const GPS_SKEW_CHANGE_THRESHOLD_MS = 15_000;
 
-let currentStatus: ClockStatus = {
+let currentStatus: Readonly<ClockStatus> = Object.freeze({
   source: 'device',
   syncedAtPerfMs: typeof performance !== 'undefined' ? performance.now() : 0,
   syncedEpochMs: Date.now(),
   skewMs: 0,
   hasSignificantSkew: false,
-};
+});
 
 function perfNow(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -37,22 +39,42 @@ export function getOfficialNowMs(): number {
 }
 
 export function getClockStatus(): ClockStatus {
-  return { ...currentStatus };
+  return currentStatus;
 }
 
 export function applyExternalSync(epochMs: number, source: ClockSource): ClockStatus {
   if (!Number.isFinite(epochMs) || epochMs < 1_700_000_000_000) {
-    return getClockStatus();
+    return currentStatus;
   }
+  const nowPerf = perfNow();
   const skewMs = epochMs - Date.now();
-  currentStatus = {
+  const hasSignificantSkew = Math.abs(skewMs) > SKEW_THRESHOLD_MS;
+
+  // Keep internal anchor fresh, and preserve object identity if user-visible fields
+  // didn't meaningfully change so React setState bails out without re-rendering.
+  const sameVisible =
+    currentStatus.source === source &&
+    currentStatus.hasSignificantSkew === hasSignificantSkew &&
+    Math.abs(currentStatus.skewMs - skewMs) < 5_000;
+
+  if (sameVisible) {
+    // Update monotonic anchor internally without forcing a React re-render
+    currentStatus = Object.freeze({
+      ...currentStatus,
+      syncedAtPerfMs: nowPerf,
+      syncedEpochMs: epochMs,
+    });
+    return currentStatus;
+  }
+
+  currentStatus = Object.freeze({
     source,
-    syncedAtPerfMs: perfNow(),
+    syncedAtPerfMs: nowPerf,
     syncedEpochMs: epochMs,
     skewMs,
-    hasSignificantSkew: Math.abs(skewMs) > SKEW_THRESHOLD_MS,
-  };
-  return getClockStatus();
+    hasSignificantSkew,
+  });
+  return currentStatus;
 }
 
 export async function syncOfficialClock(): Promise<ClockStatus> {
@@ -76,15 +98,15 @@ export async function syncOfficialClock(): Promise<ClockStatus> {
   } catch {
     // Offline: keep existing server/GPS sync if we already had one, otherwise fall back cleanly
   }
-  return getClockStatus();
+  return currentStatus;
 }
 
-export async function syncOfficialClockIfStale(minIntervalMs = 5 * 60_000): Promise<ClockStatus> {
+export async function syncOfficialClockIfStale(minIntervalMs = 30 * 60_000): Promise<ClockStatus> {
   if (
     currentStatus.source === 'server' &&
     perfNow() - currentStatus.syncedAtPerfMs < minIntervalMs
   ) {
-    return getClockStatus();
+    return currentStatus;
   }
   return syncOfficialClock();
 }
@@ -92,7 +114,17 @@ export async function syncOfficialClockIfStale(minIntervalMs = 5 * 60_000): Prom
 export function syncFromGpsTimestamp(gpsEpochMs: number): ClockStatus {
   // Only adopt GPS timestamp if we haven't synced with server yet
   if (currentStatus.source === 'server') {
-    return getClockStatus();
+    return currentStatus;
+  }
+  if (!Number.isFinite(gpsEpochMs) || gpsEpochMs < 1_700_000_000_000) {
+    return currentStatus;
+  }
+  if (
+    currentStatus.source === 'gps' &&
+    perfNow() - currentStatus.syncedAtPerfMs < GPS_RESYNC_MIN_INTERVAL_MS &&
+    Math.abs(gpsEpochMs - Date.now() - currentStatus.skewMs) < GPS_SKEW_CHANGE_THRESHOLD_MS
+  ) {
+    return currentStatus;
   }
   return applyExternalSync(gpsEpochMs, 'gps');
 }

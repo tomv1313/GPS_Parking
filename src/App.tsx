@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -25,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
-import { CATEGORY_LABELS, ReportModal } from './components/ReportModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
   getClockStatus,
@@ -54,23 +53,30 @@ import {
   savePreferencesPatch,
   type MapViewport,
 } from './core/preferences';
+import barriosJson from './data/barrios_index.json';
+import feriadosJson from './data/feriados_ar.json';
 import {
   hasPriorFirebaseSession,
   loadFirebaseClient,
   markAuthHint,
   type FirebaseClientModule,
 } from './firebase/lazyClient';
-import type {
-  BarrioIndexItem,
-  HolidayItem,
-  LayerVisibility,
-  ParkingSession,
-  RuleCode,
-  SelectedFeature,
-  SignReport,
-  SignReportCategory,
-  SignReportSchedule,
+import {
+  CATEGORY_LABELS,
+  type BarrioIndexItem,
+  type HolidayItem,
+  type LayerVisibility,
+  type ParkingSession,
+  type RuleCode,
+  type SelectedFeature,
+  type SignReport,
+  type SignReportCategory,
+  type SignReportSchedule,
 } from './types/parking';
+
+const ReportModal = lazy(() => import('./components/ReportModal'));
+const MapillaryValidationCard = lazy(() => import('./components/MapillaryValidationCard'));
+const ADMIN_EMAIL = 'tomasvullo@gmail.com';
 
 interface ToastItem {
   id: number;
@@ -87,6 +93,12 @@ interface ReportVoteSummary {
   mine?: 'confirm' | 'gone';
   loading?: boolean;
   loadedAtMs: number;
+}
+
+interface CachedGeocodeEntry {
+  lng: number;
+  lat: number;
+  ts: number;
 }
 
 const DEFAULT_LAYERS: LayerVisibility = {
@@ -109,36 +121,75 @@ const MLY_LABELS: Record<string, string> = {
   disabled_parking: 'Espacio reservado discapacidad',
 };
 
+function normalizeDiacritics(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+const HOLIDAY_MAP = buildHolidayMap((feriadosJson.holidays || []) as HolidayItem[]);
+const BARRIOS_LIST = (barriosJson.barrios || []) as BarrioIndexItem[];
+const BARRIOS_SEARCH_INDEX = BARRIOS_LIST.map((b) => ({
+  item: b,
+  norm: normalizeDiacritics(b.name),
+}));
+
+const GEOCODE_CACHE_KEY = 'baquia_geocode_cache_v1';
+const GEOCODE_CACHE_TTL_MS = 14 * 24 * 3600_000;
+const GEOCODE_CACHE_MAX = 50;
+
+function readGeocodeCache(): Record<string, CachedGeocodeEntry> {
+  try {
+    const raw = window.localStorage.getItem(GEOCODE_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, CachedGeocodeEntry>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeGeocodeCache(key: string, lng: number, lat: number): void {
+  try {
+    const map = readGeocodeCache();
+    map[key] = { lng, lat, ts: Date.now() };
+    const keys = Object.keys(map);
+    if (keys.length > GEOCODE_CACHE_MAX) {
+      keys
+        .sort((a, b) => (map[a]?.ts || 0) - (map[b]?.ts || 0))
+        .slice(0, keys.length - GEOCODE_CACHE_MAX)
+        .forEach((k) => delete map[k]);
+    }
+    window.localStorage.setItem(GEOCODE_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 export function App() {
-  const initialPrefsRef = useRef(loadPreferences());
-  const initialMapViewRef = useRef<MapViewport>(
-    initialPrefsRef.current.mapView ?? DEFAULT_CABA_VIEW,
-  );
+  const [initialPrefs] = useState(() => loadPreferences());
+  const initialMapViewRef = useRef<MapViewport>(initialPrefs.mapView ?? DEFAULT_CABA_VIEW);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof initialPrefsRef.current.darkMode === 'boolean') {
-      return initialPrefsRef.current.darkMode;
+    if (typeof initialPrefs.darkMode === 'boolean') {
+      return initialPrefs.darkMode;
     }
     if (typeof window === 'undefined') return true;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  // Official ART Clock & Argentina Holidays
+  // Official ART Clock & Argentina Holidays (holidays bundled statically -> 0 boot fetch, 0 flash)
   const [clockStatus, setClockStatus] = useState<ClockStatus>(() => getClockStatus());
   const [liveNowMs, setLiveNowMs] = useState<number>(() => getOfficialNowMs());
   const [timeMode, setTimeMode] = useState<'live' | 'custom'>('live');
   const [customStartMs, setCustomStartMs] = useState<number>(() => getOfficialNowMs());
-  const [stayHours, setStayHours] = useState<number>(() => initialPrefsRef.current.stayHours ?? 3);
-  const [holidaysList, setHolidaysList] = useState<HolidayItem[]>([]);
-  const [barriosList, setBarriosList] = useState<BarrioIndexItem[]>([]);
+  const [stayHours, setStayHours] = useState<number>(() => initialPrefs.stayHours ?? 3);
 
   // Configurable Reminder (opt-in + user lead minutes, persisted locally)
-  const [remEnabled, setRemEnabled] = useState<boolean>(
-    () => initialPrefsRef.current.remEnabled ?? true,
-  );
-  const [remLeadMin, setRemLeadMin] = useState<number>(
-    () => initialPrefsRef.current.remLeadMin ?? 30,
-  );
+  const [remEnabled, setRemEnabled] = useState<boolean>(() => initialPrefs.remEnabled ?? true);
+  const [remLeadMin, setRemLeadMin] = useState<number>(() => initialPrefs.remLeadMin ?? 30);
 
   // Map layers & interaction
   const [layers, setLayers] = useState<LayerVisibility>(DEFAULT_LAYERS);
@@ -159,12 +210,14 @@ export function App() {
   // Address / Barrio Search
   const [searchText, setSearchText] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const lastNominatimAtRef = useRef<number>(0);
+  const nominatimBackoffUntilRef = useRef<number>(0);
 
   // Lazy Firebase Auth + On-Demand Community Data
   const fbRef = useRef<FirebaseClientModule | null>(null);
   const authAttachedRef = useRef(false);
   const unsubAuthRef = useRef<(() => void) | null>(null);
-  const unsubSessionsRef = useRef<(() => void) | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
@@ -198,51 +251,45 @@ export function App() {
     [],
   );
 
-  // Apply dark mode class & persist user preferences locally
+  // Apply dark mode class & persist user preferences locally (skip redundant mount write)
+  const didMountThemeRef = useRef(false);
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    if (!didMountThemeRef.current) {
+      didMountThemeRef.current = true;
+      return;
+    }
     savePreferencesPatch({ darkMode });
   }, [darkMode]);
 
+  const didMountPrefsRef = useRef(false);
   useEffect(() => {
+    if (!didMountPrefsRef.current) {
+      didMountPrefsRef.current = true;
+      return;
+    }
     savePreferencesPatch({ stayHours, remEnabled, remLeadMin });
   }, [stayHours, remEnabled, remLeadMin]);
 
-  // Sync official server time on mount, throttle resync on visibilitychange (5m), and pause clock while hidden
+  // Sync official server time on mount, throttle resync on visibilitychange (30m)
   useEffect(() => {
     let mounted = true;
-    let intervalId: number | null = null;
-
-    const startTick = () => {
-      if (intervalId !== null) return;
-      intervalId = window.setInterval(() => {
-        if (!document.hidden) setLiveNowMs(getOfficialNowMs());
-      }, 30_000);
-    };
-    const stopTick = () => {
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
 
     const doSync = async (forceInitial: boolean) => {
-      const st = forceInitial ? await syncOfficialClock() : await syncOfficialClockIfStale(5 * 60_000);
+      const st = forceInitial
+        ? await syncOfficialClock()
+        : await syncOfficialClockIfStale(30 * 60_000);
       if (!mounted) return;
       setClockStatus(st);
       setLiveNowMs(getOfficialNowMs());
     };
 
     doSync(true);
-    if (!document.hidden) startTick();
 
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         setLiveNowMs(getOfficialNowMs());
-        startTick();
         doSync(false);
-      } else {
-        stopTick();
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -250,26 +297,49 @@ export function App() {
     return () => {
       mounted = false;
       document.removeEventListener('visibilitychange', onVis);
-      stopTick();
     };
   }, []);
 
-  // Load static Argentina holidays + 48 barrios quick-jump index
+  // Minute-aligned live clock ticker (paused in 'custom' mode and when tab is hidden)
   useEffect(() => {
-    fetch('/data/feriados_ar.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.holidays) setHolidaysList(d.holidays);
-      })
-      .catch(() => {});
+    if (timeMode !== 'live') return;
+    let timerId: number | null = null;
 
-    fetch('/data/barrios_index.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.barrios) setBarriosList(d.barrios);
-      })
-      .catch(() => {});
-  }, []);
+    const scheduleNextMinute = () => {
+      if (document.hidden) return;
+      const now = getOfficialNowMs();
+      const delay = Math.max(1000, 60_000 - (now % 60_000) + 150);
+      timerId = window.setTimeout(() => {
+        if (!document.hidden) {
+          setLiveNowMs(getOfficialNowMs());
+          scheduleNextMinute();
+        }
+      }, delay);
+    };
+
+    const stopTick = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    if (!document.hidden) scheduleNextMinute();
+
+    const onVis = () => {
+      stopTick();
+      if (document.visibilityState === 'visible') {
+        setLiveNowMs(getOfficialNowMs());
+        scheduleNextMinute();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      stopTick();
+    };
+  }, [timeMode]);
 
   // Lazy Firebase Auth attachment (only downloads vendor-firebase if returning signed-in user or user triggers auth)
   const attachFirebaseAuth = useCallback((fb: FirebaseClientModule) => {
@@ -279,18 +349,25 @@ export function App() {
     unsubAuthRef.current = fb.subscribeAuth((u) => {
       setUser(u);
       markAuthHint(Boolean(u));
-      if (u) setAuthFallbackUrl(null);
-      unsubSessionsRef.current?.();
-      unsubSessionsRef.current = null;
       if (u) {
-        unsubSessionsRef.current = fb.subscribeUserSessions(u.uid, setSessions, (err) => {
-          console.error(err);
-        });
+        setAuthFallbackUrl(null);
+        fb.fetchUserSessionsOnce(u.uid)
+          .then((items) => {
+            if (fb.auth.currentUser?.uid === u.uid) {
+              setSessions(items);
+            }
+          })
+          .catch((err) => {
+            console.error(err);
+          });
       } else {
         setSessions([]);
         setReports([]);
         setVotesByReport({});
+        setSelected((cur) => (cur?.type === 'report' ? null : cur));
         setLayers((prev) => (prev.community ? { ...prev, community: false } : prev));
+        fb.clearSessionsCache();
+        fb.clearVotesCache();
         fb.clearSignReportsCache();
       }
     });
@@ -304,18 +381,34 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    hasPriorFirebaseSession().then((hasPrior) => {
-      if (!active || !hasPrior) return;
-      loadFirebaseClient().then((fb) => {
-        if (active) attachFirebaseAuth(fb);
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+
+    const rehydrate = () => {
+      hasPriorFirebaseSession().then((hasPrior) => {
+        if (!active || !hasPrior) return;
+        loadFirebaseClient().then((fb) => {
+          if (active) attachFirebaseAuth(fb);
+        });
       });
-    });
+    };
+
+    const win = typeof window !== 'undefined' ? window : undefined;
+    if (win && typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(rehydrate, { timeout: 1200 });
+    } else if (win) {
+      timeoutId = globalThis.setTimeout(rehydrate, 150) as unknown as number;
+    }
+
     return () => {
       active = false;
+      if (idleId !== null && win && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) globalThis.clearTimeout(timeoutId);
+      searchAbortRef.current?.abort();
       unsubAuthRef.current?.();
-      unsubSessionsRef.current?.();
       unsubAuthRef.current = null;
-      unsubSessionsRef.current = null;
       authAttachedRef.current = false;
     };
   }, [attachFirebaseAuth]);
@@ -355,9 +448,28 @@ export function App() {
     const fb = fbRef.current;
     if (!fb) return;
     const existing = votesByReportRef.current[reportId];
-    if (!force && existing && !existing.loading && Date.now() - existing.loadedAtMs < 5 * 60_000) {
+    if (existing?.loading) return;
+    if (!force && existing && Date.now() - existing.loadedAtMs < 15 * 60_000) {
       return;
     }
+
+    if (!force) {
+      const cached = fb.getCachedVoteSummary(reportId, uid);
+      if (cached) {
+        setVotesByReport((prev) => ({
+          ...prev,
+          [reportId]: {
+            confirm: cached.confirm,
+            gone: cached.gone,
+            mine: cached.mine,
+            loading: false,
+            loadedAtMs: cached.loadedAtMs,
+          },
+        }));
+        return;
+      }
+    }
+
     setVotesByReport((prev) => ({
       ...prev,
       [reportId]: {
@@ -378,9 +490,11 @@ export function App() {
         else gone += 1;
         if (v.ownerId === uid) mine = v.vote;
       }
+      const loadedAtMs = Date.now();
+      fb.saveCachedVoteSummary(reportId, { confirm, gone, mine, uid, loadedAtMs });
       setVotesByReport((prev) => ({
         ...prev,
-        [reportId]: { confirm, gone, mine, loading: false, loadedAtMs: Date.now() },
+        [reportId]: { confirm, gone, mine, loading: false, loadedAtMs },
       }));
     } catch (err) {
       console.error(err);
@@ -398,25 +512,26 @@ export function App() {
   }, []);
 
   // Load votes ONLY for the single community report the user taps
+  const selectedReportId = selected?.type === 'report' ? selected.report.id : null;
   useEffect(() => {
-    if (!user || selected?.type !== 'report') return;
-    loadReportVotes(selected.report.id, user.uid, false);
-  }, [user, selected, loadReportVotes]);
+    if (!user || !selectedReportId) return;
+    loadReportVotes(selectedReportId, user.uid, false);
+  }, [user, selectedReportId, loadReportVotes]);
 
-  const holidayMap = useMemo(() => buildHolidayMap(holidaysList), [holidaysList]);
   const activeStartMs = timeMode === 'live' ? liveNowMs : customStartMs;
+  const evalStartMs = Math.floor(activeStartMs / 60_000) * 60_000;
 
   const aveWindow = useMemo(
-    () => evalRegimeWindow('ave', activeStartMs, stayHours, holidayMap),
-    [activeStartMs, stayHours, holidayMap],
+    () => evalRegimeWindow('ave', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
   );
   const medWindow = useMemo(
-    () => evalRegimeWindow('med', activeStartMs, stayHours, holidayMap),
-    [activeStartMs, stayHours, holidayMap],
+    () => evalRegimeWindow('med', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
   );
   const cajWindow = useMemo(
-    () => evalRegimeWindow('caj', activeStartMs, stayHours, holidayMap),
-    [activeStartMs, stayHours, holidayMap],
+    () => evalRegimeWindow('caj', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
   );
   const blinkayCost = useMemo(() => calcBlinkayCost(medWindow.activeMins), [medWindow.activeMins]);
 
@@ -555,14 +670,14 @@ export function App() {
         Notification.requestPermission().catch(() => {});
       }
 
-      const ev = evaluateVeredaWindow(vereda.props.rule, activeStartMs, stayHours, holidayMap);
+      const ev = evaluateVeredaWindow(vereda.props.rule, evalStartMs, stayHours, HOLIDAY_MAP);
       const blinkayAddr =
         vereda.props.rule === 5 || vereda.props.rule === 6
           ? normalizeStreetForBlinkay(vereda.props.calle, vereda.props.alt)
           : '';
 
-      const activeIds = sessions.filter((s) => s.active).map((s) => s.id);
-      await authCtx.fb.saveParkingSession(
+      const existingIds = sessions.map((s) => s.id);
+      const created = await authCtx.fb.saveParkingSession(
         {
           lat: vereda.lngLat[1],
           lng: vereda.lngLat[0],
@@ -580,8 +695,9 @@ export function App() {
           nextChangeMs: ev.nextChangeMs || 0,
           note: '',
         },
-        activeIds,
+        existingIds,
       );
+      setSessions([created]);
 
       pushToast(
         '🚗 Ubicación guardada',
@@ -619,7 +735,7 @@ export function App() {
       setReports((prev) => {
         const next = [created, ...prev.filter((x) => x.id !== created.id)];
         if (prev.length > 0) authCtx.fb.updateSignReportsCache(next);
-        else authCtx.fb.clearSignReportsCache();
+        else authCtx.fb.prependSignReportToCache(created);
         return next;
       });
       setLayers((prev) => (prev.community ? prev : { ...prev, community: true }));
@@ -646,9 +762,32 @@ export function App() {
   const handleVote = async (reportId: string, vote: 'confirm' | 'gone') => {
     const authCtx = await ensureSignedIn();
     if (!authCtx) return;
+    const prevSummary = votesByReportRef.current[reportId];
+    if (prevSummary?.mine === vote) return;
     try {
-      await authCtx.fb.voteSignReport(reportId, vote);
-      await loadReportVotes(reportId, authCtx.user.uid, true);
+      await authCtx.fb.voteSignReport(reportId, vote, {
+        knownExistingVote: prevSummary?.mine,
+      });
+      // Optimistically update vote counts in state & persistent cache (avoids re-reading up to 200 docs!)
+      const prevMine = prevSummary?.mine;
+      let confirm = prevSummary?.confirm ?? 0;
+      let gone = prevSummary?.gone ?? 0;
+      if (prevMine === 'confirm') confirm = Math.max(0, confirm - 1);
+      else if (prevMine === 'gone') gone = Math.max(0, gone - 1);
+      if (vote === 'confirm') confirm += 1;
+      else gone += 1;
+      const loadedAtMs = Date.now();
+      authCtx.fb.saveCachedVoteSummary(reportId, {
+        confirm,
+        gone,
+        mine: vote,
+        uid: authCtx.user.uid,
+        loadedAtMs,
+      });
+      setVotesByReport((prev) => ({
+        ...prev,
+        [reportId]: { confirm, gone, mine: vote, loading: false, loadedAtMs },
+      }));
       pushToast(
         vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
         'Gracias por ayudar a mantener el mapa al día.',
@@ -659,39 +798,93 @@ export function App() {
     }
   };
 
-  // Search barrio (instant local) or CABA street address (Nominatim bounded to CABA)
+  // Search barrio (instant local, accent-insensitive) or CABA street address (cached Nominatim with throttle/backoff)
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchText.trim();
     if (!q) return;
-    const ql = q.toLowerCase();
-    const barrioHit = barriosList.find((b) => b.name.toLowerCase().includes(ql));
-    if (barrioHit && !/\d/.test(q)) {
-      mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+    const qNorm = normalizeDiacritics(q);
+    const barrioMatch = BARRIOS_SEARCH_INDEX.find((b) => b.norm.includes(qNorm))?.item;
+    if (barrioMatch && !/\d/.test(q)) {
+      mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       return;
     }
+    if (qNorm.length < 3) {
+      pushToast('Búsqueda muy corta', 'Escribí al menos 3 letras o elegí un barrio.', 'info');
+      return;
+    }
+
+    const cacheMap = readGeocodeCache();
+    const cachedHit = cacheMap[qNorm];
+    if (cachedHit && Date.now() - cachedHit.ts < GEOCODE_CACHE_TTL_MS) {
+      mapHandleRef.current?.flyTo(cachedHit.lng, cachedHit.lat, 16.5);
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (nowMs < nominatimBackoffUntilRef.current) {
+      if (barrioMatch) {
+        mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
+      } else {
+        pushToast('Buscador temporalmente limitado', 'Esperá unos segundos antes de buscar otra dirección.', 'warn');
+      }
+      return;
+    }
+
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setSearching(true);
+    let timeoutId: number | null = null;
     try {
+      // Respect Nominatim 1 req/sec policy on client
+      const waitMs = 1100 - (Date.now() - lastNominatimAtRef.current);
+      if (waitMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+        if (controller.signal.aborted) return;
+      }
+      lastNominatimAtRef.current = Date.now();
+      timeoutId = window.setTimeout(() => controller.abort(), 8000);
+
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&bounded=1&viewbox=-58.532,-34.526,-58.334,-34.706&q=${encodeURIComponent(
         `${q}, Ciudad Autónoma de Buenos Aires, Argentina`,
       )}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.status === 429 || res.status === 403 || res.status >= 500) {
+        const retryAfterSec = Number(res.headers.get('retry-after')) || 60;
+        nominatimBackoffUntilRef.current = Date.now() + Math.min(300, Math.max(15, retryAfterSec)) * 1000;
+        throw new Error(`HTTP_${res.status}`);
+      }
       if (res.ok) {
         const arr = (await res.json()) as Array<{ lon: string; lat: string; display_name: string }>;
         if (arr.length > 0) {
-          mapHandleRef.current?.flyTo(parseFloat(arr[0].lon), parseFloat(arr[0].lat), 16.5);
-          return;
+          const lng = parseFloat(arr[0].lon);
+          const lat = parseFloat(arr[0].lat);
+          if (Number.isFinite(lng) && Number.isFinite(lat)) {
+            writeGeocodeCache(qNorm, lng, lat);
+            mapHandleRef.current?.flyTo(lng, lat, 16.5);
+            return;
+          }
         }
       }
-      if (barrioHit) {
-        mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+      if (barrioMatch) {
+        mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
         pushToast('Sin resultados en CABA', `No encontramos "${q}" dentro de la Ciudad de Buenos Aires.`, 'info');
       }
-    } catch {
-      if (barrioHit) mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      if (barrioMatch) {
+        mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
+      } else {
+        pushToast('No se pudo buscar ahora', 'Verificá tu conexión o probá buscando por barrio.', 'warn');
+      }
     } finally {
-      setSearching(false);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (searchAbortRef.current === controller) {
+        searchAbortRef.current = null;
+        setSearching(false);
+      }
     }
   };
 
@@ -706,7 +899,7 @@ export function App() {
     if (kind === 'eve_1930') {
       // Pick next weekday (Mon-Thu) at 19:30
       let ms = artDateTimeToEpochMs(nowArt.isoDate, '19:30');
-      while ([0, 5, 6].includes(toArtParts(ms).dow) || holidayMap.has(toArtParts(ms).isoDate)) {
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || HOLIDAY_MAP.has(toArtParts(ms).isoDate)) {
         ms += 86_400_000;
       }
       setCustomStartMs(ms);
@@ -714,7 +907,7 @@ export function App() {
       setStayHours(3);
     } else if (kind === 'night_22') {
       let ms = artDateTimeToEpochMs(nowArt.isoDate, '22:00');
-      while ([0, 5, 6].includes(toArtParts(ms).dow) || holidayMap.has(toArtParts(ms).isoDate)) {
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || HOLIDAY_MAP.has(toArtParts(ms).isoDate)) {
         ms += 86_400_000;
       }
       setCustomStartMs(ms);
@@ -754,24 +947,69 @@ export function App() {
     });
   };
 
+  // Stable callbacks for React.memo(ParkingMap)
+  const handleMapSelectFeature = useCallback((f: SelectedFeature) => {
+    setSelected(f);
+    if (f) setDrawerCollapsed(false);
+  }, []);
+
+  const handleMapPickReportLocation = useCallback(
+    (info: {
+      lng: number;
+      lat: number;
+      street: string;
+      altura: string;
+      lado: 'I' | 'D' | '';
+      barrio: string;
+    }) => {
+      setReportDraft(info);
+    },
+    [],
+  );
+
+  const handleMapMoveEnd = useCallback((view: MapViewport) => {
+    savePreferencesPatch({ mapView: view });
+  }, []);
+
+  const handleMapGpsUpdate = useCallback((_lng: number, _lat: number, ts: number) => {
+    const st = syncFromGpsTimestamp(ts);
+    setClockStatus(st);
+  }, []);
+
   const artStart = toArtParts(activeStartMs);
-  const todayHolidayName = holidayMap.get(artStart.isoDate);
+  const todayHolidayName = HOLIDAY_MAP.get(artStart.isoDate);
   const tomorrowIso = toArtParts(activeStartMs + 86_400_000).isoDate;
-  const tomorrowHolidayName = holidayMap.get(tomorrowIso);
+  const tomorrowHolidayName = HOLIDAY_MAP.get(tomorrowIso);
+
+  // Memoize selected vereda evaluation & Blinkay normalization so reminderPreview & inspector share 1 computation
+  const selectedVeredaRule = selected?.type === 'vereda' ? selected.props.rule : null;
+  const selectedVeredaEval = useMemo(
+    () =>
+      selectedVeredaRule !== null
+        ? evaluateVeredaWindow(selectedVeredaRule, evalStartMs, stayHours, HOLIDAY_MAP)
+        : null,
+    [selectedVeredaRule, evalStartMs, stayHours],
+  );
+  const selectedVeredaCalle = selected?.type === 'vereda' ? selected.props.calle : '';
+  const selectedVeredaAlt = selected?.type === 'vereda' ? selected.props.alt : '';
+  const selectedVeredaBlinkayAddr = useMemo(
+    () =>
+      selectedVeredaRule === 5 || selectedVeredaRule === 6
+        ? normalizeStreetForBlinkay(selectedVeredaCalle, selectedVeredaAlt)
+        : '',
+    [selectedVeredaRule, selectedVeredaCalle, selectedVeredaAlt],
+  );
 
   // Reminder preview target (for selected vereda/cajon or global window)
   const reminderPreview = useMemo(() => {
-    if (selected?.type === 'vereda') {
-      const ev = evaluateVeredaWindow(selected.props.rule, activeStartMs, stayHours, holidayMap);
-      if (ev.nextChangeMs) {
-        const isMed = selected.props.rule === 5 || selected.props.rule === 6;
-        return {
-          title: `${selected.props.calle} ${selected.props.alt}`,
-          atMs: ev.nextChangeMs,
-          isMed,
-          crosses: ev.crossesChange,
-        };
-      }
+    if (selected?.type === 'vereda' && selectedVeredaEval?.nextChangeMs) {
+      const isMed = selected.props.rule === 5 || selected.props.rule === 6;
+      return {
+        title: `${selected.props.calle} ${selected.props.alt}`,
+        atMs: selectedVeredaEval.nextChangeMs,
+        isMed,
+        crosses: selectedVeredaEval.crossesChange,
+      };
     }
     if (aveWindow.crossesIntoActive && aveWindow.firstOnMs) {
       return { title: 'Avenidas (7–21 h)', atMs: aveWindow.firstOnMs, isMed: false, crosses: true };
@@ -783,7 +1021,7 @@ export function App() {
       return { title: 'Cierre horario Medido', atMs: medWindow.firstOffMs, isMed: true, crosses: false };
     }
     return null;
-  }, [selected, activeStartMs, stayHours, holidayMap, aveWindow, medWindow]);
+  }, [selected, selectedVeredaEval, aveWindow, medWindow]);
 
   return (
     <div className="app-shell">
@@ -849,7 +1087,7 @@ export function App() {
               list="caba-barrios-list"
             />
             <datalist id="caba-barrios-list">
-              {barriosList.map((b) => (
+              {BARRIOS_LIST.map((b) => (
                 <option key={b.name} value={b.name} />
               ))}
             </datalist>
@@ -1041,16 +1279,10 @@ export function App() {
             reports={reports}
             activeSession={activeSession}
             reportPickMode={reportPickMode}
-            onSelectFeature={(f) => {
-              setSelected(f);
-              if (f) setDrawerCollapsed(false);
-            }}
-            onPickReportLocation={(info) => setReportDraft(info)}
-            onMoveEnd={(view) => savePreferencesPatch({ mapView: view })}
-            onGpsUpdate={(_lng, _lat, ts) => {
-              const st = syncFromGpsTimestamp(ts);
-              setClockStatus(st);
-            }}
+            onSelectFeature={handleMapSelectFeature}
+            onPickReportLocation={handleMapPickReportLocation}
+            onMoveEnd={handleMapMoveEnd}
+            onGpsUpdate={handleMapGpsUpdate}
             mapHandleRef={mapHandleRef}
           />
 
@@ -1204,7 +1436,9 @@ export function App() {
                     className="btn chip danger"
                     onClick={async () => {
                       const fb = await ensureFirebaseReady();
-                      await fb.clearParkingSession(activeSession.id);
+                      const removedId = activeSession.id;
+                      await fb.clearParkingSession(removedId);
+                      setSessions((prev) => prev.filter((s) => s.id !== removedId));
                     }}
                     title="Quitar estacionamiento guardado"
                   >
@@ -1295,12 +1529,12 @@ export function App() {
                   ))}
                 </div>
               </div>
-            ) : selected.type === 'vereda' ? (
+            ) : selected.type === 'vereda' && selectedVeredaEval ? (
               (() => {
                 const p = selected.props;
-                const ev = evaluateVeredaWindow(p.rule, activeStartMs, stayHours, holidayMap);
+                const ev = selectedVeredaEval;
                 const isMed = p.rule === 5 || p.rule === 6;
-                const blinkayAddr = normalizeStreetForBlinkay(p.calle, p.alt);
+                const blinkayAddr = selectedVeredaBlinkayAddr;
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -1494,13 +1728,25 @@ export function App() {
                     {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
                   </strong>
                 </div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span>Detección vial: Mapillary (CC BY-SA 4.0)</span>
+                  <a
+                    href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=18`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                  >
+                    Mapillary <ExternalLink size={11} />
+                  </a>
+                </div>
               </div>
-            ) : (
+            ) : selected.type === 'report' ? (
               (() => {
                 const r = selected.report;
                 const vc = votesByReport[r.id] || { confirm: 0, gone: 0, loading: true, loadedAtMs: 0 };
                 const confirmLbl = vc.loading ? '…' : String(vc.confirm);
                 const goneLbl = vc.loading ? '…' : String(vc.gone);
+                const isAdminUser = Boolean(user?.email && user.email.toLowerCase() === ADMIN_EMAIL);
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1566,10 +1812,45 @@ export function App() {
                         </>
                       )}
                     </div>
+                    {isAdminUser && user && (
+                      <Suspense fallback={null}>
+                        <MapillaryValidationCard
+                          report={r}
+                          user={user}
+                          onAdminDeleteReport={async (reportId) => {
+                            try {
+                              const token = await user.getIdToken();
+                              const res = await fetch(`/api/admin/reports/${encodeURIComponent(reportId)}`, {
+                                method: 'DELETE',
+                                headers: { Authorization: `Bearer ${token}` },
+                              });
+                              if (!res.ok) {
+                                const data = await res.json().catch(() => ({}));
+                                throw new Error(data?.message || `HTTP ${res.status}`);
+                              }
+                              const fb = await ensureFirebaseReady();
+                              setReports((prev) => {
+                                const next = prev.filter((x) => x.id !== reportId);
+                                fb.updateSignReportsCache(next);
+                                return next;
+                              });
+                              setSelected(null);
+                              pushToast('Reporte quitado (Admin)', 'El reporte fue eliminado tras moderación.', 'info');
+                            } catch (err) {
+                              pushToast(
+                                'No se pudo quitar el reporte',
+                                err instanceof Error ? err.message : 'Error de moderación.',
+                                'danger',
+                              );
+                            }
+                          }}
+                        />
+                      </Suspense>
+                    )}
                   </div>
                 );
               })()
-            )}
+            ) : null}
           </div>
 
           {/* Configurable Reminder Card */}
@@ -1750,14 +2031,16 @@ export function App() {
         </aside>
       </div>
 
-      {/* Community Sign Report Modal */}
+      {/* Community Sign Report Modal (lazy-loaded on demand) */}
       {reportDraft && (
-        <ReportModal
-          initial={reportDraft}
-          submitting={submittingReport}
-          onClose={() => setReportDraft(null)}
-          onSubmit={handleCreateReport}
-        />
+        <Suspense fallback={null}>
+          <ReportModal
+            initial={reportDraft}
+            submitting={submittingReport}
+            onClose={() => setReportDraft(null)}
+            onSubmit={handleCreateReport}
+          />
+        </Suspense>
       )}
     </div>
   );

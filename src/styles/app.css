@@ -250,6 +250,13 @@ body,
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
+@media (pointer: coarse), (max-width: 920px) {
+  .glass-box {
+    background: var(--card);
+    backdrop-filter: none;
+  }
+}
+
 .map-legend {
   position: absolute;
   bottom: 10px;

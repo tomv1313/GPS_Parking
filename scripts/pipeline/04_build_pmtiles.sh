@@ -8,7 +8,7 @@ PMTILES_OUT="${OUT_DIR}/caba_estacionamiento.pmtiles"
 rm -rf "${TMP_DIR}"
 mkdir -p "${TMP_DIR}"
 
-echo "=== [1/4] Overview layers (z10-z15): barrios, zonas_tarifadas, metrobus, ciclovias ==="
+echo "=== [1/4] Overview layers (z10-z15): zonas_tarifadas, metrobus, ciclovias (pruned unused barrios) ==="
 tippecanoe \
   -o "${TMP_DIR}/overview.pmtiles" \
   --force \
@@ -16,13 +16,12 @@ tippecanoe \
   --no-feature-limit \
   --no-tile-size-limit \
   --detect-shared-borders \
-  -L "barrios:${OUT_DIR}/barrios.geojson" \
+  -y tarifa \
   -L "zonas_tarifadas:${OUT_DIR}/zonas_tarifadas.geojson" \
   -L "metrobus:${OUT_DIR}/metrobus.geojson" \
   -L "ciclovias:${OUT_DIR}/ciclovias.geojson"
 
-echo "=== [2/4] Street-level layers (z13-z15): veredas (50,407) + garajes (3,409) ==="
-# Exclude redundant verbose labels (-x rtxt -x thor) since rule (0..6) & tar encode them compactly
+echo "=== [2/4] Street-level layers (z13-z15): veredas + garajes (strict -y attribute allowlist) ==="
 tippecanoe \
   -o "${TMP_DIR}/streets.pmtiles" \
   --force \
@@ -30,25 +29,34 @@ tippecanoe \
   --no-feature-limit \
   --no-tile-size-limit \
   --simplification=2 \
-  -x rtxt -x thor \
+  -y calle -y alt -y lado -y barrio -y rule -y tar -y bus -y caj -y mnp -y mcic -y mcnf \
+  -y nombre -y dir -y tipo -y horas \
   -L "veredas:${OUT_DIR}/veredas.geojson" \
   -L "garajes:${OUT_DIR}/garajes.geojson"
 
-echo "=== [3/4] Curb-detail layers (z14-z15): paradas_colectivo, cajones, mapillary_signs, osm_signs ==="
+echo "=== [3/4] Curb-detail layers (z14-z15): paradas_colectivo_zonas, cajones, recent mapillary_signs ==="
+# Pre-filter mapillary_signs to recent == 1 (older signs are never rendered by the client)
+python3 - "${OUT_DIR}/mapillary_signs.geojson" "${TMP_DIR}/mapillary_signs_recent.geojson" << 'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    fc = json.load(f)
+fc["features"] = [ft for ft in fc.get("features", []) if ft.get("properties", {}).get("recent") == 1]
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(fc, f, separators=(",", ":"))
+PY
+
 tippecanoe \
   -o "${TMP_DIR}/details.pmtiles" \
   --force \
   -Z14 -z15 \
   --no-feature-limit \
   --no-tile-size-limit \
-  -x regla \
+  -y calle -y altura -y lineas -y kind -y label -y horario -y cat -y recent -y yr -y dir -y ang \
   -L "paradas_colectivo_zonas:${OUT_DIR}/paradas_colectivo_zonas.geojson" \
-  -L "paradas_colectivo_pts:${OUT_DIR}/paradas_colectivo_pts.geojson" \
   -L "cajones_especiales:${OUT_DIR}/cajones_especiales.geojson" \
-  -L "mapillary_signs:${OUT_DIR}/mapillary_signs.geojson" \
-  -L "osm_signs:${OUT_DIR}/osm_signs.geojson"
+  -L "mapillary_signs:${TMP_DIR}/mapillary_signs_recent.geojson"
 
-echo "=== [4/4] Joining all 11 vector layers into single PMTiles archive ==="
+echo "=== [4/4] Joining 8 active vector layers into compact PMTiles archive ==="
 tile-join \
   -o "${PMTILES_OUT}" \
   --force \

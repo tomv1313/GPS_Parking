@@ -111,3 +111,37 @@ test('buildParkingReminderIcs produces valid RFC 5545 VEVENT + VALARM with custo
   assert.match(ics, /Agüero 1652/);
   assert.match(ics, /END:VCALENDAR/);
 });
+
+test('syncFromGpsTimestamp preserves object identity when server clock is synced (prevents 1 Hz re-renders)', async () => {
+  const { applyExternalSync, syncFromGpsTimestamp, getClockStatus } = await import(
+    '../src/core/officialClock.ts'
+  );
+  const now = Date.now();
+  const s1 = applyExternalSync(now, 'server');
+  const s2 = syncFromGpsTimestamp(now + 1000);
+  assert.equal(s2, s1);
+  assert.equal(getClockStatus(), s1);
+});
+
+test('GPS_Parking client & server quota safeguards remain intact (firestore/lite, PMTiles cache, strong ETag, precompression)', async () => {
+  const fs = await import('node:fs');
+  const clientSrc = fs.readFileSync(new URL('../src/firebase/client.ts', import.meta.url), 'utf8');
+  assert.ok(clientSrc.includes("from 'firebase/firestore/lite'"), 'Must use firestore/lite bundle');
+  assert.ok(!clientSrc.includes('onSnapshot'), 'Must not open persistent onSnapshot streams');
+
+  const lazySrc = fs.readFileSync(new URL('../src/firebase/lazyClient.ts', import.meta.url), 'utf8');
+  assert.ok(lazySrc.includes("hint === '0'"), 'Must store explicit signed-out sentinel');
+
+  const mapSrc = fs.readFileSync(new URL('../src/components/ParkingMap.tsx', import.meta.url), 'utf8');
+  assert.ok(mapSrc.includes('CachedPmtilesSource'), 'Must wrap PMTiles with CacheStorage Source');
+  assert.ok(mapSrc.includes('memo(function ParkingMap'), 'ParkingMap must be memoized');
+
+  const srvSrc = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  assert.ok(srvSrc.includes('PMTILES_ETAG'), 'Must emit strong content-hash ETag for PMTiles');
+  assert.ok(srvSrc.includes("ETag"), 'Must expose ETag header');
+  assert.ok(!srvSrc.includes('no-cache, no-store, must-revalidate'), 'sw.js should allow 304 validation');
+
+  const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.ok(swSrc.includes('baquia-pmtiles-v1'), 'SW activate must preserve PMTiles CacheStorage');
+  assert.ok(swSrc.includes('baquia-estacionar-assets-v1'), 'SW must split persistent immutable assets cache');
+});

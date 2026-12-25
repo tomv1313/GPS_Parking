@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Protocol } from 'pmtiles';
+import { PMTiles, Protocol } from 'pmtiles';
+import { CachedPmtilesSource } from '../core/pmtilesCacheSource';
 import type {
   BusZoneProps,
   CajonProps,
@@ -15,12 +16,16 @@ import type {
 import type { RegimeWindowResult } from '../core/parkingRules';
 import type { MapViewport } from '../core/preferences';
 
-let pmtilesProtocolRegistered = false;
-function ensurePmtilesProtocol() {
-  if (pmtilesProtocolRegistered) return;
-  const protocol = new Protocol();
-  maplibregl.addProtocol('pmtiles', protocol.tile);
-  pmtilesProtocolRegistered = true;
+let pmtilesProtocol: Protocol | null = null;
+function ensurePmtilesProtocol(archiveHttpUrl: string) {
+  if (!pmtilesProtocol) {
+    pmtilesProtocol = new Protocol();
+    maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
+  }
+  if (!pmtilesProtocol.get(archiveHttpUrl)) {
+    const cachedSource = new CachedPmtilesSource(archiveHttpUrl);
+    pmtilesProtocol.add(new PMTiles(cachedSource));
+  }
 }
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron';
@@ -107,7 +112,7 @@ function computeDynamicColors(
   };
 }
 
-export function ParkingMap({
+export const ParkingMap = memo(function ParkingMap({
   darkMode,
   initialView,
   layers,
@@ -127,6 +132,7 @@ export function ParkingMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
   const hoverCountRef = useRef(0);
+  const prevLayerVisRef = useRef<Record<string, boolean>>({});
 
   // Keep latest callbacks/props in refs for event listeners
   const propsRef = useRef({
@@ -156,7 +162,7 @@ export function ParkingMap({
     onGpsUpdate,
   };
 
-  function syncStyleAndVisibility(map: maplibregl.Map) {
+  function syncRegimeStyle(map: maplibregl.Map) {
     if (!styleReadyRef.current) return;
     const { layers: ly, aveWindow: aveW, medWindow: medW, cajWindow: cajW } = propsRef.current;
     const c = computeDynamicColors(aveW, medW, cajW);
@@ -192,15 +198,10 @@ export function ParkingMap({
     if (map.getLayer('veredas-solid')) {
       map.setFilter('veredas-solid', solidFilter);
       map.setPaintProperty('veredas-solid', 'line-color', colorExpr);
-      map.setLayoutProperty('veredas-solid', 'visibility', ly.veredas ? 'visible' : 'none');
     }
     if (map.getLayer('veredas-dashed')) {
       map.setFilter('veredas-dashed', dashedFilter);
       map.setPaintProperty('veredas-dashed', 'line-color', colorExpr);
-      map.setLayoutProperty('veredas-dashed', 'visibility', ly.veredas ? 'visible' : 'none');
-    }
-    if (map.getLayer('veredas-alert-casing')) {
-      map.setLayoutProperty('veredas-alert-casing', 'visibility', ly.veredas ? 'visible' : 'none');
     }
 
     if (map.getLayer('zonas-tarifadas-fill')) {
@@ -211,7 +212,6 @@ export function ParkingMap({
         c.zoneFillProg,
         c.zoneFillSimple,
       ]);
-      map.setLayoutProperty('zonas-tarifadas-fill', 'visibility', ly.veredas ? 'visible' : 'none');
     }
     if (map.getLayer('zonas-tarifadas-line')) {
       map.setPaintProperty('zonas-tarifadas-line', 'line-color', [
@@ -221,7 +221,6 @@ export function ParkingMap({
         c.zoneLineProg,
         c.zoneLineSimple,
       ]);
-      map.setLayoutProperty('zonas-tarifadas-line', 'visibility', ly.veredas ? 'visible' : 'none');
     }
 
     if (map.getLayer('cajones-circle')) {
@@ -241,23 +240,6 @@ export function ParkingMap({
         c.cajAzulStroke,
         '#ffffff',
       ]);
-      map.setLayoutProperty('cajones-circle', 'visibility', ly.cajones ? 'visible' : 'none');
-    }
-
-    const visMap: [string, boolean][] = [
-      ['ciclovias-line', ly.ciclovias],
-      ['metrobus-line', ly.metrobus],
-      ['paradas-zonas-halo', ly.busZones],
-      ['paradas-zonas-line', ly.busZones],
-      ['garajes-circle', ly.garages],
-      ['garajes-label', ly.garages],
-      ['mapillary-signs-circle', ly.mapillary],
-      ['community-reports-circle', ly.community],
-    ];
-    for (const [lid, on] of visMap) {
-      if (map.getLayer(lid)) {
-        map.setLayoutProperty(lid, 'visibility', on ? 'visible' : 'none');
-      }
     }
 
     if (map.getLayer('mapillary-signs-circle')) {
@@ -267,6 +249,42 @@ export function ParkingMap({
           ? ['all', ['==', ['get', 'recent'], 1], ['in', ['get', 'cat'], ['literal', ['no_parking', 'no_stopping']]]]
           : ['==', ['get', 'recent'], 1],
       );
+    }
+  }
+
+  function syncLayerVisibility(map: maplibregl.Map, forceAll = false) {
+    if (!styleReadyRef.current) return;
+    const { layers: ly } = propsRef.current;
+    const visMap: [string, boolean][] = [
+      ['veredas-solid', ly.veredas],
+      ['veredas-dashed', ly.veredas],
+      ['veredas-alert-casing', ly.veredas],
+      ['zonas-tarifadas-fill', ly.veredas],
+      ['zonas-tarifadas-line', ly.veredas],
+      ['cajones-circle', ly.cajones],
+      ['ciclovias-line', ly.ciclovias],
+      ['metrobus-line', ly.metrobus],
+      ['paradas-zonas-halo', ly.busZones],
+      ['paradas-zonas-line', ly.busZones],
+      ['garajes-circle', ly.garages],
+      ['garajes-label', ly.garages],
+      ['mapillary-signs-circle', ly.mapillary],
+      ['community-reports-circle', ly.community],
+    ];
+    let anyHidden = false;
+    for (const [lid, on] of visMap) {
+      if (!forceAll && prevLayerVisRef.current[lid] === on) continue;
+      if (map.getLayer(lid)) {
+        map.setLayoutProperty(lid, 'visibility', on ? 'visible' : 'none');
+        prevLayerVisRef.current[lid] = on;
+        if (!on) anyHidden = true;
+      }
+    }
+    if (anyHidden && hoverCountRef.current > 0) {
+      hoverCountRef.current = 0;
+      if (!propsRef.current.reportPickMode) {
+        map.getCanvas().style.cursor = '';
+      }
     }
   }
 
@@ -549,7 +567,9 @@ export function ParkingMap({
 
     styleReadyRef.current = true;
     hoverCountRef.current = 0;
-    syncStyleAndVisibility(map);
+    prevLayerVisRef.current = {};
+    syncRegimeStyle(map);
+    syncLayerVisibility(map, true);
     syncReportsSource(map);
     syncParkedCarSource(map);
   }
@@ -557,7 +577,8 @@ export function ParkingMap({
   // Initialize MapLibre once
   useEffect(() => {
     if (!containerRef.current) return;
-    ensurePmtilesProtocol();
+    const archiveHttpUrl = `${window.location.origin}/data/caba_estacionamiento.pmtiles`;
+    ensurePmtilesProtocol(archiveHttpUrl);
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -566,6 +587,8 @@ export function ParkingMap({
       zoom: initialView.zoom,
       minZoom: 10.5,
       maxZoom: 19,
+      pixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+      maxTileCacheZoomLevels: 2,
       maxBounds: [
         [-58.56, -34.73],
         [-58.31, -34.50],
@@ -575,7 +598,7 @@ export function ParkingMap({
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
     const geoCtrl = new maplibregl.GeolocateControl({
-      positionOptions: { enableHighAccuracy: true },
+      positionOptions: { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
       trackUserLocation: true,
     });
     geoCtrl.on('geolocate', (ev: unknown) => {
@@ -623,6 +646,12 @@ export function ParkingMap({
           }
         });
       }
+      map.on('mouseout', () => {
+        hoverCountRef.current = 0;
+        if (!propsRef.current.reportPickMode) {
+          map.getCanvas().style.cursor = '';
+        }
+      });
     }
 
     map.on('click', (e) => {
@@ -703,14 +732,24 @@ export function ParkingMap({
     map.setStyle(darkMode ? STYLE_DARK : STYLE_LIGHT);
   }, [darkMode]);
 
-  // 1. Update paint/filters/visibility ONLY when actual regime booleans or layer toggles change (NOT every 30s!)
-  const styleKey = [
+  // 1a. Update regime paint/filters ONLY when regime booleans or alert filter change
+  const regimeStyleKey = [
     aveWindow.nowActive,
     aveWindow.crossesIntoActive,
     medWindow.nowActive,
     medWindow.crossesIntoActive,
     cajWindow.nowActive,
     cajWindow.crossesIntoActive,
+    layers.onlyMapillaryAlerts,
+  ].join('|');
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncRegimeStyle(map);
+  }, [regimeStyleKey]);
+
+  // 1b. Update layer visibility incrementally (diffing only layers that actually toggled)
+  const layerVisKey = [
     layers.veredas,
     layers.busZones,
     layers.garages,
@@ -719,13 +758,12 @@ export function ParkingMap({
     layers.ciclovias,
     layers.metrobus,
     layers.community,
-    layers.onlyMapillaryAlerts,
   ].join('|');
 
   useEffect(() => {
     const map = mapRef.current;
-    if (map) syncStyleAndVisibility(map);
-  }, [styleKey]);
+    if (map) syncLayerVisibility(map, false);
+  }, [layerVisKey]);
 
   // 2. Update community GeoJSON source only when reports list changes
   useEffect(() => {
@@ -751,4 +789,4 @@ export function ParkingMap({
   }, [reportPickMode]);
 
   return <div ref={containerRef} className="map-canvas" />;
-}
+});

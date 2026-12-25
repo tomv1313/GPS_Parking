@@ -113,6 +113,17 @@ export type SignReportCategory =
   | 'allowed_change'
   | 'other';
 
+export const CATEGORY_LABELS: Record<SignReportCategory, string> = {
+  no_parking: 'Cartel Prohibido Estacionar',
+  no_stopping: 'Prohibido Estacionar y Detenerse',
+  bus_bay: 'Parada de colectivo / cajón pintado',
+  ciclovia: 'Ciclovía / bicisenda nueva',
+  metered_change: 'Cambio en Estacionamiento Medido',
+  garage_closed: 'Garage cerrado / cambio de acceso',
+  allowed_change: 'Ahora permitido estacionar',
+  other: 'Otra novedad en la cuadra',
+};
+
 export type SignReportSchedule = '24h' | 'weekdays_7_21' | 'metered' | 'other';
 
 export interface SignReport {

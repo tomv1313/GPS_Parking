@@ -73,11 +73,17 @@ export function buildHolidayMap(items: HolidayItem[]): Map<string, string> {
   return map;
 }
 
-export function getDayKindAt(epochMs: number, holidays: Map<string, string>): 'weekday' | 'saturday' | 'holiday' {
-  const p = toArtParts(epochMs);
+function getDayKindFromParts(
+  p: ArtParts,
+  holidays: Map<string, string>,
+): 'weekday' | 'saturday' | 'holiday' {
   if (p.dow === 0 || holidays.has(p.isoDate)) return 'holiday';
   if (p.dow === 6) return 'saturday';
   return 'weekday';
+}
+
+export function getDayKindAt(epochMs: number, holidays: Map<string, string>): 'weekday' | 'saturday' | 'holiday' {
+  return getDayKindFromParts(toArtParts(epochMs), holidays);
 }
 
 export function isRegimeActiveAt(
@@ -86,7 +92,7 @@ export function isRegimeActiveAt(
   holidays: Map<string, string>,
 ): boolean {
   const p = toArtParts(epochMs);
-  const kind = getDayKindAt(epochMs, holidays);
+  const kind = getDayKindFromParts(p, holidays);
   if (regime === 'ave') {
     return kind === 'weekday' && p.minuteOfDay >= 7 * 60 && p.minuteOfDay < 21 * 60;
   }
@@ -341,89 +347,100 @@ export function evaluateVeredaWindow(
   };
 }
 
+const RE_AV_END = /\bAV\.?$/i;
+const RE_AV_START = /^AV\.?\b/i;
+const RE_DR_END = /,\s*DR\.?$/i;
+const RE_GRAL_END = /,\s*GRAL\.?$/i;
+const RE_TTE_GRAL_END = /,\s*TTE\.?\s*GRAL\.?$/i;
+const RE_TITLE_CASE = /(^|\s|\.)([a-zñáéíóúü])/g;
+const RE_AV_NICE_START = /^Av\./i;
+const RE_ALT_RANGE = /(\d+)\s*-\s*(\d+)/;
+const RE_ALT_SINGLE = /(\d+)/;
+
+const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.entries({
+  AGUERO: 'Agüero',
+  ALVAREZ: 'Álvarez',
+  AMENABAR: 'Amenábar',
+  ANGEL: 'Ángel',
+  ARAOZ: 'Aráoz',
+  AZCUENAGA: 'Azcuénaga',
+  BALBIN: 'Balbín',
+  BARTOLOME: 'Bartolomé',
+  BEIRO: 'Beiró',
+  BELEN: 'Belén',
+  BOLIVAR: 'Bolívar',
+  BOYACA: 'Boyacá',
+  CERVINO: 'Cerviño',
+  COLON: 'Colón',
+  CONSTITUCION: 'Constitución',
+  CORDOBA: 'Córdoba',
+  DEAN: 'Deán',
+  DIAZ: 'Díaz',
+  'ENTRE RIOS': 'Entre Ríos',
+  GASCON: 'Gascón',
+  GOMEZ: 'Gómez',
+  GUEMES: 'Güemes',
+  HIPOLITO: 'Hipólito',
+  JOSE: 'José',
+  JUAREZ: 'Juárez',
+  LOPEZ: 'López',
+  MAIPU: 'Maipú',
+  MARIA: 'María',
+  MARMOL: 'Mármol',
+  MARTIN: 'Martín',
+  MELIAN: 'Melián',
+  MEXICO: 'México',
+  MUNIZ: 'Muñiz',
+  NICOLAS: 'Nicolás',
+  OLAZABAL: 'Olazábal',
+  PARANA: 'Paraná',
+  PENA: 'Peña',
+  PERON: 'Perón',
+  PERU: 'Perú',
+  POTOSI: 'Potosí',
+  PUEYRREDON: 'Pueyrredón',
+  RAMON: 'Ramón',
+  RAUL: 'Raúl',
+  RODRIGUEZ: 'Rodríguez',
+  SAENZ: 'Sáenz',
+  'SAENZ PENA': 'Sáenz Peña',
+  'SAN MARTIN': 'San Martín',
+  'SAN NICOLAS': 'San Nicolás',
+  SANCHEZ: 'Sánchez',
+  'SANTA FE': 'Santa Fe',
+  SARANDI: 'Sarandí',
+  SOLIS: 'Solís',
+  SUPERI: 'Superí',
+  TACUARI: 'Tacuarí',
+  TUCUMAN: 'Tucumán',
+  VELEZ: 'Vélez',
+  YAPEYU: 'Yapeyú',
+}).map(([k, v]) => [new RegExp(`\\b${k}\\b`, 'gi'), v] as const);
+
 /** Normalize GCBA callejero street ("JUSTO, JUAN B. AV.", "1301 - 1399") to Blinkay search format ("Av. Juan B. Justo 1351"). */
 export function normalizeStreetForBlinkay(rawCalle: string, rawAlt: string): string {
   let s = (rawCalle || '').trim();
-  const isAv = /\bAV\.?$/i.test(s) || /^AV\.?\b/i.test(s);
+  const isAv = RE_AV_END.test(s) || RE_AV_START.test(s);
   s = s
-    .replace(/\bAV\.?$/i, '')
-    .replace(/,\s*DR\.?$/i, '')
-    .replace(/,\s*GRAL\.?$/i, '')
-    .replace(/,\s*TTE\.?\s*GRAL\.?$/i, '')
+    .replace(RE_AV_END, '')
+    .replace(RE_DR_END, '')
+    .replace(RE_GRAL_END, '')
+    .replace(RE_TTE_GRAL_END, '')
     .trim();
   if (s.includes(',')) {
     const parts = s.split(',').map((x) => x.trim()).filter(Boolean);
     if (parts.length >= 2) s = `${parts[1]} ${parts[0]}`;
   }
-  const accents: Record<string, string> = {
-    AGUERO: 'Agüero',
-    ALVAREZ: 'Álvarez',
-    AMENABAR: 'Amenábar',
-    ANGEL: 'Ángel',
-    ARAOZ: 'Aráoz',
-    AZCUENAGA: 'Azcuénaga',
-    BALBIN: 'Balbín',
-    BARTOLOME: 'Bartolomé',
-    BEIRO: 'Beiró',
-    BELEN: 'Belén',
-    BOLIVAR: 'Bolívar',
-    BOYACA: 'Boyacá',
-    CERVINO: 'Cerviño',
-    COLON: 'Colón',
-    CONSTITUCION: 'Constitución',
-    CORDOBA: 'Córdoba',
-    DEAN: 'Deán',
-    DIAZ: 'Díaz',
-    'ENTRE RIOS': 'Entre Ríos',
-    GASCON: 'Gascón',
-    GOMEZ: 'Gómez',
-    GUEMES: 'Güemes',
-    HIPOLITO: 'Hipólito',
-    JOSE: 'José',
-    JUAREZ: 'Juárez',
-    LOPEZ: 'López',
-    MAIPU: 'Maipú',
-    MARIA: 'María',
-    MARMOL: 'Mármol',
-    MARTIN: 'Martín',
-    MELIAN: 'Melián',
-    MEXICO: 'México',
-    MUNIZ: 'Muñiz',
-    NICOLAS: 'Nicolás',
-    OLAZABAL: 'Olazábal',
-    PARANA: 'Paraná',
-    PENA: 'Peña',
-    PERON: 'Perón',
-    PERU: 'Perú',
-    POTOSI: 'Potosí',
-    PUEYRREDON: 'Pueyrredón',
-    RAMON: 'Ramón',
-    RAUL: 'Raúl',
-    RODRIGUEZ: 'Rodríguez',
-    SAENZ: 'Sáenz',
-    'SAENZ PENA': 'Sáenz Peña',
-    'SAN MARTIN': 'San Martín',
-    'SAN NICOLAS': 'San Nicolás',
-    SANCHEZ: 'Sánchez',
-    'SANTA FE': 'Santa Fe',
-    SARANDI: 'Sarandí',
-    SOLIS: 'Solís',
-    SUPERI: 'Superí',
-    TACUARI: 'Tacuarí',
-    TUCUMAN: 'Tucumán',
-    VELEZ: 'Vélez',
-    YAPEYU: 'Yapeyú',
-  };
   let nice = s
     .toLowerCase()
-    .replace(/(^|\s|\.)([a-zñáéíóúü])/g, (_m, p1: string, p2: string) => p1 + p2.toUpperCase());
-  for (const [k, v] of Object.entries(accents)) {
-    nice = nice.replace(new RegExp(`\\b${k}\\b`, 'gi'), v);
+    .replace(RE_TITLE_CASE, (_m, p1: string, p2: string) => p1 + p2.toUpperCase());
+  for (const [re, replacement] of BLINKAY_ACCENT_RULES) {
+    nice = nice.replace(re, replacement);
   }
-  if (isAv && !/^Av\./i.test(nice)) nice = `Av. ${nice}`;
+  if (isAv && !RE_AV_NICE_START.test(nice)) nice = `Av. ${nice}`;
 
   let numStr = '';
-  const m = (rawAlt || '').match(/(\d+)\s*-\s*(\d+)/);
+  const m = (rawAlt || '').match(RE_ALT_RANGE);
   if (m) {
     const a = parseInt(m[1], 10);
     const b = parseInt(m[2], 10);
@@ -431,7 +448,7 @@ export function normalizeStreetForBlinkay(rawCalle: string, rawAlt: string): str
     if (a % 2 !== mid % 2) mid += 1;
     numStr = ` ${mid}`;
   } else {
-    const m1 = (rawAlt || '').match(/(\d+)/);
+    const m1 = (rawAlt || '').match(RE_ALT_SINGLE);
     if (m1) numStr = ` ${m1[1]}`;
   }
   return `${nice}${numStr}`.trim();
