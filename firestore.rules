@@ -1,0 +1,207 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection parkingSessions (ID: auto-generated) ->
+//   ownerId: string (required, immutable, == auth.uid, 1..128),
+//   lat: number (required, -34.72..-34.51), lng: number (required, -58.55..-58.32),
+//   street: string (required, <= 120), altura: string (required, <= 40),
+//   lado: string (required, in ['I','D','']), barrio: string (required, <= 60),
+//   rule: int (required, 0..6), tarifa: string (required, in ['','simple','progresiva']),
+//   blinkayAddress: string (required, <= 120),
+//   parkedAtMs: number (required, 1700000000000..4102444800000),
+//   stayHours: number (required, 1..24), reminderEnabled: bool (required),
+//   reminderLeadMin: int (required, 5..720),
+//   nextChangeMs: number (required, 0..4102444800000),
+//   note: string (required, <= 200), active: bool (required, true on create),
+//   createdAt: timestamp (required, immutable, == request.time on create),
+//   updatedAt: timestamp (required, == request.time on create/update)
+// - Collection signReports (ID: auto-generated) ->
+//   ownerId: string (required, immutable, == auth.uid, 1..128),
+//   authorName: string (required, 1..60, non-PII first name/alias only),
+//   isPublic: bool (required, immutable, == true),
+//   lat: number (required, -34.72..-34.51), lng: number (required, -58.55..-58.32),
+//   street: string (required, 1..120), altura: string (required, <= 40),
+//   lado: string (required, in ['I','D','']), barrio: string (required, <= 60),
+//   category: string (required, enum), schedule: string (required, enum),
+//   note: string (required, <= 280),
+//   createdAt: timestamp (required, immutable, == request.time on create)
+// - Collection signReportVotes (ID: "{reportId}_{uid}") ->
+//   ownerId: string (required, immutable, == auth.uid, 1..128),
+//   reportId: string (required, immutable, valid doc ID, must exist in /signReports),
+//   isPublic: bool (required, immutable, == true),
+//   vote: string (required, in ['confirm','gone']),
+//   createdAt: timestamp (required, immutable, == request.time on create),
+//   updatedAt: timestamp (required, == request.time on create/update)
+//
+// Access Matrix:
+// - parkingSessions:
+//   get/list: owner only (resource.data.ownerId == request.auth.uid);
+//   create: signed-in user (ownerId == request.auth.uid, active == true);
+//   update: owner only (immutable: ownerId, createdAt; validated full doc);
+//   delete: owner only
+// - signReports:
+//   get/list: any signed-in user where resource.data.isPublic == true;
+//   create: signed-in user (reportId matches ^[a-zA-Z0-9-]{1,128}$, ownerId == request.auth.uid, isPublic == true);
+//   update: denied (reports are immutable once published to prevent post-vote bait-and-switch; owner may delete and re-create);
+//   delete: owner only
+// - signReportVotes:
+//   get/list: any signed-in user where resource.data.isPublic == true;
+//   create: signed-in user (voteId == reportId + '_' + uid, ownerId == uid, isPublic == true, parent signReport exists);
+//   update: owner only (voteId == reportId + '_' + uid, parent signReport exists, mutable only: vote, updatedAt);
+//   delete: owner only
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isCabaCoords(lat, lng) {
+      return lat is number && lat >= -34.72 && lat <= -34.51
+        && lng is number && lng >= -58.55 && lng <= -58.32;
+    }
+
+    function isValidParkingSession(data) {
+      return hasRequiredFields([
+          'ownerId', 'lat', 'lng', 'street', 'altura', 'lado', 'barrio',
+          'rule', 'tarifa', 'blinkayAddress', 'parkedAtMs', 'stayHours',
+          'reminderEnabled', 'reminderLeadMin', 'nextChangeMs', 'note',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'lat', 'lng', 'street', 'altura', 'lado', 'barrio',
+          'rule', 'tarifa', 'blinkayAddress', 'parkedAtMs', 'stayHours',
+          'reminderEnabled', 'reminderLeadMin', 'nextChangeMs', 'note',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isCabaCoords(data.lat, data.lng)
+        && data.street is string && data.street.size() <= 120
+        && data.altura is string && data.altura.size() <= 40
+        && data.lado is string && data.lado in ['I', 'D', '']
+        && data.barrio is string && data.barrio.size() <= 60
+        && data.rule is int && data.rule >= 0 && data.rule <= 6
+        && data.tarifa is string && data.tarifa in ['', 'simple', 'progresiva']
+        && data.blinkayAddress is string && data.blinkayAddress.size() <= 120
+        && data.parkedAtMs is number && data.parkedAtMs >= 1700000000000 && data.parkedAtMs <= 4102444800000
+        && data.stayHours is number && data.stayHours >= 1 && data.stayHours <= 24
+        && data.reminderEnabled is bool
+        && data.reminderLeadMin is int && data.reminderLeadMin >= 5 && data.reminderLeadMin <= 720
+        && data.nextChangeMs is number && data.nextChangeMs >= 0 && data.nextChangeMs <= 4102444800000
+        && data.note is string && data.note.size() <= 200
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignReport(data) {
+      return hasRequiredFields([
+          'ownerId', 'authorName', 'isPublic', 'lat', 'lng', 'street',
+          'altura', 'lado', 'barrio', 'category', 'schedule', 'note', 'createdAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'authorName', 'isPublic', 'lat', 'lng', 'street',
+          'altura', 'lado', 'barrio', 'category', 'schedule', 'note', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.isPublic is bool && data.isPublic == true
+        && isCabaCoords(data.lat, data.lng)
+        && data.street is string && data.street.size() >= 1 && data.street.size() <= 120
+        && data.altura is string && data.altura.size() <= 40
+        && data.lado is string && data.lado in ['I', 'D', '']
+        && data.barrio is string && data.barrio.size() <= 60
+        && data.category is string && data.category in [
+          'no_parking', 'no_stopping', 'bus_bay', 'ciclovia',
+          'metered_change', 'garage_closed', 'allowed_change', 'other'
+        ]
+        && data.schedule is string && data.schedule in [
+          '24h', 'weekdays_7_21', 'metered', 'other'
+        ]
+        && data.note is string && data.note.size() <= 280
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSignReportVote(data) {
+      return hasRequiredFields([
+          'ownerId', 'reportId', 'isPublic', 'vote', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'reportId', 'isPublic', 'vote', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.reportId is string && data.reportId.matches('^[a-zA-Z0-9-]{1,128}$')
+        && data.isPublic is bool && data.isPublic == true
+        && data.vote is string && data.vote in ['confirm', 'gone']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /parkingSessions/{sessionId} {
+      allow get, list: if isOwner(resource.data.ownerId);
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.active == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidParkingSession(request.resource.data);
+      allow update: if isOwner(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && isValidParkingSession(request.resource.data);
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /signReports/{reportId} {
+      allow get, list: if isAuthenticated() && resource.data.isPublic == true;
+      allow create: if isAuthenticated()
+        && reportId.matches('^[a-zA-Z0-9-]{1,128}$')
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.isPublic == true
+        && request.resource.data.createdAt == request.time
+        && isValidSignReport(request.resource.data);
+      allow update: if false;
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /signReportVotes/{voteId} {
+      allow get, list: if isAuthenticated() && resource.data.isPublic == true;
+      allow create: if isAuthenticated()
+        && isValidSignReportVote(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.isPublic == true
+        && voteId == request.resource.data.reportId + '_' + request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/signReports/$(request.resource.data.reportId));
+      allow update: if isOwner(resource.data.ownerId)
+        && voteId == resource.data.reportId + '_' + request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'reportId', 'isPublic', 'createdAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vote', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/signReports/$(resource.data.reportId))
+        && isValidSignReportVote(request.resource.data);
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

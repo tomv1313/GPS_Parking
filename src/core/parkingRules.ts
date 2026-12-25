@@ -1,0 +1,393 @@
+import type { HolidayItem, RuleCode } from '../types/parking';
+
+export const BA_TZ = 'America/Argentina/Buenos_Aires';
+// Argentina has been fixed at UTC-3 year-round (no DST) since 2009.
+const ART_OFFSET_MS = -3 * 60 * 60 * 1000;
+
+export type RegimeType = 'ave' | 'med' | 'caj';
+
+export interface ArtParts {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  dow: number; // 0=Sun..6=Sat
+  hour: number;
+  minute: number;
+  minuteOfDay: number;
+  isoDate: string; // YYYY-MM-DD
+}
+
+export function toArtParts(epochMs: number): ArtParts {
+  // Shift epoch by UTC-3 and read UTC fields deterministically regardless of host/browser TZ
+  const shifted = new Date(epochMs + ART_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const day = shifted.getUTCDate();
+  const dow = shifted.getUTCDay();
+  const hour = shifted.getUTCHours();
+  const minute = shifted.getUTCMinutes();
+  const isoDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return { year, month, day, dow, hour, minute, minuteOfDay: hour * 60 + minute, isoDate };
+}
+
+export function artDateTimeToEpochMs(isoDate: string, timeHHMM: string): number {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const [hh, mm] = timeHHMM.split(':').map(Number);
+  // UTC time = ART time + 3 hours
+  return Date.UTC(y, (m || 1) - 1, d || 1, (hh || 0) + 3, mm || 0, 0, 0);
+}
+
+const DOW_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+export function fmtArtShort(epochMs: number, referenceMs?: number): string {
+  const p = toArtParts(epochMs);
+  const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  if (referenceMs !== undefined) {
+    const ref = toArtParts(referenceMs);
+    if (p.isoDate === ref.isoDate) return `Hoy ${hm}`;
+    const tomorrow = toArtParts(referenceMs + 86_400_000);
+    if (p.isoDate === tomorrow.isoDate) return `Mañana ${hm}`;
+  }
+  return `${DOW_SHORT[p.dow]} ${hm}`;
+}
+
+export function fmtArtHM(epochMs: number): string {
+  const p = toArtParts(epochMs);
+  return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+
+export function fmtDuration(mins: number): string {
+  const rounded = Math.max(0, Math.round(mins));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} min`;
+}
+
+export function buildHolidayMap(items: HolidayItem[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const h of items) {
+    if (h.fecha) map.set(h.fecha, h.nombre || 'Feriado Nacional');
+  }
+  return map;
+}
+
+export function getDayKindAt(epochMs: number, holidays: Map<string, string>): 'weekday' | 'saturday' | 'holiday' {
+  const p = toArtParts(epochMs);
+  if (p.dow === 0 || holidays.has(p.isoDate)) return 'holiday';
+  if (p.dow === 6) return 'saturday';
+  return 'weekday';
+}
+
+export function isRegimeActiveAt(
+  regime: RegimeType,
+  epochMs: number,
+  holidays: Map<string, string>,
+): boolean {
+  const p = toArtParts(epochMs);
+  const kind = getDayKindAt(epochMs, holidays);
+  if (regime === 'ave') {
+    return kind === 'weekday' && p.minuteOfDay >= 7 * 60 && p.minuteOfDay < 21 * 60;
+  }
+  // med (Blinkay) and caj (Cajones Azules): Lun-Vie hábiles 8-20, Sábados 8-13, Dom/Feriados gratis/libre
+  if (kind === 'weekday') return p.minuteOfDay >= 8 * 60 && p.minuteOfDay < 20 * 60;
+  if (kind === 'saturday') return p.minuteOfDay >= 8 * 60 && p.minuteOfDay < 13 * 60;
+  return false;
+}
+
+export interface RegimeWindowResult {
+  nowActive: boolean;
+  activeMins: number;
+  crossesIntoActive: boolean;
+  firstOnMs: number | null;
+  firstOffMs: number | null;
+  nextOnMs: number | null; // either firstOnMs during stay, or next upcoming ON within +96h
+  startMs: number;
+  endMs: number;
+}
+
+export function evalRegimeWindow(
+  regime: RegimeType,
+  startMs: number,
+  stayHours: number,
+  holidays: Map<string, string>,
+): RegimeWindowResult {
+  const stepMs = 5 * 60_000;
+  // Snap evaluation start down to 5-min grid for crisp transition times (07:00, 08:00, 13:00, 20:00, 21:00)
+  const endMs = startMs + Math.round(stayHours * 60) * 60_000;
+  const nowActive = isRegimeActiveAt(regime, startMs, holidays);
+  let activeMins = 0;
+  let firstOnMs: number | null = null;
+  let firstOffMs: number | null = null;
+  let prev = nowActive;
+
+  // Align loop to exact 5-minute boundaries so 07:00 / 08:00 / 20:00 hits cleanly
+  let t = startMs;
+  while (t < endMs) {
+    const nextBoundary = Math.min(endMs, Math.floor(t / stepMs) * stepMs + stepMs);
+    const sliceMins = (nextBoundary - t) / 60_000;
+    const active = isRegimeActiveAt(regime, t, holidays);
+    if (active) activeMins += sliceMins;
+    if (!prev && active && firstOnMs === null) firstOnMs = t;
+    if (prev && !active && firstOffMs === null) firstOffMs = t;
+    prev = active;
+    t = nextBoundary;
+  }
+
+  let nextOnBeyond: number | null = null;
+  if (!nowActive && firstOnMs === null) {
+    // Scan up to 120 hours ahead (handles long weekends like Thu-Sun holidays!)
+    const scanStep = 15 * 60_000;
+    const scanStart = Math.ceil(endMs / scanStep) * scanStep;
+    const scanLimit = startMs + 120 * 3600_000;
+    for (let st = scanStart; st < scanLimit; st += scanStep) {
+      if (isRegimeActiveAt(regime, st, holidays)) {
+        nextOnBeyond = st;
+        break;
+      }
+    }
+  }
+
+  return {
+    nowActive,
+    activeMins: Math.round(activeMins),
+    crossesIntoActive: !nowActive && firstOnMs !== null,
+    firstOnMs,
+    firstOffMs,
+    nextOnMs: firstOnMs !== null ? firstOnMs : nextOnBeyond,
+    startMs,
+    endMs,
+  };
+}
+
+export interface BlinkayCost {
+  billMins: number;
+  simple: number;
+  progresiva: number;
+  progresivaSteps: string;
+}
+
+/** Exact CABA Blinkay rates (Base $1.000/h, Progresiva +30%/h up to 4th hour: $1000 / $1300 / $1690 / $2197, 15-min minimum). */
+export function calcBlinkayCost(paidMins: number): BlinkayCost {
+  if (paidMins <= 0) {
+    return { billMins: 0, simple: 0, progresiva: 0, progresivaSteps: 'Sin cobro ($0)' };
+  }
+  const billMins = Math.max(15, Math.ceil(paidMins / 5) * 5);
+  const simple = Math.round((billMins / 60) * 1000);
+  const rates = [1000, 1300, 1690, 2197];
+  let rem = billMins;
+  let progresiva = 0;
+  const parts: string[] = [];
+  for (let h = 0; rem > 0; h++) {
+    const chunk = Math.min(60, rem);
+    const rate = rates[Math.min(h, 3)];
+    const cost = Math.round((chunk / 60) * rate);
+    progresiva += cost;
+    if (parts.length < 4) parts.push(`+$${cost.toLocaleString('es-AR')}`);
+    rem -= chunk;
+  }
+  if (billMins > 240) parts.push('…');
+  return { billMins, simple, progresiva, progresivaSteps: parts.join(' · ') };
+}
+
+export interface VeredaEvaluation {
+  color: string;
+  dashed: boolean;
+  headline: string;
+  detail: string;
+  severity: 'ok' | 'temp' | 'warn' | 'danger' | 'paid';
+  nextChangeMs: number | null;
+  crossesChange: boolean;
+  regimeKind: 'free24' | 'perm' | 'ave_now' | 'ave_cross' | 'ave_temp' | 'med_now' | 'med_cross' | 'med_temp';
+  paidMins: number;
+  estCost: number;
+}
+
+export const RULE_LABELS: Record<RuleCode, string> = {
+  0: 'Permitido 24 h (Gratis)',
+  1: 'Avenida · Prohibido hábiles 7–21 h',
+  2: 'Prohibido 24 h',
+  3: 'Prohibido hábiles 7–21 h (excepción)',
+  4: 'Permitido 24 h (45°/90°/paralelo ciclovía)',
+  5: 'Medido · Tarifa Simple (Blinkay)',
+  6: 'Medido · Tarifa Progresiva (Blinkay)',
+};
+
+export function evaluateVeredaWindow(
+  rule: RuleCode,
+  startMs: number,
+  stayHours: number,
+  holidays: Map<string, string>,
+): VeredaEvaluation {
+  if (rule === 2) {
+    return {
+      color: '#ef4444',
+      dashed: false,
+      headline: 'PROHIBIDO 24 h',
+      detail: 'Prohibición permanente las 24 h (riesgo de multa o acarreo).',
+      severity: 'danger',
+      nextChangeMs: null,
+      crossesChange: false,
+      regimeKind: 'perm',
+      paidMins: 0,
+      estCost: 0,
+    };
+  }
+  if (rule === 0 || rule === 4) {
+    return {
+      color: rule === 4 ? '#14b8a6' : '#10b981',
+      dashed: false,
+      headline: rule === 4 ? 'PERMITIDO 24 h (45°/90°/paralelo)' : 'PERMITIDO 24 h (Gratis)',
+      detail: 'Sin vencimiento horario ni tarifa medida (revisá entradas de garaje, esquinas y paradas).',
+      severity: 'ok',
+      nextChangeMs: null,
+      crossesChange: false,
+      regimeKind: 'free24',
+      paidMins: 0,
+      estCost: 0,
+    };
+  }
+  if (rule === 1 || rule === 3) {
+    const w = evalRegimeWindow('ave', startMs, stayHours, holidays);
+    if (w.nowActive) {
+      return {
+        color: '#f59e0b',
+        dashed: false,
+        headline: 'PROHIBIDO AHORA (hábiles 7–21 h)',
+        detail: w.firstOffMs ? `Se libera a las ${fmtArtHM(w.firstOffMs)} hs.` : 'Prohibido durante toda tu estadía.',
+        severity: 'danger',
+        nextChangeMs: w.firstOffMs,
+        crossesChange: false,
+        regimeKind: 'ave_now',
+        paidMins: 0,
+        estCost: 0,
+      };
+    }
+    if (w.crossesIntoActive && w.firstOnMs !== null) {
+      return {
+        color: '#f97316',
+        dashed: true,
+        headline: `⚠ LIBRE AHORA · PROHIBIDO DESDE ${fmtArtShort(w.firstOnMs, startMs)}`,
+        detail: `Tu estadía (${stayHours} h) supera la ventana libre: a las ${fmtArtShort(w.firstOnMs, startMs)} pasa a PROHIBIDO (riesgo de grúa).`,
+        severity: 'warn',
+        nextChangeMs: w.firstOnMs,
+        crossesChange: true,
+        regimeKind: 'ave_cross',
+        paidMins: 0,
+        estCost: 0,
+      };
+    }
+    return {
+      color: '#84cc16',
+      dashed: true,
+      headline: `⏱ LIBRE TEMPORAL${w.nextOnMs ? ` (hasta ${fmtArtShort(w.nextOnMs, startMs)})` : ''}`,
+      detail: `Cubierto durante tus ${stayHours} h, pero vuelve a prohibirse ${w.nextOnMs ? fmtArtShort(w.nextOnMs, startMs) : 'el próximo día hábil 07:00'}.`,
+      severity: 'temp',
+      nextChangeMs: w.nextOnMs,
+      crossesChange: false,
+      regimeKind: 'ave_temp',
+      paidMins: 0,
+      estCost: 0,
+    };
+  }
+
+  // rule 5 (Simple) or 6 (Progresiva)
+  const isProg = rule === 6;
+  const w = evalRegimeWindow('med', startMs, stayHours, holidays);
+  const cost = calcBlinkayCost(w.activeMins);
+  const estCost = isProg ? cost.progresiva : cost.simple;
+  const lbl = isProg ? 'Tarifa Progresiva (+30%/h)' : 'Tarifa Simple ($1.000/h)';
+
+  if (w.nowActive) {
+    return {
+      color: isProg ? '#8b5cf6' : '#3b82f6',
+      dashed: false,
+      headline: `MEDIDO AHORA · ${lbl}`,
+      detail: `Tiempo pago: ${fmtDuration(w.activeMins)} → estimado $${estCost.toLocaleString('es-AR')}${w.firstOffMs ? ` (gratis desde ${fmtArtHM(w.firstOffMs)})` : ''}.`,
+      severity: 'paid',
+      nextChangeMs: w.firstOffMs ?? w.endMs,
+      crossesChange: false,
+      regimeKind: 'med_now',
+      paidMins: w.activeMins,
+      estCost,
+    };
+  }
+  if (w.crossesIntoActive && w.firstOnMs !== null) {
+    return {
+      color: isProg ? '#c026d3' : '#0ea5e9',
+      dashed: true,
+      headline: `⚠ GRATIS HASTA ${fmtArtShort(w.firstOnMs, startMs)} · LUEGO BLINKAY`,
+      detail: `Tu estadía (${stayHours} h) cruza el inicio del medido (${fmtArtShort(w.firstOnMs, startMs)}): ${fmtDuration(w.activeMins)} pagos (~$${estCost.toLocaleString('es-AR')}).`,
+      severity: 'warn',
+      nextChangeMs: w.firstOnMs,
+      crossesChange: true,
+      regimeKind: 'med_cross',
+      paidMins: w.activeMins,
+      estCost,
+    };
+  }
+  return {
+    color: '#84cc16',
+    dashed: true,
+    headline: `⏱ GRATIS EN TU VENTANA${w.nextOnMs ? ` (Medido ${fmtArtShort(w.nextOnMs, startMs)})` : ''}`,
+    detail: `Sin costo durante tus ${stayHours} h. Si extendés después de ${w.nextOnMs ? fmtArtShort(w.nextOnMs, startMs) : 'las 08:00'}, debés activar Blinkay.`,
+    severity: 'temp',
+    nextChangeMs: w.nextOnMs,
+    crossesChange: false,
+    regimeKind: 'med_temp',
+    paidMins: 0,
+    estCost: 0,
+  };
+}
+
+/** Normalize GCBA callejero street ("JUSTO, JUAN B. AV.", "1301 - 1399") to Blinkay search format ("Av. Juan B. Justo 1351"). */
+export function normalizeStreetForBlinkay(rawCalle: string, rawAlt: string): string {
+  let s = (rawCalle || '').trim();
+  const isAv = /\bAV\.?$/i.test(s) || /^AV\.?\b/i.test(s);
+  s = s
+    .replace(/\bAV\.?$/i, '')
+    .replace(/,\s*DR\.?$/i, '')
+    .replace(/,\s*GRAL\.?$/i, '')
+    .replace(/,\s*TTE\.?\s*GRAL\.?$/i, '')
+    .trim();
+  if (s.includes(',')) {
+    const parts = s.split(',').map((x) => x.trim()).filter(Boolean);
+    if (parts.length >= 2) s = `${parts[1]} ${parts[0]}`;
+  }
+  const accents: Record<string, string> = {
+    AGUERO: 'Agüero',
+    CORDOBA: 'Córdoba',
+    PUEYRREDON: 'Pueyrredón',
+    PERON: 'Perón',
+    GASCON: 'Gascón',
+    POTOSI: 'Potosí',
+    'SAN MARTIN': 'San Martín',
+    'SANTA FE': 'Santa Fe',
+    CERVINO: 'Cerviño',
+    'SAENZ PENA': 'Sáenz Peña',
+    'SAN NICOLAS': 'San Nicolás',
+    CONSTITUCION: 'Constitución',
+  };
+  let nice = s
+    .toLowerCase()
+    .replace(/(^|\s|\.)([a-zñáéíóúü])/g, (_m, p1: string, p2: string) => p1 + p2.toUpperCase());
+  for (const [k, v] of Object.entries(accents)) {
+    nice = nice.replace(new RegExp(`\\b${k}\\b`, 'gi'), v);
+  }
+  if (isAv && !/^Av\./i.test(nice)) nice = `Av. ${nice}`;
+
+  let numStr = '';
+  const m = (rawAlt || '').match(/(\d+)\s*-\s*(\d+)/);
+  if (m) {
+    const a = parseInt(m[1], 10);
+    const b = parseInt(m[2], 10);
+    let mid = Math.round((a + b) / 2);
+    if (a % 2 !== mid % 2) mid += 1;
+    numStr = ` ${mid}`;
+  } else {
+    const m1 = (rawAlt || '').match(/(\d+)/);
+    if (m1) numStr = ` ${m1[1]}`;
+  }
+  return `${nice}${numStr}`.trim();
+}

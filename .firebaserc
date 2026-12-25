@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "booming-nimbus-45v9p",
+    "production": "booming-nimbus-45v9p"
+  }
+}

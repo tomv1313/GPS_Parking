@@ -1,0 +1,171 @@
+export type RuleCode = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface HolidayItem {
+  fecha: string; // YYYY-MM-DD
+  nombre: string;
+  tipo: string;
+}
+
+export interface BarrioIndexItem {
+  name: string;
+  comuna: number;
+  center: [number, number]; // [lng, lat]
+  veredas: number;
+  medido: number;
+}
+
+export interface LayerVisibility {
+  veredas: boolean;
+  busZones: boolean;
+  garages: boolean;
+  cajones: boolean;
+  mapillary: boolean;
+  ciclovias: boolean;
+  metrobus: boolean;
+  community: boolean;
+  onlyMapillaryAlerts: boolean;
+}
+
+export interface VeredaProps {
+  id: string | number;
+  calle: string;
+  tipo: string;
+  sent: string;
+  lado: 'I' | 'D' | '';
+  alt: string;
+  par: string;
+  barrio: string;
+  com: number;
+  rule: RuleCode;
+  tar: '' | 'simple' | 'progresiva';
+  tzon: string;
+  exc: number;
+  cic: number;
+  cics: number;
+  mb: number;
+  f6594: number;
+  bus: number;
+  caj: number;
+  tax: number;
+  osm: string;
+  conf: number;
+  mnp: number;
+  mcic: number;
+  mcnf: number;
+}
+
+export interface BusZoneProps {
+  calle: string;
+  altura: string;
+  lado: string;
+  barrio: string;
+  lineas: string;
+  long_m?: number;
+}
+
+export interface GarageProps {
+  nombre: string;
+  dir: string;
+  barrio: string;
+  tipo: string;
+  pisos: number;
+  fee: string;
+  horas: string;
+  cap: string;
+  src: string;
+}
+
+export interface CajonProps {
+  kind: 'carga_descarga' | 'parada_taxi' | 'cajon_motos';
+  label: string;
+  horario: string;
+  calle: string;
+  barrio: string;
+  src: string;
+}
+
+export interface MapillarySignProps {
+  id: string;
+  cat: 'no_parking' | 'no_stopping' | 'ciclovia_remapped' | 'parking_info' | 'disabled_parking';
+  ov: string;
+  yr: number;
+  yr0: number;
+  recent: number;
+  dir: number;
+  ang: number;
+  dist: number;
+  calle: string;
+  lado: string;
+  altura: string;
+  barrio: string;
+  near_cic: number;
+  ave_crn: number;
+  status: string;
+}
+
+export type SignReportCategory =
+  | 'no_parking'
+  | 'no_stopping'
+  | 'bus_bay'
+  | 'ciclovia'
+  | 'metered_change'
+  | 'garage_closed'
+  | 'allowed_change'
+  | 'other';
+
+export type SignReportSchedule = '24h' | 'weekdays_7_21' | 'metered' | 'other';
+
+export interface SignReport {
+  id: string;
+  ownerId: string;
+  authorName: string;
+  isPublic: boolean;
+  lat: number;
+  lng: number;
+  street: string;
+  altura: string;
+  lado: 'I' | 'D' | '';
+  barrio: string;
+  category: SignReportCategory;
+  schedule: SignReportSchedule;
+  note: string;
+  createdAtMs: number;
+}
+
+export interface SignReportVote {
+  id: string;
+  ownerId: string;
+  reportId: string;
+  vote: 'confirm' | 'gone';
+  createdAtMs: number;
+}
+
+export interface ParkingSession {
+  id: string;
+  ownerId: string;
+  lat: number;
+  lng: number;
+  street: string;
+  altura: string;
+  lado: 'I' | 'D' | '';
+  barrio: string;
+  rule: RuleCode;
+  tarifa: '' | 'simple' | 'progresiva';
+  blinkayAddress: string;
+  parkedAtMs: number;
+  stayHours: number;
+  reminderEnabled: boolean;
+  reminderLeadMin: number;
+  nextChangeMs: number;
+  note: string;
+  active: boolean;
+}
+
+export type SelectedFeature =
+  | { type: 'vereda'; props: VeredaProps; lngLat: [number, number] }
+  | { type: 'bus'; props: BusZoneProps; lngLat: [number, number] }
+  | { type: 'garage'; props: GarageProps; lngLat: [number, number] }
+  | { type: 'cajon'; props: CajonProps; lngLat: [number, number] }
+  | { type: 'mapillary'; props: MapillarySignProps; lngLat: [number, number] }
+  | { type: 'report'; report: SignReport; lngLat: [number, number] }
+  | null;

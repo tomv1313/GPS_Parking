@@ -1,0 +1,695 @@
+import { useEffect, useRef } from 'react';
+import maplibregl from 'maplibre-gl';
+import { Protocol } from 'pmtiles';
+import type {
+  BusZoneProps,
+  CajonProps,
+  GarageProps,
+  LayerVisibility,
+  MapillarySignProps,
+  ParkingSession,
+  SelectedFeature,
+  SignReport,
+  VeredaProps,
+} from '../types/parking';
+import type { RegimeWindowResult } from '../core/parkingRules';
+
+let pmtilesProtocolRegistered = false;
+function ensurePmtilesProtocol() {
+  if (pmtilesProtocolRegistered) return;
+  const protocol = new Protocol();
+  maplibregl.addProtocol('pmtiles', protocol.tile);
+  pmtilesProtocolRegistered = true;
+}
+
+const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron';
+const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
+
+export interface ParkingMapHandle {
+  flyTo: (lng: number, lat: number, zoom?: number) => void;
+}
+
+interface ParkingMapProps {
+  darkMode: boolean;
+  layers: LayerVisibility;
+  aveWindow: RegimeWindowResult;
+  medWindow: RegimeWindowResult;
+  cajWindow: RegimeWindowResult;
+  reports: SignReport[];
+  activeSession: ParkingSession | null;
+  reportPickMode: boolean;
+  onSelectFeature: (feat: SelectedFeature) => void;
+  onPickReportLocation: (info: {
+    lng: number;
+    lat: number;
+    street: string;
+    altura: string;
+    lado: 'I' | 'D' | '';
+    barrio: string;
+  }) => void;
+  onGpsUpdate?: (lng: number, lat: number, timestampMs: number) => void;
+  mapHandleRef: React.MutableRefObject<ParkingMapHandle | null>;
+}
+
+const INTERACTIVE_LAYERS = [
+  'community-reports-circle',
+  'mapillary-signs-circle',
+  'garajes-circle',
+  'cajones-circle',
+  'paradas-zonas-line',
+  'veredas-solid',
+  'veredas-dashed',
+];
+
+function computeDynamicColors(
+  aveW: RegimeWindowResult,
+  medW: RegimeWindowResult,
+  cajW: RegimeWindowResult,
+) {
+  const aveColor = aveW.nowActive ? '#f59e0b' : aveW.crossesIntoActive ? '#f97316' : '#84cc16';
+  const aveDashed = !aveW.nowActive;
+
+  const medSimpleColor = medW.nowActive ? '#3b82f6' : medW.crossesIntoActive ? '#0ea5e9' : '#84cc16';
+  const medProgColor = medW.nowActive ? '#8b5cf6' : medW.crossesIntoActive ? '#c026d3' : '#84cc16';
+  const medDashed = !medW.nowActive;
+
+  const cajAzulColor = cajW.nowActive ? '#4f46e5' : cajW.crossesIntoActive ? '#f97316' : '#84cc16';
+  const cajAzulStroke = cajW.crossesIntoActive ? '#ef4444' : '#ffffff';
+
+  const zoneFillSimple = medW.nowActive
+    ? 'rgba(59, 130, 246, 0.22)'
+    : medW.crossesIntoActive
+      ? 'rgba(14, 165, 233, 0.20)'
+      : 'rgba(132, 204, 22, 0.14)';
+  const zoneFillProg = medW.nowActive
+    ? 'rgba(139, 92, 246, 0.22)'
+    : medW.crossesIntoActive
+      ? 'rgba(192, 38, 211, 0.20)'
+      : 'rgba(132, 204, 22, 0.14)';
+  const zoneLineSimple = medW.nowActive ? '#2563eb' : medW.crossesIntoActive ? '#0284c7' : '#65a30d';
+  const zoneLineProg = medW.nowActive ? '#7c3aed' : medW.crossesIntoActive ? '#a21caf' : '#65a30d';
+
+  return {
+    aveColor,
+    aveDashed,
+    medSimpleColor,
+    medProgColor,
+    medDashed,
+    cajAzulColor,
+    cajAzulStroke,
+    zoneFillSimple,
+    zoneFillProg,
+    zoneLineSimple,
+    zoneLineProg,
+  };
+}
+
+export function ParkingMap({
+  darkMode,
+  layers,
+  aveWindow,
+  medWindow,
+  cajWindow,
+  reports,
+  activeSession,
+  reportPickMode,
+  onSelectFeature,
+  onPickReportLocation,
+  onGpsUpdate,
+  mapHandleRef,
+}: ParkingMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
+
+  // Keep latest callbacks/props in refs for event listeners
+  const propsRef = useRef({
+    layers,
+    aveWindow,
+    medWindow,
+    cajWindow,
+    reports,
+    activeSession,
+    reportPickMode,
+    onSelectFeature,
+    onPickReportLocation,
+    onGpsUpdate,
+  });
+  propsRef.current = {
+    layers,
+    aveWindow,
+    medWindow,
+    cajWindow,
+    reports,
+    activeSession,
+    reportPickMode,
+    onSelectFeature,
+    onPickReportLocation,
+    onGpsUpdate,
+  };
+
+  function syncDataAndStyles(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
+    const {
+      layers: ly,
+      aveWindow: aveW,
+      medWindow: medW,
+      cajWindow: cajW,
+      reports: repList,
+      activeSession: sess,
+    } = propsRef.current;
+
+    const c = computeDynamicColors(aveW, medW, cajW);
+
+    // 1. Dynamic rule filters for solid vs dashed veredas
+    const solidRules: number[] = [0, 2, 4];
+    const dashedRules: number[] = [];
+    if (c.aveDashed) dashedRules.push(1, 3);
+    else solidRules.push(1, 3);
+    if (c.medDashed) dashedRules.push(5, 6);
+    else solidRules.push(5, 6);
+
+    const colorExpr: maplibregl.ExpressionSpecification = [
+      'match',
+      ['get', 'rule'],
+      0, '#10b981',
+      4, '#14b8a6',
+      2, '#ef4444',
+      1, c.aveColor,
+      3, c.aveColor,
+      5, c.medSimpleColor,
+      6, c.medProgColor,
+      '#94a3b8',
+    ];
+
+    const solidFilter: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
+      ? ['all', ['in', ['get', 'rule'], ['literal', solidRules]], ['==', ['get', 'mcnf'], 2]]
+      : ['in', ['get', 'rule'], ['literal', solidRules]];
+
+    const dashedFilter: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
+      ? ['all', ['in', ['get', 'rule'], ['literal', dashedRules]], ['==', ['get', 'mcnf'], 2]]
+      : ['in', ['get', 'rule'], ['literal', dashedRules]];
+
+    if (map.getLayer('veredas-solid')) {
+      map.setFilter('veredas-solid', solidFilter);
+      map.setPaintProperty('veredas-solid', 'line-color', colorExpr);
+      map.setLayoutProperty('veredas-solid', 'visibility', ly.veredas ? 'visible' : 'none');
+    }
+    if (map.getLayer('veredas-dashed')) {
+      map.setFilter('veredas-dashed', dashedFilter);
+      map.setPaintProperty('veredas-dashed', 'line-color', colorExpr);
+      map.setLayoutProperty('veredas-dashed', 'visibility', ly.veredas ? 'visible' : 'none');
+    }
+    if (map.getLayer('veredas-alert-casing')) {
+      map.setLayoutProperty(
+        'veredas-alert-casing',
+        'visibility',
+        ly.veredas ? 'visible' : 'none',
+      );
+    }
+
+    // Metered zone polygons (visible z10..z13.5 so low-zoom shows metered coverage)
+    if (map.getLayer('zonas-tarifadas-fill')) {
+      map.setPaintProperty('zonas-tarifadas-fill', 'fill-color', [
+        'match',
+        ['get', 'tarifa'],
+        'progresiva',
+        c.zoneFillProg,
+        c.zoneFillSimple,
+      ]);
+      map.setLayoutProperty('zonas-tarifadas-fill', 'visibility', ly.veredas ? 'visible' : 'none');
+    }
+    if (map.getLayer('zonas-tarifadas-line')) {
+      map.setPaintProperty('zonas-tarifadas-line', 'line-color', [
+        'match',
+        ['get', 'tarifa'],
+        'progresiva',
+        c.zoneLineProg,
+        c.zoneLineSimple,
+      ]);
+      map.setLayoutProperty('zonas-tarifadas-line', 'visibility', ly.veredas ? 'visible' : 'none');
+    }
+
+    // Cajones especiales
+    if (map.getLayer('cajones-circle')) {
+      map.setPaintProperty('cajones-circle', 'circle-color', [
+        'match',
+        ['get', 'kind'],
+        'carga_descarga',
+        c.cajAzulColor,
+        'parada_taxi',
+        '#eab308',
+        '#14b8a6',
+      ]);
+      map.setPaintProperty('cajones-circle', 'circle-stroke-color', [
+        'match',
+        ['get', 'kind'],
+        'carga_descarga',
+        c.cajAzulStroke,
+        '#ffffff',
+      ]);
+      map.setLayoutProperty('cajones-circle', 'visibility', ly.cajones ? 'visible' : 'none');
+    }
+
+    // Toggle remaining layers
+    const visMap: [string, boolean][] = [
+      ['ciclovias-line', ly.ciclovias],
+      ['metrobus-line', ly.metrobus],
+      ['paradas-zonas-halo', ly.busZones],
+      ['paradas-zonas-line', ly.busZones],
+      ['garajes-circle', ly.garages],
+      ['garajes-label', ly.garages],
+      ['mapillary-signs-circle', ly.mapillary],
+      ['community-reports-circle', ly.community],
+    ];
+    for (const [lid, on] of visMap) {
+      if (map.getLayer(lid)) {
+        map.setLayoutProperty(lid, 'visibility', on ? 'visible' : 'none');
+      }
+    }
+
+    // Filter Mapillary signs strictly to recent no_parking/no_stopping when onlyMapillaryAlerts is ON
+    if (map.getLayer('mapillary-signs-circle')) {
+      map.setFilter(
+        'mapillary-signs-circle',
+        ly.onlyMapillaryAlerts
+          ? ['all', ['==', ['get', 'recent'], 1], ['in', ['get', 'cat'], ['literal', ['no_parking', 'no_stopping']]]]
+          : ['==', ['get', 'recent'], 1],
+      );
+    }
+
+    // Update community reports GeoJSON source
+    const repSrc = map.getSource('community-reports') as maplibregl.GeoJSONSource | undefined;
+    if (repSrc) {
+      repSrc.setData({
+        type: 'FeatureCollection',
+        features: repList.map((r) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
+          properties: {
+            id: r.id,
+            category: r.category,
+            street: r.street,
+            altura: r.altura,
+          },
+        })),
+      });
+    }
+
+    // Update active parked car pin
+    const carSrc = map.getSource('parked-car') as maplibregl.GeoJSONSource | undefined;
+    if (carSrc) {
+      carSrc.setData({
+        type: 'FeatureCollection',
+        features: sess
+          ? [
+              {
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [sess.lng, sess.lat] },
+                properties: { label: 'Mi auto' },
+              },
+            ]
+          : [],
+      });
+    }
+  }
+
+  function addParkingLayers(map: maplibregl.Map) {
+    const pmtilesUrl = `pmtiles://${window.location.origin}/data/caba_estacionamiento.pmtiles`;
+
+    if (!map.getSource('caba_parking')) {
+      map.addSource('caba_parking', {
+        type: 'vector',
+        url: pmtilesUrl,
+      });
+    }
+
+    // 1. Metered zones polygon (overview z10..z14)
+    map.addLayer({
+      id: 'zonas-tarifadas-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'zonas_tarifadas',
+      maxzoom: 14.5,
+      paint: { 'fill-color': 'rgba(139, 92, 246, 0.22)' },
+    });
+    map.addLayer({
+      id: 'zonas-tarifadas-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'zonas_tarifadas',
+      maxzoom: 15,
+      paint: { 'line-color': '#7c3aed', 'line-width': 2, 'line-dasharray': [3, 2] },
+    });
+
+    // 2. Metrobus & Ciclovías
+    map.addLayer({
+      id: 'metrobus-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'metrobus',
+      paint: {
+        'line-color': '#f43f5e',
+        'line-opacity': 0.45,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 10],
+      },
+    });
+    map.addLayer({
+      id: 'ciclovias-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'ciclovias',
+      paint: {
+        'line-color': '#06b6d4',
+        'line-opacity': 0.55,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.4, 16, 5],
+        'line-dasharray': [2, 1.5],
+      },
+    });
+
+    // 3. Veredas (Mapillary alert glow + solid veredas + dashed temporary/crossing veredas)
+    map.addLayer({
+      id: 'veredas-alert-casing',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'veredas',
+      minzoom: 14,
+      filter: ['==', ['get', 'mcnf'], 2],
+      paint: {
+        'line-color': '#f97316',
+        'line-opacity': 0.55,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5, 17, 9],
+        'line-dasharray': [2, 2],
+      },
+    });
+
+    map.addLayer({
+      id: 'veredas-solid',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'veredas',
+      minzoom: 13,
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': '#10b981',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.5, 15, 3.2, 17, 5.2],
+        'line-opacity': 0.92,
+      },
+    });
+
+    map.addLayer({
+      id: 'veredas-dashed',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'veredas',
+      minzoom: 13,
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#84cc16',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.6, 15, 3.4, 17, 5.4],
+        'line-dasharray': [2.5, 1.8],
+        'line-opacity': 0.95,
+      },
+    });
+
+    // 4. Bus stop 20m curb prohibition bays (yellow halo + crimson core)
+    map.addLayer({
+      id: 'paradas-zonas-halo',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'paradas_colectivo_zonas',
+      minzoom: 14,
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#fde047',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5.5, 17, 10],
+      },
+    });
+    map.addLayer({
+      id: 'paradas-zonas-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'paradas_colectivo_zonas',
+      minzoom: 14,
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#be123c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.2, 17, 6.2],
+      },
+    });
+
+    // 5. Cajones especiales (Carga y Descarga / Taxis / Motos)
+    map.addLayer({
+      id: 'cajones-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'cajones_especiales',
+      minzoom: 14.2,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3.5, 17, 6.5],
+        'circle-color': '#4f46e5',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+
+    // 6. Paid Garages (P badges)
+    map.addLayer({
+      id: 'garajes-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'garajes',
+      minzoom: 13.5,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.5, 4.5, 16, 8.5],
+        'circle-color': [
+          'case',
+          ['in', 'Subter', ['coalesce', ['get', 'tipo'], '']],
+          '#0f766e',
+          '#0284c7',
+        ],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+    map.addLayer({
+      id: 'garajes-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'garajes',
+      minzoom: 14.5,
+      layout: {
+        'text-field': 'P',
+        'text-size': 10,
+        'text-allow-overlap': true,
+      },
+      paint: { 'text-color': '#ffffff' },
+    });
+
+    // 7. Mapillary v4 Signs
+    map.addLayer({
+      id: 'mapillary-signs-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'mapillary_signs',
+      minzoom: 14.5,
+      filter: ['==', ['get', 'recent'], 1],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 3.8, 17, 6.5],
+        'circle-color': [
+          'match',
+          ['get', 'cat'],
+          'no_stopping', '#dc2626',
+          'ciclovia_remapped', '#06b6d4',
+          'parking_info', '#3b82f6',
+          '#f97316',
+        ],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+
+    // 8. Community Sign Reports (live Firestore GeoJSON)
+    map.addSource('community-reports', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'community-reports-circle',
+      type: 'circle',
+      source: 'community-reports',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 15, 8.5],
+        'circle-color': '#e11d48',
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': '#fef08a',
+      },
+    });
+
+    // 9. Active Parked Car marker
+    map.addSource('parked-car', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'parked-car-halo',
+      type: 'circle',
+      source: 'parked-car',
+      paint: {
+        'circle-radius': 16,
+        'circle-color': 'rgba(37, 99, 235, 0.25)',
+      },
+    });
+    map.addLayer({
+      id: 'parked-car-dot',
+      type: 'circle',
+      source: 'parked-car',
+      paint: {
+        'circle-radius': 8,
+        'circle-color': '#2563eb',
+        'circle-stroke-width': 3,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+
+    styleReadyRef.current = true;
+    syncDataAndStyles(map);
+  }
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current) return;
+    ensurePmtilesProtocol();
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: darkMode ? STYLE_DARK : STYLE_LIGHT,
+      center: [-58.4027, -34.5917], // Recoleta / Palermo border (great initial demo!)
+      zoom: 15,
+      minZoom: 10.5,
+      maxZoom: 19,
+      maxBounds: [
+        [-58.56, -34.73],
+        [-58.31, -34.50],
+      ],
+    });
+    mapRef.current = map;
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+    const geoCtrl = new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true },
+      trackUserLocation: true,
+    });
+    geoCtrl.on('geolocate', (ev: unknown) => {
+      const pos = ev as { coords?: { longitude: number; latitude: number }; timestamp?: number };
+      if (pos.coords && propsRef.current.onGpsUpdate) {
+        propsRef.current.onGpsUpdate(
+          pos.coords.longitude,
+          pos.coords.latitude,
+          pos.timestamp || Date.now(),
+        );
+      }
+    });
+    map.addControl(geoCtrl, 'top-right');
+
+    map.on('style.load', () => {
+      styleReadyRef.current = false;
+      addParkingLayers(map);
+    });
+
+    map.on('click', (e) => {
+      const { reportPickMode: picking, onPickReportLocation: pickCb, onSelectFeature: selCb, reports: repList } =
+        propsRef.current;
+
+      const availableLayers = INTERACTIVE_LAYERS.filter((l) => map.getLayer(l));
+      const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+        [e.point.x - 8, e.point.y - 8],
+        [e.point.x + 8, e.point.y + 8],
+      ];
+      const hits = map.queryRenderedFeatures(box, { layers: availableLayers });
+
+      if (picking) {
+        const verHit = hits.find((h) => h.layer.id === 'veredas-solid' || h.layer.id === 'veredas-dashed');
+        const vp = (verHit?.properties || {}) as Partial<VeredaProps>;
+        pickCb({
+          lng: e.lngLat.lng,
+          lat: e.lngLat.lat,
+          street: String(vp.calle || ''),
+          altura: String(vp.alt || ''),
+          lado: (vp.lado === 'I' || vp.lado === 'D' ? vp.lado : '') as 'I' | 'D' | '',
+          barrio: String(vp.barrio || ''),
+        });
+        return;
+      }
+
+      if (!hits.length) {
+        selCb(null);
+        return;
+      }
+
+      // Priority order
+      const top = hits[0];
+      const lid = top.layer.id;
+      const lngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+
+      if (lid === 'community-reports-circle') {
+        const rid = String(top.properties?.id || '');
+        const found = repList.find((r) => r.id === rid);
+        if (found) selCb({ type: 'report', report: found, lngLat: [found.lng, found.lat] });
+      } else if (lid === 'mapillary-signs-circle') {
+        selCb({ type: 'mapillary', props: top.properties as unknown as MapillarySignProps, lngLat });
+      } else if (lid === 'garajes-circle') {
+        selCb({ type: 'garage', props: top.properties as unknown as GarageProps, lngLat });
+      } else if (lid === 'cajones-circle') {
+        selCb({ type: 'cajon', props: top.properties as unknown as CajonProps, lngLat });
+      } else if (lid === 'paradas-zonas-line') {
+        selCb({ type: 'bus', props: top.properties as unknown as BusZoneProps, lngLat });
+      } else if (lid === 'veredas-solid' || lid === 'veredas-dashed') {
+        selCb({ type: 'vereda', props: top.properties as unknown as VeredaProps, lngLat });
+      }
+    });
+
+    map.on('mousemove', (e) => {
+      if (propsRef.current.reportPickMode) {
+        map.getCanvas().style.cursor = 'crosshair';
+        return;
+      }
+      const availableLayers = INTERACTIVE_LAYERS.filter((l) => map.getLayer(l));
+      const hits = map.queryRenderedFeatures(e.point, { layers: availableLayers });
+      map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
+    });
+
+    mapHandleRef.current = {
+      flyTo: (lng: number, lat: number, zoom = 16) => {
+        map.flyTo({ center: [lng, lat], zoom, duration: 750 });
+      },
+    };
+
+    return () => {
+      mapHandleRef.current = null;
+      styleReadyRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Switch basemap style cleanly on light/dark toggle
+  const prevDarkRef = useRef(darkMode);
+  useEffect(() => {
+    if (prevDarkRef.current === darkMode) return;
+    prevDarkRef.current = darkMode;
+    const map = mapRef.current;
+    if (!map) return;
+    styleReadyRef.current = false;
+    map.setStyle(darkMode ? STYLE_DARK : STYLE_LIGHT);
+  }, [darkMode]);
+
+  // Sync dynamic paint, layer visibility, community reports, and parked car marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncDataAndStyles(map);
+  }, [layers, aveWindow, medWindow, cajWindow, reports, activeSession]);
+
+  return <div ref={containerRef} className="map-canvas" />;
+}

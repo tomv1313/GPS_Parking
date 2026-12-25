@@ -1,0 +1,1483 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  Bell,
+  BellOff,
+  Car,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  ExternalLink,
+  Flag,
+  LogIn,
+  LogOut,
+  MapPin,
+  Moon,
+  Search,
+  Sun,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
+import { CATEGORY_LABELS, ReportModal } from './components/ReportModal';
+import {
+  getClockStatus,
+  getOfficialNowMs,
+  syncFromGpsTimestamp,
+  syncOfficialClock,
+  type ClockStatus,
+} from './core/officialClock';
+import {
+  RULE_LABELS,
+  artDateTimeToEpochMs,
+  buildHolidayMap,
+  calcBlinkayCost,
+  evalRegimeWindow,
+  evaluateVeredaWindow,
+  fmtArtHM,
+  fmtArtShort,
+  fmtDuration,
+  normalizeStreetForBlinkay,
+  toArtParts,
+} from './core/parkingRules';
+import {
+  auth,
+  clearParkingSession,
+  createSignReport,
+  deleteSignReport,
+  getStandaloneAuthUrl,
+  saveParkingSession,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+  subscribePublicSignReports,
+  subscribeSignVotes,
+  subscribeUserSessions,
+  voteSignReport,
+} from './firebase/client';
+import type {
+  BarrioIndexItem,
+  HolidayItem,
+  LayerVisibility,
+  ParkingSession,
+  RuleCode,
+  SelectedFeature,
+  SignReport,
+  SignReportCategory,
+  SignReportSchedule,
+  SignReportVote,
+} from './types/parking';
+
+interface ToastItem {
+  id: number;
+  title: string;
+  body: string;
+  tone: 'info' | 'warn' | 'danger' | 'ok';
+  actionHref?: string;
+  actionLabel?: string;
+}
+
+const DEFAULT_LAYERS: LayerVisibility = {
+  veredas: true,
+  busZones: true,
+  garages: true,
+  cajones: true,
+  mapillary: true,
+  ciclovias: true,
+  metrobus: true,
+  community: true,
+  onlyMapillaryAlerts: false,
+};
+
+const MLY_LABELS: Record<string, string> = {
+  no_parking: 'Prohibido estacionar ("E" tachada)',
+  no_stopping: 'Prohibido estacionar y detenerse (doble cruz)',
+  ciclovia_remapped: 'Ciclovía CABA (señal verificada)',
+  parking_info: 'Cartel informativo Estacionamiento',
+  disabled_parking: 'Espacio reservado discapacidad',
+};
+
+export function App() {
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  // Official ART Clock & Argentina Holidays
+  const [clockStatus, setClockStatus] = useState<ClockStatus>(() => getClockStatus());
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => getOfficialNowMs());
+  const [timeMode, setTimeMode] = useState<'live' | 'custom'>('live');
+  const [customStartMs, setCustomStartMs] = useState<number>(() => getOfficialNowMs());
+  const [stayHours, setStayHours] = useState<number>(3);
+  const [holidaysList, setHolidaysList] = useState<HolidayItem[]>([]);
+  const [barriosList, setBarriosList] = useState<BarrioIndexItem[]>([]);
+
+  // Configurable Reminder (opt-in + user lead minutes)
+  const [remEnabled, setRemEnabled] = useState<boolean>(true);
+  const [remLeadMin, setRemLeadMin] = useState<number>(30);
+
+  // Map layers & interaction
+  const [layers, setLayers] = useState<LayerVisibility>(DEFAULT_LAYERS);
+  const [selected, setSelected] = useState<SelectedFeature>(null);
+  const [reportPickMode, setReportPickMode] = useState<boolean>(false);
+  const [reportDraft, setReportDraft] = useState<{
+    lat: number;
+    lng: number;
+    street: string;
+    altura: string;
+    lado: 'I' | 'D' | '';
+    barrio: string;
+  } | null>(null);
+  const [submittingReport, setSubmittingReport] = useState<boolean>(false);
+  const [savingParking, setSavingParking] = useState<boolean>(false);
+  const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(false);
+
+  // Address / Barrio Search
+  const [searchText, setSearchText] = useState<string>('');
+  const [searching, setSearching] = useState<boolean>(false);
+
+  // Firebase Auth + Realtime Data
+  const [user, setUser] = useState<User | null>(null);
+  const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ParkingSession[]>([]);
+  const [reports, setReports] = useState<SignReport[]>([]);
+  const [votes, setVotes] = useState<SignReportVote[]>([]);
+
+  // Toasts
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef(1);
+  const mapHandleRef = useRef<ParkingMapHandle | null>(null);
+  const reminderTimerRef = useRef<number | null>(null);
+
+  const pushToast = useCallback(
+    (
+      title: string,
+      body: string,
+      tone: ToastItem['tone'] = 'info',
+      actionHref?: string,
+      actionLabel?: string,
+    ) => {
+      const id = toastSeqRef.current++;
+      setToasts((prev) => [...prev.slice(-2), { id, title, body, tone, actionHref, actionLabel }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 6500);
+    },
+    [],
+  );
+
+  // Apply dark mode class
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  // Sync official server time on mount, on visibilitychange, and tick live minute clock
+  useEffect(() => {
+    let mounted = true;
+    const doSync = async () => {
+      const st = await syncOfficialClock();
+      if (!mounted) return;
+      setClockStatus(st);
+      setLiveNowMs(getOfficialNowMs());
+    };
+    doSync();
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') doSync();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const interval = window.setInterval(() => {
+      setLiveNowMs(getOfficialNowMs());
+    }, 30_000);
+
+    return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  // Load static Argentina holidays + 48 barrios quick-jump index
+  useEffect(() => {
+    fetch('/data/feriados_ar.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.holidays) setHolidaysList(d.holidays);
+      })
+      .catch(() => {});
+
+    fetch('/data/barrios_index.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.barrios) setBarriosList(d.barrios);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Firebase Auth + scoped Firestore listeners (all gated inside auth state)
+  useEffect(() => {
+    let unsubSessions: (() => void) | null = null;
+    let unsubReports: (() => void) | null = null;
+    let unsubVotes: (() => void) | null = null;
+
+    const cleanupDataListeners = () => {
+      unsubSessions?.();
+      unsubReports?.();
+      unsubVotes?.();
+      unsubSessions = null;
+      unsubReports = null;
+      unsubVotes = null;
+    };
+
+    const unsubAuth = subscribeAuth((u) => {
+      setUser(u);
+      if (u) setAuthFallbackUrl(null);
+      cleanupDataListeners();
+      if (u) {
+        unsubSessions = subscribeUserSessions(u.uid, setSessions, (err) => {
+          console.error(err);
+        });
+        unsubReports = subscribePublicSignReports(setReports, (err) => {
+          console.error(err);
+        });
+        unsubVotes = subscribeSignVotes(setVotes, (err) => {
+          console.error(err);
+        });
+      } else {
+        setSessions([]);
+        setReports([]);
+        setVotes([]);
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      cleanupDataListeners();
+    };
+  }, []);
+
+  const holidayMap = useMemo(() => buildHolidayMap(holidaysList), [holidaysList]);
+  const activeStartMs = timeMode === 'live' ? liveNowMs : customStartMs;
+
+  const aveWindow = useMemo(
+    () => evalRegimeWindow('ave', activeStartMs, stayHours, holidayMap),
+    [activeStartMs, stayHours, holidayMap],
+  );
+  const medWindow = useMemo(
+    () => evalRegimeWindow('med', activeStartMs, stayHours, holidayMap),
+    [activeStartMs, stayHours, holidayMap],
+  );
+  const cajWindow = useMemo(
+    () => evalRegimeWindow('caj', activeStartMs, stayHours, holidayMap),
+    [activeStartMs, stayHours, holidayMap],
+  );
+  const blinkayCost = useMemo(() => calcBlinkayCost(medWindow.activeMins), [medWindow.activeMins]);
+
+  const activeSession = useMemo(() => sessions.find((s) => s.active) || null, [sessions]);
+
+  // Schedule local relative-delay reminder timer for user's active parked session!
+  useEffect(() => {
+    if (reminderTimerRef.current !== null) {
+      window.clearTimeout(reminderTimerRef.current);
+      reminderTimerRef.current = null;
+    }
+    if (!activeSession || !activeSession.reminderEnabled || !activeSession.nextChangeMs) return;
+
+    const nowOfficial = getOfficialNowMs();
+    const delayMs = activeSession.nextChangeMs - activeSession.reminderLeadMin * 60_000 - nowOfficial;
+    if (delayMs <= 0 || delayMs > 24 * 3600_000) return;
+
+    reminderTimerRef.current = window.setTimeout(() => {
+      const isMed = activeSession.rule === 5 || activeSession.rule === 6;
+      const title = isMed
+        ? `🔔 En ${activeSession.reminderLeadMin} min arranca Blinkay`
+        : `🔔 En ${activeSession.reminderLeadMin} min pasa a PROHIBIDO`;
+      const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, getOfficialNowMs())}).`;
+      pushToast(
+        title,
+        body,
+        isMed ? 'warn' : 'danger',
+        isMed ? 'https://webapp.blinkay.app/' : undefined,
+        isMed ? 'Abrir Blinkay' : undefined,
+      );
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body, icon: '/icon.svg' });
+      }
+    }, delayMs);
+
+    return () => {
+      if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
+    };
+  }, [activeSession, pushToast]);
+
+  // Helper: ensure signed in (deferred sign-in on save/report/vote)
+  const ensureSignedIn = useCallback(async (): Promise<User | null> => {
+    if (auth.currentUser) return auth.currentUser;
+    const res = await signInWithGoogle();
+    if (res.user) return res.user;
+    if (res.needsExternalBrowser) {
+      setAuthFallbackUrl(getStandaloneAuthUrl());
+      pushToast(
+        'Inicio de sesión requerido',
+        'Si tu navegador bloqueó la ventana de Google, abrí la app en una pestaña nueva para iniciar sesión.',
+        'warn',
+      );
+    }
+    return null;
+  }, [pushToast]);
+
+  const handleManualSignIn = async () => {
+    const res = await signInWithGoogle();
+    if (res.user) {
+      pushToast('Sesión iniciada', `Hola, ${res.user.displayName?.split(' ')[0] || 'Conductor'}.`, 'ok');
+    } else if (res.needsExternalBrowser) {
+      setAuthFallbackUrl(getStandaloneAuthUrl());
+    }
+  };
+
+  const handleCopyBlinkay = useCallback(
+    (addr: string, rawLabel: string) => {
+      const done = () => {
+        pushToast(
+          '📋 Dirección copiada para Blinkay',
+          `${addr} (${rawLabel}). Verificá el tramo en Blinkay antes de confirmar.`,
+          'ok',
+          'https://webapp.blinkay.app/',
+          'Abrir Blinkay Web',
+        );
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(addr).then(done).catch(done);
+      } else {
+        done();
+      }
+    },
+    [pushToast],
+  );
+
+  // Save "Dónde estacioné" in Firestore (with deferred Google Sign-In)
+  const handleParkHere = async (vereda: {
+    props: {
+      calle: string;
+      alt: string;
+      lado: 'I' | 'D' | '';
+      barrio: string;
+      rule: RuleCode;
+      tar: '' | 'simple' | 'progresiva';
+    };
+    lngLat: [number, number];
+  }) => {
+    setSavingParking(true);
+    try {
+      const u = await ensureSignedIn();
+      if (!u) return;
+
+      if (remEnabled && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+
+      const ev = evaluateVeredaWindow(vereda.props.rule, activeStartMs, stayHours, holidayMap);
+      const blinkayAddr =
+        vereda.props.rule === 5 || vereda.props.rule === 6
+          ? normalizeStreetForBlinkay(vereda.props.calle, vereda.props.alt)
+          : '';
+
+      const activeIds = sessions.filter((s) => s.active).map((s) => s.id);
+      await saveParkingSession(
+        {
+          lat: vereda.lngLat[1],
+          lng: vereda.lngLat[0],
+          street: vereda.props.calle,
+          altura: vereda.props.alt,
+          lado: vereda.props.lado,
+          barrio: vereda.props.barrio,
+          rule: vereda.props.rule,
+          tarifa: vereda.props.tar,
+          blinkayAddress: blinkayAddr,
+          parkedAtMs: activeStartMs,
+          stayHours,
+          reminderEnabled: remEnabled,
+          reminderLeadMin: remLeadMin,
+          nextChangeMs: ev.nextChangeMs || 0,
+          note: '',
+        },
+        activeIds,
+      );
+
+      pushToast(
+        '🚗 Ubicación guardada',
+        `${vereda.props.calle} ${vereda.props.alt}${
+          remEnabled && ev.nextChangeMs
+            ? ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, activeStartMs)}).`
+            : '.'
+        }`,
+        'ok',
+      );
+    } catch {
+      pushToast('No se pudo guardar', 'Revisá tu conexión e intentá nuevamente.', 'danger');
+    } finally {
+      setSavingParking(false);
+    }
+  };
+
+  // Submit community SignReport
+  const handleCreateReport = async (payload: {
+    lat: number;
+    lng: number;
+    street: string;
+    altura: string;
+    lado: 'I' | 'D' | '';
+    barrio: string;
+    category: SignReportCategory;
+    schedule: SignReportSchedule;
+    note: string;
+  }) => {
+    setSubmittingReport(true);
+    try {
+      const u = await ensureSignedIn();
+      if (!u) return;
+      await createSignReport(payload);
+      setReportDraft(null);
+      setReportPickMode(false);
+      pushToast('Reporte publicado', `${CATEGORY_LABELS[payload.category]} en ${payload.street}.`, 'ok');
+    } catch {
+      pushToast('Error al publicar', 'Verificá los campos e intentá de nuevo.', 'danger');
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
+  const handleVote = async (reportId: string, vote: 'confirm' | 'gone') => {
+    const u = await ensureSignedIn();
+    if (!u) return;
+    const hasExistingVote = votes.some((v) => v.reportId === reportId && v.ownerId === u.uid);
+    try {
+      await voteSignReport(reportId, vote, hasExistingVote);
+      pushToast(
+        vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
+        'Gracias por ayudar a mantener el mapa al día.',
+        'ok',
+      );
+    } catch {
+      pushToast('No se pudo registrar el voto', 'Intentá nuevamente.', 'danger');
+    }
+  };
+
+  // Search barrio (instant local) or CABA street address (Nominatim bounded to CABA)
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchText.trim();
+    if (!q) return;
+    const ql = q.toLowerCase();
+    const barrioHit = barriosList.find((b) => b.name.toLowerCase().includes(ql));
+    if (barrioHit && !/\d/.test(q)) {
+      mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+      return;
+    }
+    setSearching(true);
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&bounded=1&viewbox=-58.532,-34.526,-58.334,-34.706&q=${encodeURIComponent(
+        `${q}, Ciudad Autónoma de Buenos Aires, Argentina`,
+      )}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const arr = (await res.json()) as Array<{ lon: string; lat: string; display_name: string }>;
+        if (arr.length > 0) {
+          mapHandleRef.current?.flyTo(parseFloat(arr[0].lon), parseFloat(arr[0].lat), 16.5);
+          return;
+        }
+      }
+      if (barrioHit) {
+        mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+      } else {
+        pushToast('Sin resultados en CABA', `No encontramos "${q}" dentro de la Ciudad de Buenos Aires.`, 'info');
+      }
+    } catch {
+      if (barrioHit) mapHandleRef.current?.flyTo(barrioHit.center[0], barrioHit.center[1], 15);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  // Quick time scenario helpers (always in ART UTC-3)
+  const applyQuickScenario = (kind: 'live' | 'eve_1930' | 'night_22' | 'sat_10') => {
+    if (kind === 'live') {
+      setTimeMode('live');
+      setStayHours(3);
+      return;
+    }
+    const nowArt = toArtParts(liveNowMs);
+    if (kind === 'eve_1930') {
+      // Pick next weekday (Mon-Thu) at 19:30
+      let ms = artDateTimeToEpochMs(nowArt.isoDate, '19:30');
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || holidayMap.has(toArtParts(ms).isoDate)) {
+        ms += 86_400_000;
+      }
+      setCustomStartMs(ms);
+      setTimeMode('custom');
+      setStayHours(3);
+    } else if (kind === 'night_22') {
+      let ms = artDateTimeToEpochMs(nowArt.isoDate, '22:00');
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || holidayMap.has(toArtParts(ms).isoDate)) {
+        ms += 86_400_000;
+      }
+      setCustomStartMs(ms);
+      setTimeMode('custom');
+      setStayHours(11);
+    } else if (kind === 'sat_10') {
+      let ms = artDateTimeToEpochMs(nowArt.isoDate, '10:00');
+      while (toArtParts(ms).dow !== 6) ms += 86_400_000;
+      setCustomStartMs(ms);
+      setTimeMode('custom');
+      setStayHours(4);
+    }
+  };
+
+  const toggleLayer = (k: keyof LayerVisibility) => {
+    setLayers((prev) => {
+      const next = { ...prev, [k]: !prev[k] };
+      if (k === 'onlyMapillaryAlerts' && next.onlyMapillaryAlerts) next.veredas = true;
+      return next;
+    });
+    // Clear stale inspector selection if its layer was just turned off
+    setSelected((cur) => {
+      if (!cur) return null;
+      if (k === 'veredas' && layers.veredas && cur.type === 'vereda') return null;
+      if (k === 'busZones' && layers.busZones && cur.type === 'bus') return null;
+      if (k === 'garages' && layers.garages && cur.type === 'garage') return null;
+      if (k === 'cajones' && layers.cajones && cur.type === 'cajon') return null;
+      if (k === 'mapillary' && layers.mapillary && cur.type === 'mapillary') return null;
+      if (k === 'community' && layers.community && cur.type === 'report') return null;
+      return cur;
+    });
+  };
+
+  const artStart = toArtParts(activeStartMs);
+  const todayHolidayName = holidayMap.get(artStart.isoDate);
+  const tomorrowIso = toArtParts(activeStartMs + 86_400_000).isoDate;
+  const tomorrowHolidayName = holidayMap.get(tomorrowIso);
+
+  // Vote aggregates per report
+  const voteCounts = useMemo(() => {
+    const m = new Map<string, { confirm: number; gone: number; mine?: 'confirm' | 'gone' }>();
+    for (const v of votes) {
+      const cur = m.get(v.reportId) || { confirm: 0, gone: 0 };
+      if (v.vote === 'confirm') cur.confirm += 1;
+      else cur.gone += 1;
+      if (user && v.ownerId === user.uid) cur.mine = v.vote;
+      m.set(v.reportId, cur);
+    }
+    return m;
+  }, [votes, user]);
+
+  // Reminder preview target (for selected vereda/cajon or global window)
+  const reminderPreview = useMemo(() => {
+    if (selected?.type === 'vereda') {
+      const ev = evaluateVeredaWindow(selected.props.rule, activeStartMs, stayHours, holidayMap);
+      if (ev.nextChangeMs) {
+        const isMed = selected.props.rule === 5 || selected.props.rule === 6;
+        return {
+          title: `${selected.props.calle} ${selected.props.alt}`,
+          atMs: ev.nextChangeMs,
+          isMed,
+          crosses: ev.crossesChange,
+        };
+      }
+    }
+    if (aveWindow.crossesIntoActive && aveWindow.firstOnMs) {
+      return { title: 'Avenidas (7–21 h)', atMs: aveWindow.firstOnMs, isMed: false, crosses: true };
+    }
+    if (medWindow.crossesIntoActive && medWindow.firstOnMs) {
+      return { title: 'Zona Medida / Cajones', atMs: medWindow.firstOnMs, isMed: true, crosses: true };
+    }
+    if (medWindow.nowActive && medWindow.firstOffMs) {
+      return { title: 'Cierre horario Medido', atMs: medWindow.firstOffMs, isMed: true, crosses: false };
+    }
+    return null;
+  }, [selected, activeStartMs, stayHours, holidayMap, aveWindow, medWindow]);
+
+  return (
+    <div className="app-shell">
+      {/* Toasts */}
+      <div className="toast-host" role="status" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.tone}`}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <strong>{t.title}</strong>
+              <button
+                type="button"
+                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
+                onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div style={{ color: 'var(--muted)', marginTop: 3, lineHeight: 1.35 }}>{t.body}</div>
+            {t.actionHref && (
+              <div style={{ marginTop: 6 }}>
+                <a
+                  href={t.actionHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn primary chip"
+                >
+                  <ExternalLink size={12} /> {t.actionLabel || 'Abrir'}
+                </a>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Top Header */}
+      <header className="top-bar">
+        <div className="brand">
+          <div className="brand-mark">E</div>
+          <div>
+            <h1>Baquía Estacionar · CABA</h1>
+            <p>
+              Hora oficial ART: <strong>{fmtArtShort(activeStartMs, liveNowMs)}</strong>
+              {timeMode === 'custom' ? ' (simulada)' : ''} ·{' '}
+              {clockStatus.source === 'server'
+                ? 'sincronizada'
+                : clockStatus.source === 'gps'
+                  ? 'GPS'
+                  : 'reloj local'}
+              {todayHolidayName ? ` · Feriado: ${todayHolidayName}` : ''}
+            </p>
+          </div>
+        </div>
+
+        {/* Search + Time Presets + Auth */}
+        <div className="bar-group">
+          <form onSubmit={handleSearch} style={{ display: 'flex', gap: 4 }}>
+            <input
+              className="input"
+              style={{ width: 175 }}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Calle, altura o barrio..."
+              list="caba-barrios-list"
+            />
+            <datalist id="caba-barrios-list">
+              {barriosList.map((b) => (
+                <option key={b.name} value={b.name} />
+              ))}
+            </datalist>
+            <button className="btn" type="submit" disabled={searching} title="Buscar dirección o barrio">
+              <Search size={13} />
+            </button>
+          </form>
+
+          <div className="bar-group">
+            <button
+              type="button"
+              className={`btn chip ${timeMode === 'live' ? 'primary' : ''}`}
+              onClick={() => applyQuickScenario('live')}
+            >
+              <Clock size={12} /> Ahora
+            </button>
+            <button
+              type="button"
+              className="btn chip"
+              onClick={() => applyQuickScenario('eve_1930')}
+              title="Simular día hábil 19:30 (3 h)"
+            >
+              19:30
+            </button>
+            <button
+              type="button"
+              className="btn chip"
+              onClick={() => applyQuickScenario('night_22')}
+              title="Simular noche hábil 22:00 (11 h)"
+            >
+              22:00 (11h)
+            </button>
+            <button
+              type="button"
+              className="btn chip"
+              onClick={() => applyQuickScenario('sat_10')}
+              title="Simular Sábado 10:00 (4 h)"
+            >
+              Sáb 10:00
+            </button>
+
+            <input
+              type="time"
+              className="input"
+              style={{ padding: '3px 6px' }}
+              value={`${String(artStart.hour).padStart(2, '0')}:${String(artStart.minute).padStart(2, '0')}`}
+              onChange={(e) => {
+                const ms = artDateTimeToEpochMs(artStart.isoDate, e.target.value || '15:00');
+                setCustomStartMs(ms);
+                setTimeMode('custom');
+              }}
+              title="Hora de llegada (hora oficial Buenos Aires)"
+            />
+            <select
+              className="select"
+              style={{ padding: '4px 6px' }}
+              value={stayHours}
+              onChange={(e) => setStayHours(Number(e.target.value))}
+              title="Duración estimada de estadía"
+            >
+              {[1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14].map((h) => (
+                <option key={h} value={h}>
+                  {h} h
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            className={`btn chip ${reportPickMode ? 'danger' : ''}`}
+            onClick={() => setReportPickMode((v) => !v)}
+            title="Reportar un cartel de estacionamiento tocando el mapa"
+          >
+            <Flag size={12} /> {reportPickMode ? 'Tocá el mapa...' : 'Reportar cartel'}
+          </button>
+
+          <button
+            type="button"
+            className="btn chip"
+            onClick={() => setDarkMode((d) => !d)}
+            title="Cambiar tema claro/oscuro"
+            aria-label="Cambiar tema"
+          >
+            {darkMode ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+
+          {user ? (
+            <button
+              type="button"
+              className="btn chip"
+              onClick={() => signOutUser()}
+              title={`Salir (${user.displayName || user.email || ''})`}
+            >
+              <LogOut size={12} /> {user.displayName?.split(' ')[0] || 'Cuenta'}
+            </button>
+          ) : (
+            <button type="button" className="btn chip primary" onClick={handleManualSignIn}>
+              <LogIn size={12} /> Ingresar
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Clock Skew Warning OR Embedded Preview Auth Fallback OR Active Window Ribbon */}
+      {clockStatus.hasSignificantSkew && (
+        <div
+          className="ribbon"
+          role="alert"
+          style={{ background: 'rgba(239,68,68,0.14)', color: '#ef4444', fontWeight: 600 }}
+        >
+          <span>
+            <AlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+            El reloj de tu dispositivo difiere ~{Math.round(Math.abs(clockStatus.skewMs) / 60_000)} min de la hora
+            oficial de Buenos Aires. Las reglas y recordatorios se calculan con hora oficial (ART).
+          </span>
+        </div>
+      )}
+
+      {authFallbackUrl && !user && (
+        <div className="ribbon" style={{ background: 'rgba(37,99,235,0.14)' }}>
+          <span>Para iniciar sesión con Google desde esta vista previa, abrí la app en tu navegador:</span>
+          <a
+            href={authFallbackUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn primary chip"
+          >
+            <ExternalLink size={12} /> Open in Browser to Sign In
+          </a>
+        </div>
+      )}
+
+      <div className="ribbon">
+        <div className="bar-group">
+          <strong>
+            {fmtArtShort(activeStartMs, liveNowMs)} → {fmtArtShort(activeStartMs + stayHours * 3600_000, liveNowMs)} (
+            {stayHours} h)
+          </strong>
+          {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
+            <span className="badge danger">
+              ⚠ Avenidas PROHIBIDAS desde {fmtArtShort(aveWindow.firstOnMs, activeStartMs)}
+            </span>
+          ) : !aveWindow.nowActive ? (
+            <span className="badge temp">
+              ⏱ Avenidas libres hasta {aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, activeStartMs) : 'próx. hábil'}
+            </span>
+          ) : (
+            <span className="badge warn">Avenidas prohibidas ahora (7–21 h)</span>
+          )}
+
+          {medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+            <span className="badge warn">
+              ⚠ Medido y Cajones arrancan {fmtArtShort(medWindow.firstOnMs, activeStartMs)} ({fmtDuration(medWindow.activeMins)} pagos)
+            </span>
+          ) : medWindow.nowActive ? (
+            <span className="badge paid">
+              Medido activo · {fmtDuration(medWindow.activeMins)} pagos
+              {medWindow.firstOffMs ? ` (gratis ${fmtArtHM(medWindow.firstOffMs)})` : ''}
+            </span>
+          ) : (
+            <span className="badge ok">
+              Medido gratis toda tu estadía
+              {tomorrowHolidayName ? ` · Mañana: ${tomorrowHolidayName}` : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="bar-group">
+          <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--muted)', fontSize: 11 }}>
+            Privacidad
+          </a>
+        </div>
+      </div>
+
+      {/* Main Workspace */}
+      <div className="workspace">
+        <div className="map-pane">
+          <ParkingMap
+            darkMode={darkMode}
+            layers={layers}
+            aveWindow={aveWindow}
+            medWindow={medWindow}
+            cajWindow={cajWindow}
+            reports={reports}
+            activeSession={activeSession}
+            reportPickMode={reportPickMode}
+            onSelectFeature={(f) => {
+              setSelected(f);
+              if (f) setDrawerCollapsed(false);
+            }}
+            onPickReportLocation={(info) => setReportDraft(info)}
+            onGpsUpdate={(_lng, _lat, ts) => {
+              const st = syncFromGpsTimestamp(ts);
+              setClockStatus(st);
+            }}
+            mapHandleRef={mapHandleRef}
+          />
+
+          {/* Floating Layer Toggles */}
+          <div className="map-floating-top">
+            <div className="glass-box" style={{ padding: '5px 7px', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
+                Veredas
+              </button>
+              <button type="button" className={`btn chip ${layers.busZones ? 'on' : ''}`} onClick={() => toggleLayer('busZones')}>
+                Paradas ±10m
+              </button>
+              <button type="button" className={`btn chip ${layers.garages ? 'on' : ''}`} onClick={() => toggleLayer('garages')}>
+                Garajes (P)
+              </button>
+              <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
+                Cajones/Taxis
+              </button>
+              <button type="button" className={`btn chip ${layers.mapillary ? 'on' : ''}`} onClick={() => toggleLayer('mapillary')}>
+                Carteles IA
+              </button>
+              <button type="button" className={`btn chip ${layers.ciclovias ? 'on' : ''}`} onClick={() => toggleLayer('ciclovias')}>
+                Ciclovías
+              </button>
+              <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
+                Metrobus
+              </button>
+              <button type="button" className={`btn chip ${layers.community ? 'on' : ''}`} onClick={() => toggleLayer('community')}>
+                Comunidad{user ? ` (${reports.length})` : ''}
+              </button>
+              <button
+                type="button"
+                className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
+                onClick={() => toggleLayer('onlyMapillaryAlerts')}
+              >
+                ⚠ Solo alertas
+              </button>
+            </div>
+          </div>
+
+          {/* Floating Dynamic Legend */}
+          <div className="glass-box map-legend">
+            {layers.veredas && !layers.onlyMapillaryAlerts && (
+              <>
+                <span>
+                  <i className="swatch" style={{ background: '#10b981' }} /> Libre 24 h
+                </span>
+                {(!aveWindow.nowActive || !medWindow.nowActive) && (
+                  <span>
+                    <i className="swatch dashed" style={{ color: '#84cc16' }} /> Libre temporal
+                  </span>
+                )}
+                {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
+                  <span>
+                    <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av. {fmtArtHM(aveWindow.firstOnMs)}
+                  </span>
+                ) : aveWindow.nowActive ? (
+                  <span>
+                    <i className="swatch" style={{ background: '#f59e0b' }} /> Av. 7–21 h
+                  </span>
+                ) : null}
+                {medWindow.nowActive ? (
+                  <>
+                    <span>
+                      <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
+                    </span>
+                    <span>
+                      <i className="swatch" style={{ background: '#8b5cf6' }} /> Progresiva
+                    </span>
+                  </>
+                ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+                  <span>
+                    <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido {fmtArtHM(medWindow.firstOnMs)}
+                  </span>
+                ) : null}
+                <span>
+                  <i className="swatch" style={{ background: '#ef4444' }} /> Prohibido 24 h
+                </span>
+              </>
+            )}
+            {layers.busZones && (
+              <span>
+                <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
+              </span>
+            )}
+            {layers.garages && (
+              <span>
+                <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
+              </span>
+            )}
+            {layers.mapillary && (
+              <span>
+                <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
+              </span>
+            )}
+            {layers.community && (
+              <span>
+                <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right / Bottom Sheet Side Panel */}
+        <aside className={`side-panel ${drawerCollapsed ? 'collapsed' : ''}`}>
+          <div className="mobile-drawer-toggle">
+            <button
+              type="button"
+              className="btn chip"
+              onClick={() => setDrawerCollapsed((c) => !c)}
+            >
+              {drawerCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              {drawerCollapsed ? 'Ver detalles y Blinkay' : 'Ocultar panel'}
+            </button>
+          </div>
+
+          {/* Active Parked Car Card */}
+          {activeSession && (
+            <div className="card" style={{ borderColor: 'rgba(37,99,235,0.55)', background: 'rgba(37,99,235,0.06)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Car size={15} color="#2563eb" /> Dónde estacioné
+                </strong>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn chip"
+                    onClick={() => mapHandleRef.current?.flyTo(activeSession.lng, activeSession.lat, 17)}
+                  >
+                    <MapPin size={12} /> Ir
+                  </button>
+                  <button
+                    type="button"
+                    className="btn chip danger"
+                    onClick={() => clearParkingSession(activeSession.id)}
+                    title="Quitar estacionamiento guardado"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginTop: 4 }}>
+                {activeSession.street} {activeSession.altura}
+                {activeSession.barrio ? ` · ${activeSession.barrio}` : ''}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                Desde {fmtArtShort(activeSession.parkedAtMs, liveNowMs)} ({activeSession.stayHours} h)
+                {activeSession.nextChangeMs > 0
+                  ? ` · Próx. cambio: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
+                  : ' · Sin vencimiento 24 h'}
+              </div>
+              {activeSession.blinkayAddress && (
+                <div style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn chip primary"
+                    onClick={() =>
+                      handleCopyBlinkay(
+                        activeSession.blinkayAddress,
+                        `${activeSession.street} ${activeSession.altura}`,
+                      )
+                    }
+                  >
+                    <Copy size={12} /> Copiar &ldquo;{activeSession.blinkayAddress}&rdquo; y abrir Blinkay
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Selection Inspector */}
+          <div className="card">
+            {!selected ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>Tocá cualquier cuadra del mapa</strong>
+                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
+                  Hacé zoom (z13+) para ver las <strong>50.407 veredas de CABA</strong> coloreadas según la hora oficial
+                  de Buenos Aires y tu estadía. Podés inspeccionar paradas de colectivo (±10 m), garajes pagos, cajones
+                  azules, carteles detectados y reportes comunitarios.
+                </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {[
+                    { name: 'Microcentro', lng: -58.379, lat: -34.6035 },
+                    { name: 'Recoleta', lng: -58.4027, lat: -34.5917 },
+                    { name: 'Almagro (H. Italiano)', lng: -58.4258, lat: -34.6061 },
+                    { name: 'Palermo', lng: -58.429, lat: -34.585 },
+                    { name: 'Belgrano', lng: -58.4563, lat: -34.5618 },
+                    { name: 'Caballito', lng: -58.4426, lat: -34.6186 },
+                  ].map((s) => (
+                    <button
+                      key={s.name}
+                      type="button"
+                      className="btn chip"
+                      onClick={() => mapHandleRef.current?.flyTo(s.lng, s.lat, 15.5)}
+                    >
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : selected.type === 'vereda' ? (
+              (() => {
+                const p = selected.props;
+                const ev = evaluateVeredaWindow(p.rule, activeStartMs, stayHours, holidayMap);
+                const isMed = p.rule === 5 || p.rule === 6;
+                const blinkayAddr = normalizeStreetForBlinkay(p.calle, p.alt);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          {p.calle} {p.alt}
+                        </strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          Vereda {p.lado === 'I' ? 'Izquierda' : 'Derecha'} · {p.barrio || 'CABA'}
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+
+                    <div
+                      style={{
+                        borderRadius: 10,
+                        padding: 10,
+                        border: `1px solid ${ev.color}`,
+                        background: `${ev.color}18`,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 12, color: ev.color }}>{ev.headline}</div>
+                      <div style={{ fontSize: 11, marginTop: 4, lineHeight: 1.4 }}>{ev.detail}</div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={savingParking}
+                        onClick={() => handleParkHere({ props: p, lngLat: selected.lngLat })}
+                      >
+                        <Car size={13} /> {savingParking ? 'Guardando...' : 'Estacioné acá'}
+                      </button>
+                      {isMed && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleCopyBlinkay(blinkayAddr, `${p.calle} ${p.alt}`)}
+                        >
+                          <Copy size={13} /> Blinkay: {blinkayAddr}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() =>
+                          setReportDraft({
+                            lat: selected.lngLat[1],
+                            lng: selected.lngLat[0],
+                            street: p.calle,
+                            altura: p.alt,
+                            lado: p.lado,
+                            barrio: p.barrio,
+                          })
+                        }
+                      >
+                        <Flag size={13} /> Reportar cartel
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="kv-row">
+                        <span>Regla base</span>
+                        <strong>{RULE_LABELS[p.rule]}</strong>
+                      </div>
+                      <div className="kv-row">
+                        <span>Paradas colectivo en cuadra</span>
+                        <strong style={{ color: p.bus > 0 ? '#e11d48' : undefined }}>
+                          {p.bus > 0 ? `${p.bus} (prohibido ±10 m)` : '0'}
+                        </strong>
+                      </div>
+                      <div className="kv-row">
+                        <span>Cajones Azules · Carteles IA</span>
+                        <strong>
+                          {p.caj} · {p.mnp} prohib. / {p.mcic} ciclovía
+                        </strong>
+                      </div>
+                      {p.mcnf === 2 && (
+                        <div className="kv-row">
+                          <span style={{ color: '#f97316', fontWeight: 600 }}>⚠ Alerta de verificación</span>
+                          <strong style={{ color: '#f97316' }}>Cartel detectado en calle</strong>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : selected.type === 'bus' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong>Parada de Colectivo (±10 m)</strong>
+                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="badge danger">PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)</div>
+                <div className="kv-row">
+                  <span>Ubicación</span>
+                  <strong>
+                    {selected.props.calle} {selected.props.altura}
+                  </strong>
+                </div>
+                <div className="kv-row">
+                  <span>Líneas</span>
+                  <strong>{selected.props.lineas || 'Sin detalle'}</strong>
+                </div>
+              </div>
+            ) : selected.type === 'garage' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong>{selected.props.nombre}</strong>
+                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="badge info">Estacionamiento Pago (Off-street)</div>
+                <div className="kv-row">
+                  <span>Dirección</span>
+                  <strong>{selected.props.dir || '—'}</strong>
+                </div>
+                <div className="kv-row">
+                  <span>Tipo</span>
+                  <strong>{selected.props.tipo}</strong>
+                </div>
+                {selected.props.horas && (
+                  <div className="kv-row">
+                    <span>Horario</span>
+                    <strong>{selected.props.horas}</strong>
+                  </div>
+                )}
+              </div>
+            ) : selected.type === 'cajon' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong>
+                    {selected.props.kind === 'carga_descarga'
+                      ? 'Cajón Azul (Carga y Descarga)'
+                      : selected.props.kind === 'parada_taxi'
+                        ? 'Parada de Taxis'
+                        : 'Cajón Exclusivo Motos'}
+                  </strong>
+                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                {selected.props.kind === 'carga_descarga' ? (
+                  <div
+                    className={`badge ${
+                      cajWindow.nowActive ? 'danger' : cajWindow.crossesIntoActive ? 'warn' : 'temp'
+                    }`}
+                  >
+                    {cajWindow.nowActive
+                      ? 'RESERVADO CARGA AHORA'
+                      : cajWindow.crossesIntoActive && cajWindow.firstOnMs
+                        ? `⚠ LIBRE AHORA · RESERVADO DESDE ${fmtArtShort(cajWindow.firstOnMs, activeStartMs)}`
+                        : `⏱ LIBRE TEMPORAL (hasta ${cajWindow.nextOnMs ? fmtArtShort(cajWindow.nextOnMs, activeStartMs) : '08:00'})`}
+                  </div>
+                ) : (
+                  <div className="badge danger">RESERVADO 24 h</div>
+                )}
+                <div className="kv-row">
+                  <span>Ubicación</span>
+                  <strong>{selected.props.label}</strong>
+                </div>
+                <div className="kv-row">
+                  <span>Horario</span>
+                  <strong>{selected.props.horario}</strong>
+                </div>
+              </div>
+            ) : selected.type === 'mapillary' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong>{MLY_LABELS[selected.props.cat] || 'Cartel detectado'}</strong>
+                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="kv-row">
+                  <span>Cuadra asociada</span>
+                  <strong>
+                    {selected.props.calle} {selected.props.altura}
+                  </strong>
+                </div>
+                <div className="kv-row">
+                  <span>Año · Rumbo · Desvío</span>
+                  <strong>
+                    {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
+                  </strong>
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const r = selected.report;
+                const vc = voteCounts.get(r.id) || { confirm: 0, gone: 0 };
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>{CATEGORY_LABELS[r.category]}</strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="badge warn">Reporte comunitario · por {r.authorName}</div>
+                    <div className="kv-row">
+                      <span>Ubicación</span>
+                      <strong>
+                        {r.street} {r.altura} {r.barrio ? `(${r.barrio})` : ''}
+                      </strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Horario</span>
+                      <strong>{r.schedule === '24h' ? '24 horas' : r.schedule === 'weekdays_7_21' ? 'Hábiles 7–21 h' : r.schedule === 'metered' ? 'Medido' : 'Otro'}</strong>
+                    </div>
+                    {r.note && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{r.note}</p>}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`btn chip ${vc.mine === 'confirm' ? 'primary' : ''}`}
+                        onClick={() => handleVote(r.id, 'confirm')}
+                      >
+                        <ThumbsUp size={12} /> Sigue ahí ({vc.confirm})
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn chip ${vc.mine === 'gone' ? 'danger' : ''}`}
+                        onClick={() => handleVote(r.id, 'gone')}
+                      >
+                        <ThumbsDown size={12} /> Ya no está ({vc.gone})
+                      </button>
+                      {user && user.uid === r.ownerId && (
+                        <button
+                          type="button"
+                          className="btn chip danger"
+                          onClick={async () => {
+                            await deleteSignReport(r.id);
+                            setSelected(null);
+                            pushToast('Reporte eliminado', 'Tu reporte fue quitado del mapa.', 'info');
+                          }}
+                        >
+                          <Trash2 size={12} /> Borrar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </div>
+
+          {/* Configurable Reminder Card */}
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                <input
+                  type="checkbox"
+                  checked={remEnabled}
+                  onChange={(e) => setRemEnabled(e.target.checked)}
+                />
+                {remEnabled ? <Bell size={13} /> : <BellOff size={13} />} Recordatorio configurable
+              </label>
+              <button
+                type="button"
+                className="btn chip"
+                onClick={() => {
+                  if (!remEnabled) {
+                    pushToast('Recordatorio desactivado', 'Activalo para recibir avisos previos al cambio horario.', 'info');
+                    return;
+                  }
+                  if (!reminderPreview) {
+                    pushToast('Sin cambios próximos', 'La ventana actual no tiene vencimiento inmediato.', 'ok');
+                    return;
+                  }
+                  const fireTxt = fmtArtShort(
+                    Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
+                    activeStartMs,
+                  );
+                  pushToast(
+                    `🔔 Vista previa (${fireTxt})`,
+                    `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, activeStartMs)}).`,
+                    reminderPreview.isMed ? 'warn' : 'danger',
+                    reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
+                    reminderPreview.isMed ? 'Abrir Blinkay' : undefined,
+                  );
+                }}
+              >
+                Probar aviso
+              </button>
+            </div>
+
+            <div style={{ opacity: remEnabled ? 1 : 0.45, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                {[15, 30, 45, 60, 120].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`btn chip ${remLeadMin === m ? 'primary' : ''}`}
+                    onClick={() => setRemLeadMin(m)}
+                  >
+                    {m < 60 ? `${m}m` : `${m / 60}h`}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  className="input"
+                  style={{ width: 58, padding: '3px 6px', textAlign: 'center' }}
+                  value={remLeadMin}
+                  onChange={(e) => setRemLeadMin(Math.max(5, Math.min(720, Number(e.target.value) || 30)))}
+                />
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>min antes</span>
+              </div>
+
+              <div className="card muted" style={{ padding: '7px 9px', fontSize: 11 }}>
+                {!remEnabled ? (
+                  <span style={{ color: 'var(--muted)' }}>Desactivado. Habilitalo según tu actividad.</span>
+                ) : reminderPreview ? (
+                  <>
+                    <strong>
+                      Aviso: {fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), activeStartMs)}
+                    </strong>{' '}
+                    ({remLeadMin} min antes de {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, activeStartMs)}).
+                  </>
+                ) : (
+                  <span style={{ color: '#10b981' }}>✓ Sin vencimiento horario inminente.</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Blinkay Real-Window Cost & Direct Links */}
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ fontSize: 12 }}>Estacionamiento Medido (Blinkay)</strong>
+              <span className={`badge ${medWindow.nowActive ? 'paid' : medWindow.crossesIntoActive ? 'warn' : 'ok'}`}>
+                {medWindow.nowActive
+                  ? medWindow.firstOffMs
+                    ? `Pago hasta ${fmtArtHM(medWindow.firstOffMs)}`
+                    : 'Vigente ahora'
+                  : medWindow.crossesIntoActive && medWindow.firstOnMs
+                    ? `⚠ Arranca ${fmtArtHM(medWindow.firstOnMs)}`
+                    : 'Gratis en tu estadía'}
+              </span>
+            </div>
+
+            <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8 }}>
+              {medWindow.activeMins > 0
+                ? `Tiempo pago en tu estadía de ${stayHours} h: ${fmtDuration(medWindow.activeMins)}.`
+                : `Estadía de ${stayHours} h fuera de franja paga (Lun–Vie 8–20 / Sáb 8–13).`}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div className="card muted" style={{ padding: 8 }}>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>Tarifa Simple</div>
+                <div style={{ fontSize: 17, fontWeight: 800, color: '#3b82f6' }}>
+                  ${blinkayCost.simple.toLocaleString('es-AR')}
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>$1.000/h fija</div>
+              </div>
+              <div className="card muted" style={{ padding: 8, borderColor: 'rgba(139,92,246,0.4)' }}>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>Tarifa Progresiva</div>
+                <div style={{ fontSize: 17, fontWeight: 800, color: '#8b5cf6' }}>
+                  ${blinkayCost.progresiva.toLocaleString('es-AR')}
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>{blinkayCost.progresivaSteps}</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>Abrir Blinkay:</span>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <a href="https://webapp.blinkay.app/" target="_blank" rel="noopener noreferrer" className="btn chip">
+                  Web
+                </a>
+                <a
+                  href="https://play.google.com/store/apps/details?id=com.integrapark.iparkmerel"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                >
+                  Android
+                </a>
+                <a
+                  href="https://apps.apple.com/ar/app/blinkay-smart-parking-app/id958170386"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                >
+                  iOS
+                </a>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Community Sign Report Modal */}
+      {reportDraft && (
+        <ReportModal
+          initial={reportDraft}
+          submitting={submittingReport}
+          onClose={() => setReportDraft(null)}
+          onSubmit={handleCreateReport}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

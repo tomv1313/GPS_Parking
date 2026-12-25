@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "ParkingSession": {
+      "title": "ParkingSession",
+      "description": "Saved vehicle parking location and configurable reminder preferences owned by a single signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this parked location.",
+          "maxLength": 128
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude in CABA bounds (-34.72 to -34.51)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude in CABA bounds (-58.55 to -58.32)."
+        },
+        "street": {
+          "type": "string",
+          "description": "Street name of the parked curb.",
+          "maxLength": 120
+        },
+        "altura": {
+          "type": "string",
+          "description": "Block address range (e.g. 1602 - 1700).",
+          "maxLength": 40
+        },
+        "lado": {
+          "type": "string",
+          "description": "Curb side: I, D, or empty.",
+          "pattern": "^(I|D|)$"
+        },
+        "barrio": {
+          "type": "string",
+          "description": "Neighborhood name.",
+          "maxLength": 60
+        },
+        "rule": {
+          "type": "integer",
+          "description": "Effective parking rule code (0..6)."
+        },
+        "tarifa": {
+          "type": "string",
+          "description": "Metered tariff tier: empty, simple, or progresiva.",
+          "pattern": "^(|simple|progresiva)$"
+        },
+        "blinkayAddress": {
+          "type": "string",
+          "description": "Normalized street and midpoint height for Blinkay lookup.",
+          "maxLength": 120
+        },
+        "parkedAtMs": {
+          "type": "number",
+          "description": "Official ART sync epoch milliseconds when the user parked."
+        },
+        "stayHours": {
+          "type": "number",
+          "description": "Planned stay duration in hours (1 to 24)."
+        },
+        "reminderEnabled": {
+          "type": "boolean",
+          "description": "Whether pre-expiry reminder is enabled."
+        },
+        "reminderLeadMin": {
+          "type": "integer",
+          "description": "Minutes before restriction/payment change to notify (5 to 720)."
+        },
+        "nextChangeMs": {
+          "type": "number",
+          "description": "Epoch milliseconds of next upcoming regime change (0 if none)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user parking note (e.g. floor or landmark).",
+          "maxLength": 200
+        },
+        "active": {
+          "type": "boolean",
+          "description": "True while this is the user's currently active parked spot."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "lat",
+        "lng",
+        "street",
+        "altura",
+        "lado",
+        "barrio",
+        "rule",
+        "tarifa",
+        "blinkayAddress",
+        "parkedAtMs",
+        "stayHours",
+        "reminderEnabled",
+        "reminderLeadMin",
+        "nextChangeMs",
+        "note",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SignReport": {
+      "title": "SignReport",
+      "description": "Community-submitted street parking sign or curb restriction report in CABA.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who created the report.",
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display first name or alias (no email/PII).",
+          "maxLength": 60
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true so community members can view the sign report."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude in CABA bounds (-34.72 to -34.51)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude in CABA bounds (-58.55 to -58.32)."
+        },
+        "street": {
+          "type": "string",
+          "description": "Street name.",
+          "maxLength": 120
+        },
+        "altura": {
+          "type": "string",
+          "description": "Block height or approximate number.",
+          "maxLength": 40
+        },
+        "lado": {
+          "type": "string",
+          "description": "Curb side: I, D, or empty.",
+          "pattern": "^(I|D|)$"
+        },
+        "barrio": {
+          "type": "string",
+          "description": "Neighborhood name.",
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "description": "Sign/issue category.",
+          "pattern": "^(no_parking|no_stopping|bus_bay|ciclovia|metered_change|garage_closed|allowed_change|other)$"
+        },
+        "schedule": {
+          "type": "string",
+          "description": "Applicable schedule for the reported sign.",
+          "pattern": "^(24h|weekdays_7_21|metered|other)$"
+        },
+        "note": {
+          "type": "string",
+          "description": "Short factual note describing the sign or curb change.",
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of creation."
+        }
+      },
+      "required": [
+        "ownerId",
+        "authorName",
+        "isPublic",
+        "lat",
+        "lng",
+        "street",
+        "altura",
+        "lado",
+        "barrio",
+        "category",
+        "schedule",
+        "note",
+        "createdAt"
+      ]
+    },
+    "SignReportVote": {
+      "title": "SignReportVote",
+      "description": "Per-user confirmation or outdated vote on a community SignReport (doc ID = {reportId}_{uid}).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the voter.",
+          "maxLength": 128
+        },
+        "reportId": {
+          "type": "string",
+          "description": "Target SignReport document ID.",
+          "maxLength": 128
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true so authenticated community users can read vote tallies."
+        },
+        "vote": {
+          "type": "string",
+          "description": "confirm (still there) or gone (no longer there).",
+          "pattern": "^(confirm|gone)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of vote creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of last vote update."
+        }
+      },
+      "required": ["ownerId", "reportId", "isPublic", "vote", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/parkingSessions/{sessionId}": {
+      "schema": "ParkingSession",
+      "description": "Private per-user saved parking spots and reminder settings."
+    },
+    "/signReports/{reportId}": {
+      "schema": "SignReport",
+      "description": "Publicly readable community reports of parking signs and curb changes."
+    },
+    "/signReportVotes/{voteId}": {
+      "schema": "SignReportVote",
+      "description": "Community votes confirming or flagging outdated SignReports (one doc per user per report)."
+    }
+  }
+}

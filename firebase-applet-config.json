@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyAGEvYIkWufisHOj3s4Jo6t3wDobkHCCKU",
+  "appId": "1:1082140899107:web:aed300a42d3aeac6077e96",
+  "authDomain": "booming-nimbus-45v9p.firebaseapp.com",
+  "messagingSenderId": "1082140899107",
+  "projectId": "booming-nimbus-45v9p",
+  "projectNumber": "1082140899107",
+  "storageBucket": "booming-nimbus-45v9p.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "gps-parking-db"
+}
