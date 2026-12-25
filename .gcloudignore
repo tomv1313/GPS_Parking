@@ -12,7 +12,7 @@ coverage/
 *.map
 *.d.ts
 *.tsbuildinfo
-scripts/
-test/
-src/
-public/
+/scripts/
+/test/
+/src/
+/public/
