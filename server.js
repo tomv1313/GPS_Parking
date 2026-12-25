@@ -21,8 +21,33 @@ app.use(
   }),
 );
 
-// Expose Date & Range headers so clients can sync official ART time from any request
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self' https://apis.google.com https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://tiles.openfreemap.org https://*.googleusercontent.com",
+  "font-src 'self' data: https://tiles.openfreemap.org",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "connect-src 'self' data: blob: https://tiles.openfreemap.org https://nominatim.openstreetmap.org https://*.googleapis.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com",
+  "frame-src 'self' https://booming-nimbus-45v9p.firebaseapp.com https://accounts.google.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+// HTTP security headers + expose Date & Range headers for official ART time sync and PMTiles
 app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP_HEADER);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=(), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (process.env.K_SERVICE) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.setHeader('Access-Control-Expose-Headers', 'Date, Accept-Ranges, Content-Range, Content-Length');
   next();
 });

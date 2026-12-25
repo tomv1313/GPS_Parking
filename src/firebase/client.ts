@@ -13,16 +13,20 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getFirestore,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { getOfficialNowMs } from '../core/officialClock';
 import type {
   ParkingSession,
   RuleCode,
@@ -154,7 +158,7 @@ export function subscribeUserSessions(
   onData: (sessions: ParkingSession[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
-  const q = query(collection(db, 'parkingSessions'), where('ownerId', '==', uid));
+  const q = query(collection(db, 'parkingSessions'), where('ownerId', '==', uid), limit(50));
   return onSnapshot(
     q,
     (snap) => {
@@ -217,6 +221,10 @@ export async function saveParkingSession(
   }
 
   try {
+    const safeRule = Math.max(0, Math.min(6, Math.round(Number(input.rule) || 0)));
+    const safeParkedAtMs = Number.isFinite(input.parkedAtMs)
+      ? Math.round(input.parkedAtMs)
+      : Math.round(getOfficialNowMs());
     const ref = await addDoc(collection(db, 'parkingSessions'), {
       ownerId: u.uid,
       lat: Number(input.lat.toFixed(6)),
@@ -225,10 +233,10 @@ export async function saveParkingSession(
       altura: input.altura.slice(0, 40),
       lado: input.lado,
       barrio: input.barrio.slice(0, 60),
-      rule: input.rule,
+      rule: safeRule,
       tarifa: input.tarifa,
       blinkayAddress: input.blinkayAddress.slice(0, 120),
-      parkedAtMs: Math.round(input.parkedAtMs),
+      parkedAtMs: safeParkedAtMs,
       stayHours: Math.max(1, Math.min(24, Math.round(input.stayHours))),
       reminderEnabled: Boolean(input.reminderEnabled),
       reminderLeadMin: Math.max(5, Math.min(720, Math.round(input.reminderLeadMin))),
@@ -257,7 +265,7 @@ export function subscribePublicSignReports(
   onData: (reports: SignReport[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
-  const q = query(collection(db, 'signReports'), where('isPublic', '==', true));
+  const q = query(collection(db, 'signReports'), where('isPublic', '==', true), limit(200));
   return onSnapshot(
     q,
     (snap) => {
@@ -306,27 +314,59 @@ export async function createSignReport(input: {
 }): Promise<string> {
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
-  // Never store email in public report — first name or generic alias only
-  const firstName = (u.displayName || '').trim().split(/\s+/)[0] || 'Conductor';
-  try {
-    const ref = await addDoc(collection(db, 'signReports'), {
-      ownerId: u.uid,
-      authorName: firstName.slice(0, 60),
-      isPublic: true,
-      lat: Number(input.lat.toFixed(6)),
-      lng: Number(input.lng.toFixed(6)),
-      street: input.street.slice(0, 120),
-      altura: input.altura.slice(0, 40),
-      lado: input.lado,
-      barrio: input.barrio.slice(0, 60),
-      category: input.category,
-      schedule: input.schedule,
-      note: input.note.trim().slice(0, 280),
-      createdAt: serverTimestamp(),
+
+  // Never store email or '@' in public report — sanitized first name or generic alias only
+  const rawToken = (u.displayName || '').trim().split(/\s+/)[0] || '';
+  const safeAuthor =
+    rawToken && !rawToken.includes('@') ? rawToken.slice(0, 40) : 'Conductor';
+
+  const limitRef = doc(db, 'userReportLimits', u.uid);
+  const limitSnap = await getDoc(limitRef);
+  if (limitSnap.exists()) {
+    const prevMs = tsToMs(limitSnap.data().lastReportAt);
+    const elapsedMs = getOfficialNowMs() - prevMs;
+    if (elapsedMs >= 0 && elapsedMs < 60_000) {
+      const waitSec = Math.max(1, Math.ceil((60_000 - elapsedMs) / 1000));
+      throw new Error(`RATE_LIMIT_ACTIVE:${waitSec}`);
+    }
+  }
+
+  const reportRef = doc(collection(db, 'signReports'));
+  const batch = writeBatch(db);
+  batch.set(reportRef, {
+    ownerId: u.uid,
+    authorName: safeAuthor,
+    isPublic: true,
+    lat: Number(input.lat.toFixed(6)),
+    lng: Number(input.lng.toFixed(6)),
+    street: input.street.trim().slice(0, 120),
+    altura: input.altura.trim().slice(0, 40),
+    lado: input.lado,
+    barrio: input.barrio.trim().slice(0, 60),
+    category: input.category,
+    schedule: input.schedule,
+    note: input.note.trim().slice(0, 280),
+    createdAt: serverTimestamp(),
+  });
+
+  if (limitSnap.exists()) {
+    batch.update(limitRef, {
+      lastReportAt: serverTimestamp(),
+      lastReportId: reportRef.id,
     });
-    return ref.id;
+  } else {
+    batch.set(limitRef, {
+      ownerId: u.uid,
+      lastReportAt: serverTimestamp(),
+      lastReportId: reportRef.id,
+    });
+  }
+
+  try {
+    await batch.commit();
+    return reportRef.id;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, 'signReports');
+    handleFirestoreError(err, OperationType.CREATE, `signReports/${reportRef.id}`);
   }
 }
 
@@ -343,7 +383,7 @@ export function subscribeSignVotes(
   onData: (votes: SignReportVote[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
-  const q = query(collection(db, 'signReportVotes'), where('isPublic', '==', true));
+  const q = query(collection(db, 'signReportVotes'), where('isPublic', '==', true), limit(500));
   return onSnapshot(
     q,
     (snap) => {
@@ -372,14 +412,16 @@ export function subscribeSignVotes(
 export async function voteSignReport(
   reportId: string,
   vote: 'confirm' | 'gone',
-  hasExistingVote = false,
 ): Promise<void> {
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
   const voteId = `${reportId}_${u.uid}`;
   const voteRef = doc(db, 'signReportVotes', voteId);
+  let exists = false;
   try {
-    if (hasExistingVote) {
+    const existing = await getDoc(voteRef);
+    exists = existing.exists();
+    if (exists) {
       await updateDoc(voteRef, {
         vote,
         updatedAt: serverTimestamp(),
@@ -397,7 +439,7 @@ export async function voteSignReport(
   } catch (err) {
     handleFirestoreError(
       err,
-      hasExistingVote ? OperationType.UPDATE : OperationType.CREATE,
+      exists ? OperationType.UPDATE : OperationType.CREATE,
       `signReportVotes/${voteId}`,
     );
   }

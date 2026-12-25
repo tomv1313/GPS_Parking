@@ -1,63 +1,71 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection parkingSessions (ID: auto-generated) ->
+// - Collection parkingSessions (ID: auto-generated ^[a-zA-Z0-9-]{1,128}$) ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
-//   lat: number (required, -34.72..-34.51), lng: number (required, -58.55..-58.32),
-//   street: string (required, <= 120), altura: string (required, <= 40),
-//   lado: string (required, in ['I','D','']), barrio: string (required, <= 60),
-//   rule: int (required, 0..6), tarifa: string (required, in ['','simple','progresiva']),
-//   blinkayAddress: string (required, <= 120),
-//   parkedAtMs: number (required, 1700000000000..4102444800000),
+//   lat: number (required, immutable, -34.72..-34.51), lng: number (required, immutable, -58.55..-58.32),
+//   street: string (required, immutable, <= 120), altura: string (required, immutable, <= 40),
+//   lado: string (required, immutable, in ['I','D','']), barrio: string (required, immutable, <= 60),
+//   rule: int (required, immutable, 0..6), tarifa: string (required, immutable, in ['','simple','progresiva']),
+//   blinkayAddress: string (required, immutable, <= 120),
+//   parkedAtMs: number (required, immutable, within +/- 30 days of request.time on create),
 //   stayHours: number (required, 1..24), reminderEnabled: bool (required),
 //   reminderLeadMin: int (required, 5..720),
-//   nextChangeMs: number (required, 0..4102444800000),
-//   note: string (required, <= 200), active: bool (required, true on create),
+//   nextChangeMs: number (required, 0 or >= parkedAtMs within +30 days),
+//   note: string (required, <= 200), active: bool (required, true on create; cannot reactivate once false),
 //   createdAt: timestamp (required, immutable, == request.time on create),
 //   updatedAt: timestamp (required, == request.time on create/update)
-// - Collection signReports (ID: auto-generated) ->
+// - Collection userReportLimits (ID: "{uid}") ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
-//   authorName: string (required, 1..60, non-PII first name/alias only),
+//   lastReportAt: timestamp (required, == request.time, >= prev + 60s on update),
+//   lastReportId: string (required, matches ^[a-zA-Z0-9-]{1,128}$, coupled atomically to /signReports/{lastReportId})
+// - Collection signReports (ID: auto-generated ^[a-zA-Z0-9-]{1,128}$) ->
+//   ownerId: string (required, immutable, == auth.uid, 1..128),
+//   authorName: string (required, 1..40, non-blank, must not contain '@' / PII),
 //   isPublic: bool (required, immutable, == true),
 //   lat: number (required, -34.72..-34.51), lng: number (required, -58.55..-58.32),
-//   street: string (required, 1..120), altura: string (required, <= 40),
+//   street: string (required, 1..120, non-blank), altura: string (required, <= 40),
 //   lado: string (required, in ['I','D','']), barrio: string (required, <= 60),
 //   category: string (required, enum), schedule: string (required, enum),
 //   note: string (required, <= 280),
 //   createdAt: timestamp (required, immutable, == request.time on create)
 // - Collection signReportVotes (ID: "{reportId}_{uid}") ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
-//   reportId: string (required, immutable, valid doc ID, must exist in /signReports),
+//   reportId: string (required, immutable, valid doc ID, parent must exist, be public, and not owned by voter),
 //   isPublic: bool (required, immutable, == true),
 //   vote: string (required, in ['confirm','gone']),
 //   createdAt: timestamp (required, immutable, == request.time on create),
 //   updatedAt: timestamp (required, == request.time on create/update)
 //
-// Access Matrix:
+// Access Matrix (all collections require verified Google Sign-In: auth != null && email_verified == true):
 // - parkingSessions:
-//   get/list: owner only (resource.data.ownerId == request.auth.uid);
-//   create: signed-in user (ownerId == request.auth.uid, active == true);
-//   update: owner only (immutable: ownerId, createdAt; validated full doc);
+//   get: owner only; list: owner only with bounded query limit <= 50;
+//   create: verified user (safe sessionId, ownerId == uid, active == true, server timestamps, parkedAtMs within +/-30d);
+//   update: owner only while active == true (only active, note, stayHours, reminderEnabled, reminderLeadMin, nextChangeMs, updatedAt mutable);
 //   delete: owner only
+// - userReportLimits:
+//   get: owner only (userId == uid); list: denied; delete: denied (prevents cooldown reset);
+//   create: owner only, coupled atomically via getAfter() to a newly created /signReports/{lastReportId} at request.time;
+//   update: owner only, >= 60s since previous lastReportAt, coupled atomically to a new /signReports/{lastReportId} at request.time
 // - signReports:
-//   get/list: any signed-in user where resource.data.isPublic == true;
-//   create: signed-in user (reportId matches ^[a-zA-Z0-9-]{1,128}$, ownerId == request.auth.uid, isPublic == true);
-//   update: denied (reports are immutable once published to prevent post-vote bait-and-switch; owner may delete and re-create);
+//   get: verified user where isPublic == true; list: verified user where isPublic == true and query limit <= 200;
+//   create: verified user (safe reportId, ownerId == uid, isPublic == true, atomically coupled to /userReportLimits/{uid} at request.time with matching lastReportId);
+//   update: denied (immutable after publication to prevent post-vote bait-and-switch; owner may delete and re-create);
 //   delete: owner only
 // - signReportVotes:
-//   get/list: any signed-in user where resource.data.isPublic == true;
-//   create: signed-in user (voteId == reportId + '_' + uid, ownerId == uid, isPublic == true, parent signReport exists);
-//   update: owner only (voteId == reportId + '_' + uid, parent signReport exists, mutable only: vote, updatedAt);
+//   get: verified user where isPublic == true; list: verified user where isPublic == true and query limit <= 500;
+//   create: verified user (voteId == reportId + '_' + uid, ownerId == uid, isPublic == true, parent report exists, isPublic, and owner != uid to prevent self-voting);
+//   update: owner only (voteId == reportId + '_' + uid, parent report exists and owner != uid, mutable only: vote, updatedAt);
 //   delete: owner only
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
-      return request.auth != null;
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function hasRequiredFields(fields) {
@@ -72,9 +80,17 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isValidDocId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9-]{1,128}$');
+    }
+
     function isCabaCoords(lat, lng) {
       return lat is number && lat >= -34.72 && lat <= -34.51
         && lng is number && lng >= -58.55 && lng <= -58.32;
+    }
+
+    function hasNonWhitespace(text) {
+      return text is string && text.matches('.*\\S.*');
     }
 
     function isValidParkingSession(data) {
@@ -103,11 +119,20 @@ service cloud.firestore {
         && data.stayHours is number && data.stayHours >= 1 && data.stayHours <= 24
         && data.reminderEnabled is bool
         && data.reminderLeadMin is int && data.reminderLeadMin >= 5 && data.reminderLeadMin <= 720
-        && data.nextChangeMs is number && data.nextChangeMs >= 0 && data.nextChangeMs <= 4102444800000
+        && data.nextChangeMs is number
+        && (data.nextChangeMs == 0 || (data.nextChangeMs >= data.parkedAtMs && data.nextChangeMs <= data.parkedAtMs + 2592000000))
         && data.note is string && data.note.size() <= 200
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserReportLimit(data) {
+      return hasRequiredFields(['ownerId', 'lastReportAt', 'lastReportId'])
+        && hasOnlyAllowedFields(['ownerId', 'lastReportAt', 'lastReportId'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.lastReportAt is timestamp
+        && isValidDocId(data.lastReportId);
     }
 
     function isValidSignReport(data) {
@@ -120,10 +145,11 @@ service cloud.firestore {
           'altura', 'lado', 'barrio', 'category', 'schedule', 'note', 'createdAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && hasNonWhitespace(data.authorName) && data.authorName.size() <= 40
+        && !data.authorName.matches('.*@.*')
         && data.isPublic is bool && data.isPublic == true
         && isCabaCoords(data.lat, data.lng)
-        && data.street is string && data.street.size() >= 1 && data.street.size() <= 120
+        && hasNonWhitespace(data.street) && data.street.size() <= 120
         && data.altura is string && data.altura.size() <= 40
         && data.lado is string && data.lado in ['I', 'D', '']
         && data.barrio is string && data.barrio.size() <= 60
@@ -146,7 +172,7 @@ service cloud.firestore {
           'ownerId', 'reportId', 'isPublic', 'vote', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.reportId is string && data.reportId.matches('^[a-zA-Z0-9-]{1,128}$')
+        && isValidDocId(data.reportId)
         && data.isPublic is bool && data.isPublic == true
         && data.vote is string && data.vote in ['confirm', 'gone']
         && data.createdAt is timestamp
@@ -154,48 +180,95 @@ service cloud.firestore {
     }
 
     match /parkingSessions/{sessionId} {
-      allow get, list: if isOwner(resource.data.ownerId);
-      allow create: if isAuthenticated()
+      allow get: if isOwner(resource.data.ownerId);
+      allow list: if isOwner(resource.data.ownerId)
+        && request.query.limit is int && request.query.limit >= 1 && request.query.limit <= 50;
+      allow create: if isSignedIn()
+        && isValidDocId(sessionId)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.active == true
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
+        && request.resource.data.parkedAtMs >= request.time.toMillis() - 2592000000
+        && request.resource.data.parkedAtMs <= request.time.toMillis() + 2592000000
         && isValidParkingSession(request.resource.data);
       allow update: if isOwner(resource.data.ownerId)
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && resource.data.active == true
+        && areImmutableFieldsUnchanged([
+          'ownerId', 'lat', 'lng', 'street', 'altura', 'lado', 'barrio',
+          'rule', 'tarifa', 'blinkayAddress', 'parkedAtMs', 'createdAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'active', 'note', 'stayHours', 'reminderEnabled', 'reminderLeadMin',
+          'nextChangeMs', 'updatedAt'
+        ])
         && request.resource.data.updatedAt == request.time
         && isValidParkingSession(request.resource.data);
       allow delete: if isOwner(resource.data.ownerId);
     }
 
+    match /userReportLimits/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidUserReportLimit(request.resource.data)
+        && request.resource.data.ownerId == userId
+        && request.resource.data.lastReportAt == request.time
+        && existsAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId))
+        && getAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId)).data.ownerId == userId
+        && getAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId)).data.createdAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidUserReportLimit(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastReportAt', 'lastReportId'])
+        && request.resource.data.lastReportAt == request.time
+        && request.time >= resource.data.lastReportAt + duration.value(60, 's')
+        && request.resource.data.lastReportId != resource.data.lastReportId
+        && existsAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId))
+        && getAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId)).data.ownerId == userId
+        && getAfter(/databases/$(database)/documents/signReports/$(request.resource.data.lastReportId)).data.createdAt == request.time;
+      allow delete: if false;
+    }
+
     match /signReports/{reportId} {
-      allow get, list: if isAuthenticated() && resource.data.isPublic == true;
-      allow create: if isAuthenticated()
-        && reportId.matches('^[a-zA-Z0-9-]{1,128}$')
+      allow get: if isSignedIn() && (resource == null || resource.data.isPublic == true);
+      allow list: if isSignedIn() && resource.data.isPublic == true
+        && request.query.limit is int && request.query.limit >= 1 && request.query.limit <= 200;
+      allow create: if isSignedIn()
+        && isValidDocId(reportId)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.isPublic == true
         && request.resource.data.createdAt == request.time
-        && isValidSignReport(request.resource.data);
+        && isValidSignReport(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid)).data.lastReportAt == request.time
+        && getAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid)).data.lastReportId == reportId;
       allow update: if false;
       allow delete: if isOwner(resource.data.ownerId);
     }
 
     match /signReportVotes/{voteId} {
-      allow get, list: if isAuthenticated() && resource.data.isPublic == true;
-      allow create: if isAuthenticated()
+      allow get: if isSignedIn() && (resource == null || resource.data.isPublic == true);
+      allow list: if isSignedIn() && resource.data.isPublic == true
+        && request.query.limit is int && request.query.limit >= 1 && request.query.limit <= 500;
+      allow create: if isSignedIn()
         && isValidSignReportVote(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.isPublic == true
         && voteId == request.resource.data.reportId + '_' + request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && exists(/databases/$(database)/documents/signReports/$(request.resource.data.reportId));
+        && exists(/databases/$(database)/documents/signReports/$(request.resource.data.reportId))
+        && get(/databases/$(database)/documents/signReports/$(request.resource.data.reportId)).data.isPublic == true
+        && get(/databases/$(database)/documents/signReports/$(request.resource.data.reportId)).data.ownerId != request.auth.uid;
       allow update: if isOwner(resource.data.ownerId)
         && voteId == resource.data.reportId + '_' + request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'reportId', 'isPublic', 'createdAt'])
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vote', 'updatedAt'])
         && request.resource.data.updatedAt == request.time
         && exists(/databases/$(database)/documents/signReports/$(resource.data.reportId))
+        && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.isPublic == true
+        && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.ownerId != request.auth.uid
         && isValidSignReportVote(request.resource.data);
       allow delete: if isOwner(resource.data.ownerId);
     }

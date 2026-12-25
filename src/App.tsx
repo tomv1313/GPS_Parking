@@ -444,8 +444,18 @@ export function App() {
       setReportDraft(null);
       setReportPickMode(false);
       pushToast('Reporte publicado', `${CATEGORY_LABELS[payload.category]} en ${payload.street}.`, 'ok');
-    } catch {
-      pushToast('Error al publicar', 'Verificá los campos e intentá de nuevo.', 'danger');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('RATE_LIMIT_ACTIVE:')) {
+        const secs = msg.split(':')[1] || '60';
+        pushToast(
+          'Esperá un momento',
+          `Por seguridad podés publicar 1 reporte por minuto. Intentá de nuevo en ~${secs} s.`,
+          'warn',
+        );
+      } else {
+        pushToast('Error al publicar', 'Verificá los campos e intentá de nuevo.', 'danger');
+      }
     } finally {
       setSubmittingReport(false);
     }
@@ -454,9 +464,8 @@ export function App() {
   const handleVote = async (reportId: string, vote: 'confirm' | 'gone') => {
     const u = await ensureSignedIn();
     if (!u) return;
-    const hasExistingVote = votes.some((v) => v.reportId === reportId && v.ownerId === u.uid);
     try {
-      await voteSignReport(reportId, vote, hasExistingVote);
+      await voteSignReport(reportId, vote);
       pushToast(
         vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
         'Gracias por ayudar a mantener el mapa al día.',
@@ -1285,33 +1294,41 @@ export function App() {
                       <strong>{r.schedule === '24h' ? '24 horas' : r.schedule === 'weekdays_7_21' ? 'Hábiles 7–21 h' : r.schedule === 'metered' ? 'Medido' : 'Otro'}</strong>
                     </div>
                     {r.note && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{r.note}</p>}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      <button
-                        type="button"
-                        className={`btn chip ${vc.mine === 'confirm' ? 'primary' : ''}`}
-                        onClick={() => handleVote(r.id, 'confirm')}
-                      >
-                        <ThumbsUp size={12} /> Sigue ahí ({vc.confirm})
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn chip ${vc.mine === 'gone' ? 'danger' : ''}`}
-                        onClick={() => handleVote(r.id, 'gone')}
-                      >
-                        <ThumbsDown size={12} /> Ya no está ({vc.gone})
-                      </button>
-                      {user && user.uid === r.ownerId && (
-                        <button
-                          type="button"
-                          className="btn chip danger"
-                          onClick={async () => {
-                            await deleteSignReport(r.id);
-                            setSelected(null);
-                            pushToast('Reporte eliminado', 'Tu reporte fue quitado del mapa.', 'info');
-                          }}
-                        >
-                          <Trash2 size={12} /> Borrar
-                        </button>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      {user && user.uid === r.ownerId ? (
+                        <>
+                          <span className="badge info">
+                            Tu reporte · 👍 {vc.confirm} · 👎 {vc.gone}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn chip danger"
+                            onClick={async () => {
+                              await deleteSignReport(r.id);
+                              setSelected(null);
+                              pushToast('Reporte eliminado', 'Tu reporte fue quitado del mapa.', 'info');
+                            }}
+                          >
+                            <Trash2 size={12} /> Borrar
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className={`btn chip ${vc.mine === 'confirm' ? 'primary' : ''}`}
+                            onClick={() => handleVote(r.id, 'confirm')}
+                          >
+                            <ThumbsUp size={12} /> Sigue ahí ({vc.confirm})
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn chip ${vc.mine === 'gone' ? 'danger' : ''}`}
+                            onClick={() => handleVote(r.id, 'gone')}
+                          >
+                            <ThumbsDown size={12} /> Ya no está ({vc.gone})
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

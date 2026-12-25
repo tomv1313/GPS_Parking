@@ -124,8 +124,8 @@
         },
         "authorName": {
           "type": "string",
-          "description": "Public display first name or alias (no email/PII).",
-          "maxLength": 60
+          "description": "Public display first name or alias (no email/PII, must not contain '@').",
+          "maxLength": 40
         },
         "isPublic": {
           "type": "boolean",
@@ -229,6 +229,28 @@
         }
       },
       "required": ["ownerId", "reportId", "isPublic", "vote", "createdAt", "updatedAt"]
+    },
+    "UserReportLimit": {
+      "title": "UserReportLimit",
+      "description": "Server-enforced per-user anti-spam cooldown document atomically coupled to SignReport creation (1 report per 60 seconds, 1 per batch).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "lastReportAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of the user's most recent SignReport."
+        },
+        "lastReportId": {
+          "type": "string",
+          "description": "Document ID of the user's most recent SignReport.",
+          "maxLength": 128
+        }
+      },
+      "required": ["ownerId", "lastReportAt", "lastReportId"]
     }
   },
   "firestore": {
@@ -236,13 +258,17 @@
       "schema": "ParkingSession",
       "description": "Private per-user saved parking spots and reminder settings."
     },
+    "/userReportLimits/{userId}": {
+      "schema": "UserReportLimit",
+      "description": "Private non-deletable per-user rate limit marker enforcing 60s anti-spam cooldown on SignReports."
+    },
     "/signReports/{reportId}": {
       "schema": "SignReport",
-      "description": "Publicly readable community reports of parking signs and curb changes."
+      "description": "Immutable community reports of parking signs and curb changes (verified signed-in users only)."
     },
     "/signReportVotes/{voteId}": {
       "schema": "SignReportVote",
-      "description": "Community votes confirming or flagging outdated SignReports (one doc per user per report)."
+      "description": "Community votes confirming or flagging outdated SignReports (one doc per non-author user per report)."
     }
   }
 }
