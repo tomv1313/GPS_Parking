@@ -15,6 +15,7 @@ import {
   LogOut,
   MapPin,
   Moon,
+  RefreshCw,
   Search,
   Sun,
   ThumbsDown,
@@ -47,16 +48,18 @@ import {
 import {
   auth,
   clearParkingSession,
+  clearSignReportsCache,
   createSignReport,
   deleteSignReport,
+  fetchPublicSignReports,
+  fetchVotesForReport,
   getStandaloneAuthUrl,
   saveParkingSession,
   signInWithGoogle,
   signOutUser,
   subscribeAuth,
-  subscribePublicSignReports,
-  subscribeSignVotes,
   subscribeUserSessions,
+  updateSignReportsCache,
   voteSignReport,
 } from './firebase/client';
 import type {
@@ -69,7 +72,6 @@ import type {
   SignReport,
   SignReportCategory,
   SignReportSchedule,
-  SignReportVote,
 } from './types/parking';
 
 interface ToastItem {
@@ -81,6 +83,14 @@ interface ToastItem {
   actionLabel?: string;
 }
 
+interface ReportVoteSummary {
+  confirm: number;
+  gone: number;
+  mine?: 'confirm' | 'gone';
+  loading?: boolean;
+  loadedAtMs: number;
+}
+
 const DEFAULT_LAYERS: LayerVisibility = {
   veredas: true,
   busZones: true,
@@ -89,7 +99,7 @@ const DEFAULT_LAYERS: LayerVisibility = {
   mapillary: true,
   ciclovias: true,
   metrobus: true,
-  community: true,
+  community: false,
   onlyMapillaryAlerts: false,
 };
 
@@ -140,12 +150,15 @@ export function App() {
   const [searchText, setSearchText] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
 
-  // Firebase Auth + Realtime Data
+  // Firebase Auth + On-Demand Community Data
   const [user, setUser] = useState<User | null>(null);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
   const [reports, setReports] = useState<SignReport[]>([]);
-  const [votes, setVotes] = useState<SignReportVote[]>([]);
+  const [loadingReports, setLoadingReports] = useState<boolean>(false);
+  const [votesByReport, setVotesByReport] = useState<Record<string, ReportVoteSummary>>({});
+  const votesByReportRef = useRef<Record<string, ReportVoteSummary>>({});
+  votesByReportRef.current = votesByReport;
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -218,47 +231,117 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  // Firebase Auth + scoped Firestore listeners (all gated inside auth state)
+  // Firebase Auth + private user parkingSessions listener only (community data is loaded on demand)
   useEffect(() => {
     let unsubSessions: (() => void) | null = null;
-    let unsubReports: (() => void) | null = null;
-    let unsubVotes: (() => void) | null = null;
 
-    const cleanupDataListeners = () => {
+    const cleanupSessions = () => {
       unsubSessions?.();
-      unsubReports?.();
-      unsubVotes?.();
       unsubSessions = null;
-      unsubReports = null;
-      unsubVotes = null;
     };
 
     const unsubAuth = subscribeAuth((u) => {
       setUser(u);
       if (u) setAuthFallbackUrl(null);
-      cleanupDataListeners();
+      cleanupSessions();
       if (u) {
         unsubSessions = subscribeUserSessions(u.uid, setSessions, (err) => {
-          console.error(err);
-        });
-        unsubReports = subscribePublicSignReports(setReports, (err) => {
-          console.error(err);
-        });
-        unsubVotes = subscribeSignVotes(setVotes, (err) => {
           console.error(err);
         });
       } else {
         setSessions([]);
         setReports([]);
-        setVotes([]);
+        setVotesByReport({});
+        setLayers((prev) => (prev.community ? { ...prev, community: false } : prev));
+        clearSignReportsCache();
       }
     });
 
     return () => {
       unsubAuth();
-      cleanupDataListeners();
+      cleanupSessions();
     };
   }, []);
+
+  const loadCommunityReports = useCallback(
+    async (force = false) => {
+      if (!auth.currentUser) return;
+      setLoadingReports(true);
+      try {
+        const res = await fetchPublicSignReports({ force });
+        setReports(res.items);
+        if (force) {
+          pushToast(
+            'Reportes actualizados',
+            `${res.items.length} reporte${res.items.length === 1 ? '' : 's'} de la comunidad cargados.`,
+            'info',
+          );
+        }
+      } catch (err) {
+        console.error(err);
+        pushToast('No se pudieron cargar los reportes', 'Revisá tu conexión e intentá nuevamente.', 'warn');
+      } finally {
+        setLoadingReports(false);
+      }
+    },
+    [pushToast],
+  );
+
+  // Load community reports only when the user explicitly turns the Comunidad layer ON
+  useEffect(() => {
+    if (!user || !layers.community) return;
+    loadCommunityReports(false);
+  }, [user, layers.community, loadCommunityReports]);
+
+  const loadReportVotes = useCallback(async (reportId: string, uid: string, force = false) => {
+    const existing = votesByReportRef.current[reportId];
+    if (!force && existing && !existing.loading && Date.now() - existing.loadedAtMs < 5 * 60_000) {
+      return;
+    }
+    setVotesByReport((prev) => ({
+      ...prev,
+      [reportId]: {
+        confirm: prev[reportId]?.confirm ?? 0,
+        gone: prev[reportId]?.gone ?? 0,
+        mine: prev[reportId]?.mine,
+        loading: true,
+        loadedAtMs: prev[reportId]?.loadedAtMs ?? 0,
+      },
+    }));
+    try {
+      const list = await fetchVotesForReport(reportId);
+      let confirm = 0;
+      let gone = 0;
+      let mine: 'confirm' | 'gone' | undefined;
+      for (const v of list) {
+        if (v.vote === 'confirm') confirm += 1;
+        else gone += 1;
+        if (v.ownerId === uid) mine = v.vote;
+      }
+      setVotesByReport((prev) => ({
+        ...prev,
+        [reportId]: { confirm, gone, mine, loading: false, loadedAtMs: Date.now() },
+      }));
+    } catch (err) {
+      console.error(err);
+      setVotesByReport((prev) => ({
+        ...prev,
+        [reportId]: {
+          confirm: prev[reportId]?.confirm ?? 0,
+          gone: prev[reportId]?.gone ?? 0,
+          mine: prev[reportId]?.mine,
+          loading: false,
+          loadedAtMs: prev[reportId]?.loadedAtMs ?? 0,
+        },
+      }));
+    }
+  }, []);
+
+  // Load votes ONLY for the single community report the user taps
+  useEffect(() => {
+    if (!user || selected?.type !== 'report') return;
+    loadReportVotes(selected.report.id, user.uid, false);
+  }, [user, selected, loadReportVotes]);
 
   const holidayMap = useMemo(() => buildHolidayMap(holidaysList), [holidaysList]);
   const activeStartMs = timeMode === 'live' ? liveNowMs : customStartMs;
@@ -440,7 +523,14 @@ export function App() {
     try {
       const u = await ensureSignedIn();
       if (!u) return;
-      await createSignReport(payload);
+      const created = await createSignReport(payload);
+      setReports((prev) => {
+        const next = [created, ...prev.filter((x) => x.id !== created.id)];
+        if (prev.length > 0) updateSignReportsCache(next);
+        else clearSignReportsCache();
+        return next;
+      });
+      setLayers((prev) => (prev.community ? prev : { ...prev, community: true }));
       setReportDraft(null);
       setReportPickMode(false);
       pushToast('Reporte publicado', `${CATEGORY_LABELS[payload.category]} en ${payload.street}.`, 'ok');
@@ -466,6 +556,7 @@ export function App() {
     if (!u) return;
     try {
       await voteSignReport(reportId, vote);
+      await loadReportVotes(reportId, u.uid, true);
       pushToast(
         vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
         'Gracias por ayudar a mantener el mapa al día.',
@@ -546,7 +637,13 @@ export function App() {
     }
   };
 
-  const toggleLayer = (k: keyof LayerVisibility) => {
+  const toggleLayer = async (k: keyof LayerVisibility) => {
+    if (k === 'community' && !layers.community && !auth.currentUser) {
+      const u = await ensureSignedIn();
+      if (!u) return;
+      setLayers((prev) => ({ ...prev, community: true }));
+      return;
+    }
     setLayers((prev) => {
       const next = { ...prev, [k]: !prev[k] };
       if (k === 'onlyMapillaryAlerts' && next.onlyMapillaryAlerts) next.veredas = true;
@@ -569,19 +666,6 @@ export function App() {
   const todayHolidayName = holidayMap.get(artStart.isoDate);
   const tomorrowIso = toArtParts(activeStartMs + 86_400_000).isoDate;
   const tomorrowHolidayName = holidayMap.get(tomorrowIso);
-
-  // Vote aggregates per report
-  const voteCounts = useMemo(() => {
-    const m = new Map<string, { confirm: number; gone: number; mine?: 'confirm' | 'gone' }>();
-    for (const v of votes) {
-      const cur = m.get(v.reportId) || { confirm: 0, gone: 0 };
-      if (v.vote === 'confirm') cur.confirm += 1;
-      else cur.gone += 1;
-      if (user && v.ownerId === user.uid) cur.mine = v.vote;
-      m.set(v.reportId, cur);
-    }
-    return m;
-  }, [votes, user]);
 
   // Reminder preview target (for selected vereda/cajon or global window)
   const reminderPreview = useMemo(() => {
@@ -897,9 +981,26 @@ export function App() {
               <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
                 Metrobus
               </button>
-              <button type="button" className={`btn chip ${layers.community ? 'on' : ''}`} onClick={() => toggleLayer('community')}>
-                Comunidad{user ? ` (${reports.length})` : ''}
+              <button
+                type="button"
+                className={`btn chip ${layers.community ? 'on' : ''}`}
+                onClick={() => toggleLayer('community')}
+                title="Cargar reportes comunitarios (bajo demanda)"
+              >
+                Comunidad{user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
               </button>
+              {user && layers.community && (
+                <button
+                  type="button"
+                  className="btn chip"
+                  disabled={loadingReports}
+                  onClick={() => loadCommunityReports(true)}
+                  title="Actualizar reportes comunitarios"
+                  aria-label="Actualizar reportes comunitarios"
+                >
+                  <RefreshCw size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
@@ -1273,7 +1374,9 @@ export function App() {
             ) : (
               (() => {
                 const r = selected.report;
-                const vc = voteCounts.get(r.id) || { confirm: 0, gone: 0 };
+                const vc = votesByReport[r.id] || { confirm: 0, gone: 0, loading: true, loadedAtMs: 0 };
+                const confirmLbl = vc.loading ? '…' : String(vc.confirm);
+                const goneLbl = vc.loading ? '…' : String(vc.gone);
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1298,13 +1401,18 @@ export function App() {
                       {user && user.uid === r.ownerId ? (
                         <>
                           <span className="badge info">
-                            Tu reporte · 👍 {vc.confirm} · 👎 {vc.gone}
+                            Tu reporte · 👍 {confirmLbl} · 👎 {goneLbl}
                           </span>
                           <button
                             type="button"
                             className="btn chip danger"
                             onClick={async () => {
                               await deleteSignReport(r.id);
+                              setReports((prev) => {
+                                const next = prev.filter((x) => x.id !== r.id);
+                                updateSignReportsCache(next);
+                                return next;
+                              });
                               setSelected(null);
                               pushToast('Reporte eliminado', 'Tu reporte fue quitado del mapa.', 'info');
                             }}
@@ -1317,16 +1425,18 @@ export function App() {
                           <button
                             type="button"
                             className={`btn chip ${vc.mine === 'confirm' ? 'primary' : ''}`}
+                            disabled={vc.loading}
                             onClick={() => handleVote(r.id, 'confirm')}
                           >
-                            <ThumbsUp size={12} /> Sigue ahí ({vc.confirm})
+                            <ThumbsUp size={12} /> Sigue ahí ({confirmLbl})
                           </button>
                           <button
                             type="button"
                             className={`btn chip ${vc.mine === 'gone' ? 'danger' : ''}`}
+                            disabled={vc.loading}
                             onClick={() => handleVote(r.id, 'gone')}
                           >
-                            <ThumbsDown size={12} /> Ya no está ({vc.gone})
+                            <ThumbsDown size={12} /> Ya no está ({goneLbl})
                           </button>
                         </>
                       )}

@@ -14,6 +14,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   limit,
   onSnapshot,
@@ -260,45 +261,84 @@ export async function clearParkingSession(sessionId: string): Promise<void> {
   }
 }
 
-// --- 2. Public Community Sign Reports (/signReports) ---
-export function subscribePublicSignReports(
-  onData: (reports: SignReport[]) => void,
-  onError?: (err: Error) => void,
-): Unsubscribe {
+// --- 2. Public Community Sign Reports (/signReports, on-demand + 15m local cache) ---
+const REPORTS_CACHE_KEY = 'baquia_sign_reports_v1';
+const REPORTS_CACHE_TTL_MS = 15 * 60_000;
+
+interface CachedReportsPayload {
+  fetchedAtMs: number;
+  items: SignReport[];
+}
+
+function readReportsCache(): CachedReportsPayload | null {
+  try {
+    const raw = window.localStorage.getItem(REPORTS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedReportsPayload;
+    if (!parsed || !Array.isArray(parsed.items) || typeof parsed.fetchedAtMs !== 'number') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function updateSignReportsCache(items: SignReport[], fetchedAtMs = Date.now()): void {
+  try {
+    const payload: CachedReportsPayload = { fetchedAtMs, items };
+    window.localStorage.setItem(REPORTS_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota or private mode failures
+  }
+}
+
+export function clearSignReportsCache(): void {
+  try {
+    window.localStorage.removeItem(REPORTS_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function fetchPublicSignReports(options?: {
+  force?: boolean;
+}): Promise<{ items: SignReport[]; fromCache: boolean; fetchedAtMs: number }> {
+  const force = Boolean(options?.force);
+  const cached = readReportsCache();
+  if (!force && cached && Date.now() - cached.fetchedAtMs < REPORTS_CACHE_TTL_MS) {
+    return { items: cached.items, fromCache: true, fetchedAtMs: cached.fetchedAtMs };
+  }
+
   const q = query(collection(db, 'signReports'), where('isPublic', '==', true), limit(200));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: SignReport[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          ownerId: String(data.ownerId || ''),
-          authorName: String(data.authorName || 'Conductor'),
-          isPublic: Boolean(data.isPublic),
-          lat: Number(data.lat || 0),
-          lng: Number(data.lng || 0),
-          street: String(data.street || ''),
-          altura: String(data.altura || ''),
-          lado: (data.lado === 'I' || data.lado === 'D' ? data.lado : '') as 'I' | 'D' | '',
-          barrio: String(data.barrio || ''),
-          category: (data.category || 'no_parking') as SignReportCategory,
-          schedule: (data.schedule || '24h') as SignReportSchedule,
-          note: String(data.note || ''),
-          createdAtMs: tsToMs(data.createdAt),
-        };
-      });
-      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
-      onData(items);
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'signReports');
-      } catch (wrapped) {
-        onError?.(wrapped as Error);
-      }
-    },
-  );
+  try {
+    const snap = await getDocs(q);
+    const items: SignReport[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ownerId: String(data.ownerId || ''),
+        authorName: String(data.authorName || 'Conductor'),
+        isPublic: Boolean(data.isPublic),
+        lat: Number(data.lat || 0),
+        lng: Number(data.lng || 0),
+        street: String(data.street || ''),
+        altura: String(data.altura || ''),
+        lado: (data.lado === 'I' || data.lado === 'D' ? data.lado : '') as 'I' | 'D' | '',
+        barrio: String(data.barrio || ''),
+        category: (data.category || 'no_parking') as SignReportCategory,
+        schedule: (data.schedule || '24h') as SignReportSchedule,
+        note: String(data.note || ''),
+        createdAtMs: tsToMs(data.createdAt),
+      };
+    });
+    items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const nowMs = Date.now();
+    updateSignReportsCache(items, nowMs);
+    return { items, fromCache: false, fetchedAtMs: nowMs };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'signReports');
+  }
 }
 
 export async function createSignReport(input: {
@@ -311,7 +351,7 @@ export async function createSignReport(input: {
   category: SignReportCategory;
   schedule: SignReportSchedule;
   note: string;
-}): Promise<string> {
+}): Promise<SignReport> {
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
 
@@ -332,20 +372,27 @@ export async function createSignReport(input: {
   }
 
   const reportRef = doc(collection(db, 'signReports'));
+  const cleanLat = Number(input.lat.toFixed(6));
+  const cleanLng = Number(input.lng.toFixed(6));
+  const cleanStreet = input.street.trim().slice(0, 120);
+  const cleanAltura = input.altura.trim().slice(0, 40);
+  const cleanBarrio = input.barrio.trim().slice(0, 60);
+  const cleanNote = input.note.trim().slice(0, 280);
+
   const batch = writeBatch(db);
   batch.set(reportRef, {
     ownerId: u.uid,
     authorName: safeAuthor,
     isPublic: true,
-    lat: Number(input.lat.toFixed(6)),
-    lng: Number(input.lng.toFixed(6)),
-    street: input.street.trim().slice(0, 120),
-    altura: input.altura.trim().slice(0, 40),
+    lat: cleanLat,
+    lng: cleanLng,
+    street: cleanStreet,
+    altura: cleanAltura,
     lado: input.lado,
-    barrio: input.barrio.trim().slice(0, 60),
+    barrio: cleanBarrio,
     category: input.category,
     schedule: input.schedule,
-    note: input.note.trim().slice(0, 280),
+    note: cleanNote,
     createdAt: serverTimestamp(),
   });
 
@@ -364,7 +411,22 @@ export async function createSignReport(input: {
 
   try {
     await batch.commit();
-    return reportRef.id;
+    return {
+      id: reportRef.id,
+      ownerId: u.uid,
+      authorName: safeAuthor,
+      isPublic: true,
+      lat: cleanLat,
+      lng: cleanLng,
+      street: cleanStreet,
+      altura: cleanAltura,
+      lado: input.lado,
+      barrio: cleanBarrio,
+      category: input.category,
+      schedule: input.schedule,
+      note: cleanNote,
+      createdAtMs: getOfficialNowMs(),
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `signReports/${reportRef.id}`);
   }
@@ -378,35 +440,29 @@ export async function deleteSignReport(reportId: string): Promise<void> {
   }
 }
 
-// --- 3. Community Sign Votes (/signReportVotes) ---
-export function subscribeSignVotes(
-  onData: (votes: SignReportVote[]) => void,
-  onError?: (err: Error) => void,
-): Unsubscribe {
-  const q = query(collection(db, 'signReportVotes'), where('isPublic', '==', true), limit(500));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: SignReportVote[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          ownerId: String(data.ownerId || ''),
-          reportId: String(data.reportId || ''),
-          vote: data.vote === 'gone' ? 'gone' : 'confirm',
-          createdAtMs: tsToMs(data.createdAt),
-        };
-      });
-      onData(items);
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'signReportVotes');
-      } catch (wrapped) {
-        onError?.(wrapped as Error);
-      }
-    },
+// --- 3. Community Sign Votes (/signReportVotes, on-demand per selected report) ---
+export async function fetchVotesForReport(reportId: string): Promise<SignReportVote[]> {
+  const q = query(
+    collection(db, 'signReportVotes'),
+    where('isPublic', '==', true),
+    where('reportId', '==', reportId),
+    limit(200),
   );
+  try {
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ownerId: String(data.ownerId || ''),
+        reportId: String(data.reportId || ''),
+        vote: data.vote === 'gone' ? 'gone' : 'confirm',
+        createdAtMs: tsToMs(data.createdAt),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `signReportVotes?reportId=${reportId}`);
+  }
 }
 
 export async function voteSignReport(
