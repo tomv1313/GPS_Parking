@@ -337,14 +337,17 @@ export const ParkingMap = memo(function ParkingMap({
       });
     }
 
-    // 1. Metered zones polygon (overview z10..z14)
+    // 1. Metered zones polygon (overview z10..z14.5 with smooth fade-out into veredas)
     map.addLayer({
       id: 'zonas-tarifadas-fill',
       type: 'fill',
       source: 'caba_parking',
       'source-layer': 'zonas_tarifadas',
       maxzoom: 14.5,
-      paint: { 'fill-color': 'rgba(139, 92, 246, 0.22)' },
+      paint: {
+        'fill-color': 'rgba(139, 92, 246, 0.22)',
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12.8, 1, 14.4, 0],
+      },
     });
     map.addLayer({
       id: 'zonas-tarifadas-line',
@@ -352,7 +355,12 @@ export const ParkingMap = memo(function ParkingMap({
       source: 'caba_parking',
       'source-layer': 'zonas_tarifadas',
       maxzoom: 15,
-      paint: { 'line-color': '#7c3aed', 'line-width': 2, 'line-dasharray': [3, 2] },
+      paint: {
+        'line-color': '#7c3aed',
+        'line-width': 2,
+        'line-dasharray': [3, 2],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.9, 14.9, 0.15],
+      },
     });
 
     // 2. Metrobus & Ciclovías
@@ -386,12 +394,12 @@ export const ParkingMap = memo(function ParkingMap({
       type: 'line',
       source: 'caba_parking',
       'source-layer': 'veredas',
-      minzoom: 14,
+      minzoom: 13,
       filter: ['==', ['get', 'mcnf'], 2],
       paint: {
         'line-color': '#f97316',
-        'line-opacity': 0.55,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5, 17, 9],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.35, 14, 0.6],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 3.5, 14, 5, 17, 9],
         'line-dasharray': [2, 2],
       },
     });
@@ -406,7 +414,7 @@ export const ParkingMap = memo(function ParkingMap({
       paint: {
         'line-color': '#10b981',
         'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.5, 15, 3.2, 17, 5.2],
-        'line-opacity': 0.92,
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 13.7, 0.92],
       },
     });
 
@@ -421,7 +429,7 @@ export const ParkingMap = memo(function ParkingMap({
         'line-color': '#84cc16',
         'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.6, 15, 3.4, 17, 5.4],
         'line-dasharray': [2.5, 1.8],
-        'line-opacity': 0.95,
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.45, 13.7, 0.95],
       },
     });
 
@@ -436,6 +444,7 @@ export const ParkingMap = memo(function ParkingMap({
       paint: {
         'line-color': '#fde047',
         'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5.5, 17, 10],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.3, 14.5, 1],
       },
     });
     map.addLayer({
@@ -448,6 +457,7 @@ export const ParkingMap = memo(function ParkingMap({
       paint: {
         'line-color': '#be123c',
         'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.2, 17, 6.2],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.3, 14.5, 1],
       },
     });
 
@@ -459,14 +469,16 @@ export const ParkingMap = memo(function ParkingMap({
       'source-layer': 'cajones_especiales',
       minzoom: 14.2,
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3.5, 17, 6.5],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.2, 3.5, 17, 6.5],
         'circle-color': '#4f46e5',
         'circle-stroke-width': 1.5,
         'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.2, 0.3, 14.7, 1],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 14.2, 0.3, 14.7, 1],
       },
     });
 
-    // 6. Paid Garages (P badges)
+    // 6. Paid Garages (P badges using OpenFreeMap hosted Noto Sans Regular font)
     map.addLayer({
       id: 'garajes-circle',
       type: 'circle',
@@ -483,6 +495,8 @@ export const ParkingMap = memo(function ParkingMap({
         ],
         'circle-stroke-width': 1.5,
         'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.3, 14.2, 1],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.3, 14.2, 1],
       },
     });
     map.addLayer({
@@ -493,10 +507,14 @@ export const ParkingMap = memo(function ParkingMap({
       minzoom: 14.5,
       layout: {
         'text-field': 'P',
+        'text-font': ['Noto Sans Regular'],
         'text-size': 10,
         'text-allow-overlap': true,
       },
-      paint: { 'text-color': '#ffffff' },
+      paint: {
+        'text-color': '#ffffff',
+        'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
+      },
     });
 
     // 7. Mapillary v4 Signs
@@ -519,6 +537,8 @@ export const ParkingMap = memo(function ParkingMap({
         ],
         'circle-stroke-width': 1.5,
         'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
       },
     });
 
@@ -574,7 +594,7 @@ export const ParkingMap = memo(function ParkingMap({
     syncParkedCarSource(map);
   }
 
-  // Initialize MapLibre once
+  // Initialize MapLibre once (North-up 2D street map: clean two-finger pinch-zoom without accidental spin/3D tilt)
   useEffect(() => {
     if (!containerRef.current) return;
     const archiveHttpUrl = `${window.location.origin}/data/caba_estacionamiento.pmtiles`;
@@ -588,15 +608,19 @@ export const ParkingMap = memo(function ParkingMap({
       minZoom: 10.5,
       maxZoom: 19,
       pixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
-      maxTileCacheZoomLevels: 2,
+      maxTileCacheZoomLevels: 3,
+      touchPitch: false,
+      pitchWithRotate: false,
+      dragRotate: false,
       maxBounds: [
-        [-58.56, -34.73],
-        [-58.31, -34.50],
+        [-58.72, -34.84],
+        [-58.18, -34.40],
       ],
     });
+    map.touchZoomRotate.disableRotation();
     mapRef.current = map;
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     const geoCtrl = new maplibregl.GeolocateControl({
       positionOptions: { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
       trackUserLocation: true,

@@ -205,7 +205,9 @@ export function App() {
   } | null>(null);
   const [submittingReport, setSubmittingReport] = useState<boolean>(false);
   const [savingParking, setSavingParking] = useState<boolean>(false);
-  const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(false);
+  const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 920 : false,
+  );
 
   // Address / Barrio Search
   const [searchText, setSearchText] = useState<string>('');
@@ -951,6 +953,7 @@ export function App() {
   const handleMapSelectFeature = useCallback((f: SelectedFeature) => {
     setSelected(f);
     if (f) setDrawerCollapsed(false);
+    else if (window.innerWidth <= 920) setDrawerCollapsed(true);
   }, []);
 
   const handleMapPickReportLocation = useCallback(
@@ -1288,7 +1291,7 @@ export function App() {
 
           {/* Floating Layer Toggles */}
           <div className="map-floating-top">
-            <div className="glass-box" style={{ padding: '5px 7px', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <div className="glass-box layer-bar">
               <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
                 Veredas
               </button>
@@ -1342,6 +1345,11 @@ export function App() {
 
           {/* Floating Dynamic Legend */}
           <div className="glass-box map-legend">
+            {layers.veredas && layers.onlyMapillaryAlerts && (
+              <span>
+                <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel IA
+              </span>
+            )}
             {layers.veredas && !layers.onlyMapillaryAlerts && (
               <>
                 <span>

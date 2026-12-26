@@ -107,7 +107,7 @@ export class CachedPmtilesSource implements Source {
   async getBytes(
     offset: number,
     length: number,
-    passedSignal?: AbortSignal,
+    _passedSignal?: AbortSignal,
     etag?: string,
   ): Promise<RangeResponse> {
     const lookupEtag = etag || this.activeEtag;
@@ -142,8 +142,10 @@ export class CachedPmtilesSource implements Source {
     let work!: Promise<RangeResponse>;
     work = (async (): Promise<RangeResponse> => {
       try {
+        // Do not pass a single caller's AbortSignal into a shared deduplicated slice fetch:
+        // rapid pinch-zoom aborts intermediate tile requests and would otherwise reject other
+        // callers sharing the same directory/slice promise.
         const res = await fetch(this.url, {
-          signal: passedSignal,
           headers: {
             Range: `bytes=${offset}-${offset + length - 1}`,
           },
