@@ -2,9 +2,15 @@ import { EtagMismatch, type RangeResponse, type Source } from 'pmtiles';
 
 export const PMTILES_CACHE_NAME = 'baquia-pmtiles-v1';
 const META_ETAG_KEY = 'baquia_pmtiles_etag_v1';
+const META_BUILD_KEY = 'baquia_pmtiles_build_v1';
 const HEADER_REVALIDATE_MS = 6 * 60 * 60_000; // Re-check archive ETag at most once every 6 hours
 const META_CHECKED_KEY = 'baquia_pmtiles_checked_v1';
 const MAX_CACHED_SLICES = 220;
+
+const CURRENT_PMTILES_BUILD =
+  typeof __PMTILES_BUILD_HASH__ === 'string' && __PMTILES_BUILD_HASH__
+    ? __PMTILES_BUILD_HASH__
+    : '';
 
 function normalizeStrongEtag(raw: string | null): string | undefined {
   if (!raw || raw.startsWith('W/')) return undefined;
@@ -20,8 +26,8 @@ function normalizeStrongEtag(raw: string | null): string | undefined {
  *   2. Service Workers cannot natively store HTTP 206 Partial Content responses via `cache.put`.
  *
  * By storing each verified `(offset, length)` slice as an HTTP 200 synthetic entry inside
- * `baquia-pmtiles-v1` (keyed by URL + ETag + byte range) and purging on archive ETag change,
- * returning visits & offline sessions consume 0 bytes of Cloud Run egress.
+ * `baquia-pmtiles-v1` (keyed by URL + ETag + byte range) and purging on archive hash/ETag change,
+ * returning visits & offline sessions consume 0 bytes of Cloud Run egress and never hit HTTP 416.
  */
 export class CachedPmtilesSource implements Source {
   private readonly url: string;
@@ -32,8 +38,17 @@ export class CachedPmtilesSource implements Source {
   constructor(url: string) {
     this.url = url;
     try {
-      const saved = window.localStorage.getItem(META_ETAG_KEY);
-      if (saved) this.activeEtag = saved;
+      const prevBuild = window.localStorage.getItem(META_BUILD_KEY) || '';
+      if (CURRENT_PMTILES_BUILD && prevBuild !== CURRENT_PMTILES_BUILD) {
+        window.localStorage.setItem(META_BUILD_KEY, CURRENT_PMTILES_BUILD);
+        window.localStorage.removeItem(META_ETAG_KEY);
+        window.localStorage.removeItem(META_CHECKED_KEY);
+        this.activeEtag = undefined;
+        void this.purgeAllSlices();
+      } else {
+        const saved = window.localStorage.getItem(META_ETAG_KEY);
+        if (saved) this.activeEtag = saved;
+      }
     } catch {
       // ignore
     }
@@ -54,6 +69,19 @@ export class CachedPmtilesSource implements Source {
       return await caches.open(PMTILES_CACHE_NAME);
     } catch {
       return null;
+    }
+  }
+
+  private async purgeAllSlices(): Promise<void> {
+    const cache = await this.openCache();
+    if (!cache) return;
+    try {
+      const keys = await cache.keys();
+      await Promise.all(
+        keys.filter((req) => req.url.startsWith(this.url)).map((req) => cache.delete(req)),
+      );
+    } catch {
+      // ignore
     }
   }
 
@@ -152,6 +180,14 @@ export class CachedPmtilesSource implements Source {
         });
 
         if (res.status === 416) {
+          this.activeEtag = undefined;
+          try {
+            window.localStorage.removeItem(META_ETAG_KEY);
+            window.localStorage.removeItem(META_CHECKED_KEY);
+          } catch {
+            // ignore
+          }
+          await this.purgeAllSlices();
           throw new EtagMismatch('PMTiles range 416');
         }
         if (!res.ok) {

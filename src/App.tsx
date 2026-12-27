@@ -856,7 +856,7 @@ export function App() {
         Notification.requestPermission().catch(() => {});
       }
 
-      const ev = evaluateVeredaWindow(vereda.props.rule, evalStartMs, stayHours, HOLIDAY_MAP);
+      const ev = evaluateVeredaWindow(vereda.props.rule, evalStartMs, stayHours, HOLIDAY_MAP, liveNowMs);
       const blinkayAddr =
         vereda.props.rule === 5 || vereda.props.rule === 6
           ? normalizeStreetForBlinkay(vereda.props.calle, vereda.props.alt)
@@ -889,7 +889,7 @@ export function App() {
         '🚗 Ubicación guardada',
         `${vereda.props.calle} ${vereda.props.alt}${
           remEnabled && ev.nextChangeMs
-            ? ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, activeStartMs)}).`
+            ? ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`
             : '.'
         }`,
         'ok',
@@ -1226,9 +1226,9 @@ export function App() {
   const selectedVeredaEval = useMemo(
     () =>
       selectedVeredaRule !== null
-        ? evaluateVeredaWindow(selectedVeredaRule, evalStartMs, stayHours, HOLIDAY_MAP)
+        ? evaluateVeredaWindow(selectedVeredaRule, evalStartMs, stayHours, HOLIDAY_MAP, liveNowMs)
         : null,
-    [selectedVeredaRule, evalStartMs, stayHours],
+    [selectedVeredaRule, evalStartMs, stayHours, liveNowMs],
   );
   const selectedVeredaCalle = selected?.type === 'vereda' ? selected.props.calle : '';
   const selectedVeredaAlt = selected?.type === 'vereda' ? selected.props.alt : '';
@@ -1491,11 +1491,11 @@ export function App() {
           </strong>
           {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
             <span className="badge danger">
-              ⚠ Avenidas PROHIBIDAS desde {fmtArtShort(aveWindow.firstOnMs, activeStartMs)}
+              ⚠ Avenidas PROHIBIDAS desde {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
             </span>
           ) : !aveWindow.nowActive ? (
             <span className="badge temp">
-              ⏱ Avenidas libres hasta {aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, activeStartMs) : 'próx. hábil'}
+              ⏱ Avenidas libres hasta {aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, liveNowMs) : 'próx. hábil'}
             </span>
           ) : (
             <span className="badge warn">Avenidas prohibidas ahora (7–21 h)</span>
@@ -1503,7 +1503,7 @@ export function App() {
 
           {medWindow.crossesIntoActive && medWindow.firstOnMs ? (
             <span className="badge warn">
-              ⚠ Medido y Cajones arrancan {fmtArtShort(medWindow.firstOnMs, activeStartMs)} ({fmtDuration(medWindow.activeMins)} pagos)
+              ⚠ Medido y Cajones arrancan {fmtArtShort(medWindow.firstOnMs, liveNowMs)} ({fmtDuration(medWindow.activeMins)} pagos)
             </span>
           ) : medWindow.nowActive ? (
             <span className="badge paid">
@@ -1711,7 +1711,7 @@ export function App() {
                 {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
                   <span>
                     <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
-                    {fmtArtShort(aveWindow.firstOnMs, activeStartMs)}
+                    {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
                   </span>
                 ) : aveWindow.nowActive ? (
                   <span>
@@ -1738,7 +1738,7 @@ export function App() {
                 ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
                   <span>
                     <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
-                    {fmtArtShort(medWindow.firstOnMs, activeStartMs)}
+                    {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
                   </span>
                 ) : null}
                 <span>
@@ -2112,8 +2112,8 @@ export function App() {
                     {cajWindow.nowActive
                       ? 'RESERVADO CARGA AHORA'
                       : cajWindow.crossesIntoActive && cajWindow.firstOnMs
-                        ? `⚠ LIBRE AHORA · RESERVADO DESDE ${fmtArtShort(cajWindow.firstOnMs, activeStartMs)}`
-                        : `⏱ LIBRE TEMPORAL (hasta ${cajWindow.nextOnMs ? fmtArtShort(cajWindow.nextOnMs, activeStartMs) : '08:00'})`}
+                        ? `⚠ LIBRE AHORA · RESERVADO DESDE ${fmtArtShort(cajWindow.firstOnMs, liveNowMs)}`
+                        : `⏱ LIBRE TEMPORAL (hasta ${cajWindow.nextOnMs ? fmtArtShort(cajWindow.nextOnMs, liveNowMs) : '08:00'})`}
                   </div>
                 ) : (
                   <div className="badge danger">RESERVADO 24 h</div>
@@ -2327,12 +2327,12 @@ export function App() {
                     }
                     const fireTxt = fmtArtShort(
                       Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
-                      activeStartMs,
+                      liveNowMs,
                     );
                     playReminderFeedback(appSettings.soundAlerts, appSettings.hapticAlerts);
                     pushToast(
                       `🔔 Vista previa (${fireTxt})`,
-                      `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, activeStartMs)}).`,
+                      `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
                       reminderPreview.isMed ? 'warn' : 'danger',
                       reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
                       reminderPreview.isMed ? 'Abrir Blinkay' : undefined,
@@ -2374,9 +2374,9 @@ export function App() {
                 ) : reminderPreview ? (
                   <>
                     <strong>
-                      Aviso: {fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), activeStartMs)}
+                      Aviso: {fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), liveNowMs)}
                     </strong>{' '}
-                    ({remLeadMin} min antes de {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, activeStartMs)}).
+                    ({remLeadMin} min antes de {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, liveNowMs)}).
                   </>
                 ) : (
                   <span style={{ color: '#10b981' }}>✓ Sin vencimiento horario inminente.</span>
@@ -2395,7 +2395,7 @@ export function App() {
                     ? `Pago hasta ${fmtArtHM(medWindow.firstOffMs)}`
                     : 'Vigente ahora'
                   : medWindow.crossesIntoActive && medWindow.firstOnMs
-                    ? `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, activeStartMs)}`
+                    ? `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`
                     : 'Gratis en tu estadía'}
               </span>
             </div>

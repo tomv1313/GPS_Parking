@@ -231,6 +231,7 @@ export function evaluateVeredaWindow(
   startMs: number,
   stayHours: number,
   holidays: Map<string, string>,
+  referenceMs: number = startMs,
 ): VeredaEvaluation {
   if (rule === 2) {
     return {
@@ -280,8 +281,8 @@ export function evaluateVeredaWindow(
       return {
         color: '#f97316',
         dashed: true,
-        headline: `⚠ LIBRE AHORA · PROHIBIDO DESDE ${fmtArtShort(w.firstOnMs, startMs)}`,
-        detail: `Tu estadía (${stayHours} h) supera la ventana libre: desde ${fmtArtShort(w.firstOnMs, startMs)} pasa a PROHIBIDO (riesgo de grúa).`,
+        headline: `⚠ LIBRE AHORA · PROHIBIDO DESDE ${fmtArtShort(w.firstOnMs, referenceMs)}`,
+        detail: `Tu estadía (${stayHours} h) supera la ventana libre: desde ${fmtArtShort(w.firstOnMs, referenceMs)} pasa a PROHIBIDO (riesgo de grúa).`,
         severity: 'warn',
         nextChangeMs: w.firstOnMs,
         crossesChange: true,
@@ -293,8 +294,8 @@ export function evaluateVeredaWindow(
     return {
       color: '#84cc16',
       dashed: true,
-      headline: `⏱ LIBRE TEMPORAL${w.nextOnMs ? ` (hasta ${fmtArtShort(w.nextOnMs, startMs)})` : ''}`,
-      detail: `Cubierto durante tus ${stayHours} h, pero vuelve a prohibirse ${w.nextOnMs ? fmtArtShort(w.nextOnMs, startMs) : 'el próximo día hábil 07:00'}.`,
+      headline: `⏱ LIBRE TEMPORAL${w.nextOnMs ? ` (hasta ${fmtArtShort(w.nextOnMs, referenceMs)})` : ''}`,
+      detail: `Cubierto durante tus ${stayHours} h, pero vuelve a prohibirse ${w.nextOnMs ? fmtArtShort(w.nextOnMs, referenceMs) : 'el próximo día hábil 07:00'}.`,
       severity: 'temp',
       nextChangeMs: w.nextOnMs,
       crossesChange: false,
@@ -329,8 +330,8 @@ export function evaluateVeredaWindow(
     return {
       color: isProg ? '#c026d3' : '#0ea5e9',
       dashed: true,
-      headline: `⚠ GRATIS HASTA ${fmtArtShort(w.firstOnMs, startMs)} · LUEGO BLINKAY`,
-      detail: `Tu estadía (${stayHours} h) cruza el inicio del medido (${fmtArtShort(w.firstOnMs, startMs)}): ${fmtDuration(w.activeMins)} pagos (~$${estCost.toLocaleString('es-AR')}).`,
+      headline: `⚠ GRATIS HASTA ${fmtArtShort(w.firstOnMs, referenceMs)} · LUEGO BLINKAY`,
+      detail: `Tu estadía (${stayHours} h) cruza el inicio del medido (${fmtArtShort(w.firstOnMs, referenceMs)}): ${fmtDuration(w.activeMins)} pagos (~$${estCost.toLocaleString('es-AR')}).`,
       severity: 'warn',
       nextChangeMs: w.firstOnMs,
       crossesChange: true,
@@ -342,8 +343,8 @@ export function evaluateVeredaWindow(
   return {
     color: '#84cc16',
     dashed: true,
-    headline: `⏱ GRATIS EN TU VENTANA${w.nextOnMs ? ` (Medido ${fmtArtShort(w.nextOnMs, startMs)})` : ''}`,
-    detail: `Sin costo durante tus ${stayHours} h. Si extendés después de ${w.nextOnMs ? fmtArtShort(w.nextOnMs, startMs) : 'las 08:00'}, debés activar Blinkay.`,
+    headline: `⏱ GRATIS EN TU VENTANA${w.nextOnMs ? ` (Medido ${fmtArtShort(w.nextOnMs, referenceMs)})` : ''}`,
+    detail: `Sin costo durante tus ${stayHours} h. Si extendés después de ${w.nextOnMs ? fmtArtShort(w.nextOnMs, referenceMs) : 'las 08:00'}, debés activar Blinkay.`,
     severity: 'temp',
     nextChangeMs: w.nextOnMs,
     crossesChange: false,
