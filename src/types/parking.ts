@@ -26,6 +26,34 @@ export interface LayerVisibility {
   onlyMapillaryAlerts: boolean;
 }
 
+export type LayerChipKey = keyof LayerVisibility;
+
+export const ALL_LAYER_CHIP_KEYS: LayerChipKey[] = [
+  'veredas',
+  'busZones',
+  'garages',
+  'cajones',
+  'mapillary',
+  'ciclovias',
+  'metrobus',
+  'community',
+  'onlyMapillaryAlerts',
+];
+
+export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
+  veredas: 'Veredas',
+  busZones: 'Paradas ±10m',
+  garages: 'Garajes (P)',
+  cajones: 'Cajones/Taxis',
+  mapillary: 'Carteles calle',
+  ciclovias: 'Ciclovías',
+  metrobus: 'Metrobus',
+  community: 'Comunidad',
+  onlyMapillaryAlerts: '⚠ Solo alertas',
+};
+
+export type BusStopVerif = 'mly_osm' | 'mly' | 'osm' | 'osm_mly' | 'osm_only' | 'gcba_2019';
+
 export interface VeredaProps {
   id: string | number;
   calle: string;
@@ -61,6 +89,10 @@ export interface BusZoneProps {
   barrio: string;
   lineas: string;
   long_m?: number;
+  src?: string;
+  verif?: BusStopVerif | string;
+  mly_yr?: number;
+  osm_yr?: number;
 }
 
 export interface GarageProps {

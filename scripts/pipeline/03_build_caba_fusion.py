@@ -832,16 +832,68 @@ def main():
 
     print(f"  Ciclovía side resolution: {dict(cic_side_resolved_by)}", flush=True)
 
-    # === [6/8] Bus Stops (GCBA Dec 2026 + OSM) & 20m Curb Exclusion Zones ===
-    print("=== [6/8] Building bus stops & 20m curb prohibition zones ===", flush=True)
+    # === [6/8] Bus Stops (GCBA 2019-08-08 + OSM + Mapillary post-2019 corroboration) & 20m Curb Exclusion Zones ===
+    print("=== [6/8] Building bus stops & 20m curb prohibition zones (with post-2019 corroboration) ===", flush=True)
+    GCBA_BUS_CUTOFF_ISO = "2019-08-08"
+
+    # Index post-2019-08-08 Mapillary curb prohibition signs (no_parking / no_stopping, excluding ciclovía remap)
+    mly_bus_corrob = []
+    for mf in mly_feats_in:
+        g = mf.get("geometry")
+        if not g or g.get("type") != "Point":
+            continue
+        ov = mf.get("object_value", "")
+        cat = classify_mly(ov)
+        if cat not in ("no_parking", "no_stopping"):
+            continue
+        ls_raw = str(mf.get("last_seen_at") or mf.get("first_seen_at") or "")
+        yr_last, _ = parse_mly_ts(ls_raw)
+        if ls_raw[:10] <= GCBA_BUS_CUTOFF_ISO or yr_last < 2019:
+            continue
+        lon_m, lat_m = g["coordinates"][:2]
+        mly_bus_corrob.append((Point(to_xy(lon_m, lat_m)), yr_last, mf.get("aligned_direction")))
+    mly_bus_tree = STRtree([x[0] for x in mly_bus_corrob]) if mly_bus_corrob else None
+
+    # Pre-scan OSM bus_stop nodes (with node timestamps from BBBike PBF) for corroboration & OSM-only stops
+    osm_bus_nodes = []
+    osm_signs_feats = []
+    osm_garages_raw = []
+    for el in osm_pois:
+        tags = el.get("tags") or {}
+        lat = el.get("lat") if el.get("type") == "node" else (el.get("center") or {}).get("lat")
+        lon = el.get("lon") if el.get("type") == "node" else (el.get("center") or {}).get("lon")
+        if lat is None or lon is None:
+            continue
+        pt_xy_chk = Point(to_xy(lon, lat))
+        if not caba_poly_xy.contains(pt_xy_chk):
+            continue
+        if tags.get("highway") == "bus_stop":
+            ts_iso = str(el.get("ts") or "")[:10]
+            ts_yr = int(ts_iso[:4]) if len(ts_iso) >= 4 and ts_iso[:4].isdigit() else 0
+            osm_bus_nodes.append((pt_xy_chk, lon, lat, tags, ts_iso, ts_yr))
+        elif tags.get("amenity") == "parking":
+            osm_garages_raw.append((lon, lat, tags))
+        elif "traffic_sign" in tags:
+            osm_signs_feats.append({
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]},
+                "properties": {
+                    "src": "osm",
+                    "sign": fix_mojibake(tags.get("traffic_sign", "")),
+                    "desc": fix_mojibake(tags.get("description") or tags.get("note") or ""),
+                },
+            })
+    osm_bus_tree = STRtree([x[0] for x in osm_bus_nodes]) if osm_bus_nodes else None
+
     bus_pts_xy = []
     bus_pts_feats = []
     bus_zones_feats = []
+    bus_verif_counts = Counter()
 
-    def add_bus_stop(lon, lat, calle, altura, barrio, lineas, src):
+    def add_bus_stop(lon, lat, calle, altura, barrio, lineas, src, own_osm_yr=0):
         pt_xy = Point(to_xy(lon, lat))
         bus_pts_xy.append(pt_xy)
-        # Snap to nearest vereda within 22m (preferring matching street name & parity)
+        # Snap to nearest vereda within 24m (preferring matching street name & parity)
         c_norm = norm_street(calle)
         alt_num = None
         m_alt = re.search(r"\d+", str(altura or ""))
@@ -869,6 +921,40 @@ def main():
         matched_lado = best_v["lado"] if best_v else ""
         matched_barrio = best_v["barrio"] if (best_v and not barrio) else barrio
 
+        # Corroboration 1: Post-2019-08-08 Mapillary curb signs within <=22m aligned with street (<=45 deg)
+        mly_yr = 0
+        if mly_bus_tree is not None:
+            for mi in mly_bus_tree.query(pt_xy.buffer(22.0)):
+                mpt, yr_m, adir_m = mly_bus_corrob[mi]
+                if pt_xy.distance(mpt) > 22.0:
+                    continue
+                if best_v is not None and adir_m is not None:
+                    if ang_diff_180(best_v["bearing"], float(adir_m)) > 45.0:
+                        continue
+                if yr_m > mly_yr:
+                    mly_yr = yr_m
+
+        # Corroboration 2: Post-2019-08-08 OSM bus_stop node within <=25m
+        osm_yr = own_osm_yr
+        if src == "gcba_2019" and osm_bus_tree is not None:
+            for oi in osm_bus_tree.query(pt_xy.buffer(25.0)):
+                opt, _, _, _, ts_iso, ts_yr = osm_bus_nodes[oi]
+                if pt_xy.distance(opt) <= 25.0 and ts_iso > GCBA_BUS_CUTOFF_ISO and ts_yr > osm_yr:
+                    osm_yr = ts_yr
+
+        if src == "gcba_2019":
+            if mly_yr > 0 and osm_yr > 0:
+                verif = "mly_osm"
+            elif mly_yr > 0:
+                verif = "mly"
+            elif osm_yr > 0:
+                verif = "osm"
+            else:
+                verif = "gcba_2019"
+        else:
+            verif = "osm_mly" if mly_yr > 0 else "osm_only"
+        bus_verif_counts[verif] += 1
+
         bus_pts_feats.append({
             "type": "Feature",
             "geometry": {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]},
@@ -879,6 +965,9 @@ def main():
                 "barrio": matched_barrio,
                 "lineas": lineas,
                 "src": src,
+                "verif": verif,
+                "mly_yr": mly_yr,
+                "osm_yr": osm_yr,
             },
         })
 
@@ -903,6 +992,10 @@ def main():
                             "barrio": matched_barrio,
                             "lineas": lineas,
                             "long_m": round(s1 - s0, 1),
+                            "src": src,
+                            "verif": verif,
+                            "mly_yr": mly_yr,
+                            "osm_yr": osm_yr,
                             "regla": "Prohibido estacionar 24h (Parada Colectivo ±10m, Art. 7.1.9)",
                         },
                     })
@@ -922,52 +1015,32 @@ def main():
             fix_mojibake(str(p.get("ALT PLANO") or "")),
             fix_mojibake(p.get("BARRIO") or ""),
             lineas,
-            "gcba_2026",
+            "gcba_2019",
         )
 
     # Add OSM-only bus stops (>25m from any GCBA stop)
     gcba_bus_tree = STRtree(bus_pts_xy)
     osm_bus_added = 0
-    osm_signs_feats = []
-    osm_garages_raw = []
+    for pt_xy, lon, lat, tags, ts_iso, ts_yr in osm_bus_nodes:
+        hits = gcba_bus_tree.query(pt_xy.buffer(25.0))
+        if not any(pt_xy.distance(bus_pts_xy[h]) <= 25.0 for h in hits):
+            add_bus_stop(
+                lon,
+                lat,
+                fix_mojibake(tags.get("name") or ""),
+                "",
+                "",
+                fix_mojibake(tags.get("route_ref") or ""),
+                "osm",
+                own_osm_yr=ts_yr if ts_iso > GCBA_BUS_CUTOFF_ISO else 0,
+            )
+            osm_bus_added += 1
 
-    for el in osm_pois:
-        tags = el.get("tags") or {}
-        lat = el.get("lat") if el.get("type") == "node" else (el.get("center") or {}).get("lat")
-        lon = el.get("lon") if el.get("type") == "node" else (el.get("center") or {}).get("lon")
-        if lat is None or lon is None:
-            continue
-        pt_xy_chk = Point(to_xy(lon, lat))
-        if not caba_poly_xy.contains(pt_xy_chk):
-            continue
-        if tags.get("highway") == "bus_stop":
-            pt_xy = pt_xy_chk
-            hits = gcba_bus_tree.query(pt_xy.buffer(25.0))
-            if not any(pt_xy.distance(bus_pts_xy[h]) <= 25.0 for h in hits):
-                add_bus_stop(
-                    lon,
-                    lat,
-                    fix_mojibake(tags.get("name") or ""),
-                    "",
-                    "",
-                    fix_mojibake(tags.get("route_ref") or ""),
-                    "osm",
-                )
-                osm_bus_added += 1
-        elif tags.get("amenity") == "parking":
-            osm_garages_raw.append((lon, lat, tags))
-        elif "traffic_sign" in tags:
-            osm_signs_feats.append({
-                "type": "Feature",
-                "geometry": {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]},
-                "properties": {
-                    "src": "osm",
-                    "sign": fix_mojibake(tags.get("traffic_sign", "")),
-                    "desc": fix_mojibake(tags.get("description") or tags.get("note") or ""),
-                },
-            })
-
-    print(f"  Bus stops: GCBA={len(bus_gj['features'])}, OSM-only={osm_bus_added}, 20m curb zones={len(bus_zones_feats)}", flush=True)
+    print(
+        f"  Bus stops: GCBA(2019-08-08)={len(bus_gj['features'])}, OSM-only={osm_bus_added}, "
+        f"20m curb zones={len(bus_zones_feats)}, verif={dict(bus_verif_counts)}",
+        flush=True,
+    )
 
     # === [7/8] Paid Garages (GCBA Comerciales + Concesionados + OSM amenity=parking) & Special Curb Zones ===
     print("=== [7/8] Merging paid garages & special curb zones ===", flush=True)
@@ -1247,6 +1320,7 @@ def main():
             "veredas_with_bus_stop": sum(1 for v in veredas if v["bus_n"] > 0),
             "bus_stops_total": len(bus_pts_feats),
             "bus_stops_osm_only": osm_bus_added,
+            "bus_stops_verif": dict(bus_verif_counts),
             "bus_20m_zones": len(bus_zones_feats),
             "garages_total": len(gar_out_feats),
             "garages_osm_enriched": osm_gar_enriched,

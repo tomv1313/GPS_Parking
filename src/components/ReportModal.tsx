@@ -65,7 +65,7 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
           <div>
             <strong style={{ fontSize: 15 }}>Reportar cartel o novedad</strong>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-              Visible para toda la comunidad · se solicita cuenta de Google al guardar
+              Visible para toda la comunidad · publicado con tu cuenta de Google
             </div>
           </div>
           <button className="btn chip" type="button" onClick={onClose} aria-label="Cerrar">

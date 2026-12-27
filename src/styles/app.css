@@ -112,10 +112,22 @@ body,
   gap: 5px;
   transition: border-color 120ms ease, background 120ms ease;
   text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.btn:hover:not(:disabled) {
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+}
+
+.btn:focus {
+  outline: none;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .btn:disabled {
@@ -518,4 +530,178 @@ body,
     left: 8px;
     max-width: none;
   }
+}
+
+/* Settings Modal & Controls (inspired by Baquía Radar) */
+.modal-card-wide {
+  max-width: 540px;
+  max-height: 88vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.settings-tab-btn {
+  border: 1px solid var(--border);
+  background: var(--card-muted);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.settings-section {
+  background: var(--card-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.toggle-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.choice-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.choice-card {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  border-radius: 9px;
+  padding: 8px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.choice-card span {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.choice-card.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+}
+
+.btn.chip.radius-on {
+  border-color: #0284c7;
+  background: rgba(14, 165, 233, 0.16);
+  color: #0284c7;
+  font-weight: 600;
+}
+
+.dark .btn.chip.radius-on {
+  color: #38bdf8;
+}
+
+/* Accessibility: UI text & control scaling */
+[data-ui-scale='large'] .app-shell {
+  font-size: 112%;
+}
+
+[data-ui-scale='large'] .btn {
+  font-size: 13px;
+  padding: 6px 11px;
+}
+
+[data-ui-scale='large'] .btn.chip {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+
+[data-ui-scale='xlarge'] .app-shell {
+  font-size: 124%;
+}
+
+[data-ui-scale='xlarge'] .btn {
+  font-size: 14px;
+  padding: 7px 12px;
+}
+
+[data-ui-scale='xlarge'] .btn.chip {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+/* Accessibility: High contrast (WCAG AAA) */
+[data-contrast='high'] {
+  --bg: #ffffff;
+  --fg: #000000;
+  --card: #ffffff;
+  --card-muted: #f1f5f9;
+  --muted: #1e293b;
+  --border: #0f172a;
+  --glass: #ffffff;
+}
+
+.dark[data-contrast='high'] {
+  --bg: #000000;
+  --fg: #ffffff;
+  --card: #000000;
+  --card-muted: #0a0a0a;
+  --muted: #e2e8f0;
+  --border: #ffffff;
+  --glass: #000000;
+}
+
+[data-contrast='high'] .btn,
+[data-contrast='high'] .card,
+[data-contrast='high'] .glass-box,
+[data-contrast='high'] .modal-card {
+  border-width: 2px;
+}
+
+/* Accessibility: Reduced motion */
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
 }

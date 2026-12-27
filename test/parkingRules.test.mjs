@@ -6,6 +6,7 @@ import {
   calcBlinkayCost,
   evalRegimeWindow,
   evaluateVeredaWindow,
+  fmtArtShort,
   normalizeStreetForBlinkay,
   toArtParts,
 } from '../src/core/parkingRules.ts';
@@ -47,6 +48,20 @@ test('ART timezone conversion is deterministic regardless of host TZ', () => {
   assert.equal(p.dow, 1);
   assert.equal(p.hour, 19);
   assert.equal(p.minute, 30);
+});
+
+test('fmtArtShort includes explicit weekday and day number to avoid midnight ambiguity', () => {
+  const sun0356 = artDateTimeToEpochMs('2026-12-27', '03:56'); // Sunday 27 Dec 03:56 ART
+  const mon0700 = artDateTimeToEpochMs('2026-12-28', '07:00'); // Monday 28 Dec 07:00 ART
+  const tue0700 = artDateTimeToEpochMs('2026-12-29', '07:00'); // Tuesday 29 Dec 07:00 ART
+
+  assert.equal(fmtArtShort(sun0356, sun0356), 'Hoy Dom 27 03:56');
+  assert.equal(fmtArtShort(mon0700, sun0356), 'Mañana Lun 28 07:00');
+  assert.equal(fmtArtShort(tue0700, sun0356), 'Mar 29/12 07:00');
+
+  const ev = evaluateVeredaWindow(3, sun0356, 3, HOLIDAYS);
+  assert.match(ev.headline, /Mañana Lun 28 07:00/);
+  assert.match(ev.detail, /Mañana Lun 28 07:00/);
 });
 
 test('Overnight stay on weekday avenue crosses into 07:00 prohibition with warning', () => {
@@ -92,7 +107,7 @@ test('normalizeStreetForBlinkay formats GCBA names, Spanish accents, and preserv
   assert.equal(normalizeStreetForBlinkay('RODRIGUEZ PENA', '1002 - 1098'), 'Rodríguez Peña 1050');
 });
 
-test('buildParkingReminderIcs produces valid RFC 5545 VEVENT + VALARM with custom lead minutes', () => {
+test('buildParkingReminderIcs produces valid RFC 5545 VEVENT + VALARM with custom lead minutes and ART day label', () => {
   const targetMs = artDateTimeToEpochMs('2026-12-29', '08:00');
   const ics = buildParkingReminderIcs({
     street: 'AGUERO',
@@ -107,7 +122,8 @@ test('buildParkingReminderIcs produces valid RFC 5545 VEVENT + VALARM with custo
   assert.match(ics, /BEGIN:VEVENT/);
   assert.match(ics, /DTSTART:20261229T110000Z/); // 08:00 ART = 11:00 UTC
   assert.match(ics, /TRIGGER:-PT45M/);
-  assert.match(ics, /Activar Blinkay/);
+  assert.match(ics, /Activar Blinkay \(Mar 29\/12 08:00\)/);
+  assert.match(ics, /Mar 29\/12 07:15 ART/);
   assert.match(ics, /Agüero 1652/);
   assert.match(ics, /END:VCALENDAR/);
 });

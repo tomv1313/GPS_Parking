@@ -32,22 +32,38 @@ function escapeIcsText(raw: string): string {
     .replace(/;/g, '\\;');
 }
 
+const ART_OFFSET_MS = -3 * 60 * 60 * 1000;
+const DOW_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+function formatArtLabel(epochMs: number): string {
+  const s = new Date(epochMs + ART_OFFSET_MS);
+  const dow = DOW_SHORT[s.getUTCDay()];
+  const dd = s.getUTCDate();
+  const mo = String(s.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(s.getUTCHours()).padStart(2, '0');
+  const mm = String(s.getUTCMinutes()).padStart(2, '0');
+  return `${dow} ${dd}/${mo} ${hh}:${mm}`;
+}
+
 export function buildParkingReminderIcs(input: ParkingReminderIcsInput): string {
   const safeLead = Math.max(5, Math.min(720, Math.round(input.leadMin || 30)));
   const startUtc = formatIcsUtc(input.targetMs);
   const endUtc = formatIcsUtc(input.targetMs + 15 * 60_000);
   const stampUtc = formatIcsUtc(Date.now());
+  const targetArt = formatArtLabel(input.targetMs);
+  const alarmArt = formatArtLabel(input.targetMs - safeLead * 60_000);
   const place = `${input.street} ${input.altura}`.trim();
   const location = input.barrio ? `${place}, ${input.barrio}, CABA` : `${place}, CABA`;
 
   const summary = input.isMetered
-    ? `Activar Blinkay: ${place}`
-    : `Mover auto (pasa a prohibido): ${place}`;
+    ? `Activar Blinkay (${targetArt}): ${place}`
+    : `Mover auto (${targetArt}): ${place}`;
 
   const descLines = [
     input.isMetered
-      ? `Arranca el horario medido (Blinkay) en ${location}.`
-      : `Finaliza la ventana libre y pasa a PROHIBIDO ESTACIONAR en ${location}.`,
+      ? `Arranca el horario medido (Blinkay) el ${targetArt} ART en ${location}.`
+      : `Finaliza la ventana libre y pasa a PROHIBIDO ESTACIONAR el ${targetArt} ART en ${location}.`,
+    `Aviso configurado: ${safeLead} min antes (${alarmArt} ART).`,
   ];
   if (input.isMetered && input.blinkayAddress) {
     descLines.push(`Dirección sugerida para Blinkay: ${input.blinkayAddress}`);
@@ -74,7 +90,7 @@ export function buildParkingReminderIcs(input: ParkingReminderIcsInput): string 
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
     `TRIGGER:-PT${safeLead}M`,
-    `DESCRIPTION:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(`${summary} (aviso ${alarmArt} ART)`)}`,
     'END:VALARM',
     'END:VEVENT',
     'END:VCALENDAR',

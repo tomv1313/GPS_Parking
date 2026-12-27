@@ -9,22 +9,27 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Compass,
   Copy,
   ExternalLink,
   Flag,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
   Moon,
   RefreshCw,
   Search,
+  Settings,
   Sun,
   ThumbsDown,
   ThumbsUp,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
+import type { ParkingSettingsState } from './components/SettingsModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
   getClockStatus,
@@ -41,6 +46,7 @@ import {
   calcBlinkayCost,
   evalRegimeWindow,
   evaluateVeredaWindow,
+  fmtArtDayTag,
   fmtArtHM,
   fmtArtShort,
   fmtDuration,
@@ -52,6 +58,7 @@ import {
   loadPreferences,
   savePreferencesPatch,
   type MapViewport,
+  type StoredPreferences,
 } from './core/preferences';
 import barriosJson from './data/barrios_index.json';
 import feriadosJson from './data/feriados_ar.json';
@@ -62,7 +69,9 @@ import {
   type FirebaseClientModule,
 } from './firebase/lazyClient';
 import {
+  ALL_LAYER_CHIP_KEYS,
   CATEGORY_LABELS,
+  LAYER_CHIP_LABELS,
   type BarrioIndexItem,
   type HolidayItem,
   type LayerVisibility,
@@ -76,6 +85,7 @@ import {
 
 const ReportModal = lazy(() => import('./components/ReportModal'));
 const MapillaryValidationCard = lazy(() => import('./components/MapillaryValidationCard'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
 const ADMIN_EMAIL = 'tomasvullo@gmail.com';
 
 interface ToastItem {
@@ -120,6 +130,84 @@ const MLY_LABELS: Record<string, string> = {
   parking_info: 'Cartel informativo Estacionamiento',
   disabled_parking: 'Espacio reservado discapacidad',
 };
+
+const BUS_VERIF_META: Record<
+  string,
+  { label: string; badgeClass: 'ok' | 'info' | 'warn'; detail: string }
+> = {
+  mly_osm: {
+    label: 'Corroborada Mapillary + OSM',
+    badgeClass: 'ok',
+    detail: 'GCBA (08/08/2019) confirmada por señal callejera en Mapillary y parada activa en OpenStreetMap posteriores.',
+  },
+  mly: {
+    label: 'Corroborada Mapillary',
+    badgeClass: 'ok',
+    detail: 'GCBA (08/08/2019) confirmada por señal callejera de prohibido estacionar en Mapillary posterior.',
+  },
+  osm: {
+    label: 'Corroborada OSM',
+    badgeClass: 'info',
+    detail: 'GCBA (08/08/2019) confirmada por parada actualizada en OpenStreetMap posterior a esa fecha.',
+  },
+  osm_mly: {
+    label: 'OSM + Mapillary (nueva)',
+    badgeClass: 'ok',
+    detail: 'Parada mapeada en OpenStreetMap (no figuraba en GCBA 2019) y corroborada por señal callejera en Mapillary.',
+  },
+  osm_only: {
+    label: 'Solo OpenStreetMap',
+    badgeClass: 'info',
+    detail: 'Parada mapeada en OpenStreetMap (no figuraba en el padrón GCBA del 08/08/2019).',
+  },
+  gcba_2019: {
+    label: 'Solo GCBA ago-2019 (sin corroborar)',
+    badgeClass: 'warn',
+    detail: 'Figura únicamente en el padrón GCBA del 08/08/2019 sin corroboración posterior en Mapillary ni OSM.',
+  },
+};
+
+function fmtRadiusShort(meters: number): string {
+  return meters >= 1000
+    ? `${(meters / 1000).toFixed(meters % 1000 === 0 ? 0 : 1)} km`
+    : `${meters} m`;
+}
+
+function playReminderFeedback(soundEnabled: boolean, hapticEnabled: boolean): void {
+  if (hapticEnabled && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate([140, 70, 140]);
+    } catch {
+      // ignore unsupported vibration
+    }
+  }
+  if (!soundEnabled || typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(784, now);
+    osc.frequency.setValueAtTime(1046, now + 0.12);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // ignore autoplay restriction
+  }
+}
 
 function normalizeDiacritics(raw: string): string {
   return raw
@@ -180,6 +268,33 @@ export function App() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
+  // Local device settings (adapted from Baquía Radar: nearby radius, accessibility, visible chips, offline)
+  const [appSettings, setAppSettings] = useState<ParkingSettingsState>(() => ({
+    nearbyEnabled: initialPrefs.nearbyEnabled ?? false,
+    nearbyRadiusMeters: initialPrefs.nearbyRadiusMeters ?? 500,
+    nearbyAnchor: initialPrefs.nearbyAnchor ?? 'auto',
+    visibleLayerChips: initialPrefs.visibleLayerChips ?? [...ALL_LAYER_CHIP_KEYS],
+    uiScale: initialPrefs.uiScale ?? 'normal',
+    highContrast: initialPrefs.highContrast ?? false,
+    colorblindFriendly: initialPrefs.colorblindFriendly ?? false,
+    reducedMotion: initialPrefs.reducedMotion ?? false,
+    hapticAlerts: initialPrefs.hapticAlerts ?? true,
+    soundAlerts: initialPrefs.soundAlerts ?? true,
+    offlineMode: initialPrefs.offlineMode ?? false,
+  }));
+  const appSettingsRef = useRef(appSettings);
+  appSettingsRef.current = appSettings;
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // Reference anchors for the nearby radius filter
+  const [gpsCenter, setGpsCenter] = useState<{ lng: number; lat: number } | null>(null);
+  const [searchAnchor, setSearchAnchor] = useState<{ lng: number; lat: number; label: string } | null>(null);
+  const [mapCenter, setMapCenter] = useState<{ lng: number; lat: number }>(() => ({
+    lng: initialMapViewRef.current.lng,
+    lat: initialMapViewRef.current.lat,
+  }));
+
   // Official ART Clock & Argentina Holidays (holidays bundled statically -> 0 boot fetch, 0 flash)
   const [clockStatus, setClockStatus] = useState<ClockStatus>(() => getClockStatus());
   const [liveNowMs, setLiveNowMs] = useState<number>(() => getOfficialNowMs());
@@ -221,6 +336,8 @@ export function App() {
   const authAttachedRef = useRef(false);
   const unsubAuthRef = useRef<(() => void) | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
   const [reports, setReports] = useState<SignReport[]>([]);
@@ -253,7 +370,54 @@ export function App() {
     [],
   );
 
-  // Apply dark mode class & persist user preferences locally (skip redundant mount write)
+  const updateAppSettings = useCallback((patch: Partial<ParkingSettingsState>) => {
+    setAppSettings((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferencesPatch(next);
+      return next;
+    });
+  }, []);
+
+  const handleImportPreferences = useCallback((prefs: StoredPreferences) => {
+    if (typeof prefs.darkMode === 'boolean') setDarkMode(prefs.darkMode);
+    if (typeof prefs.stayHours === 'number') setStayHours(prefs.stayHours);
+    if (typeof prefs.remEnabled === 'boolean') setRemEnabled(prefs.remEnabled);
+    if (typeof prefs.remLeadMin === 'number') setRemLeadMin(prefs.remLeadMin);
+    setAppSettings((prev) => {
+      const next: ParkingSettingsState = {
+        nearbyEnabled: prefs.nearbyEnabled ?? prev.nearbyEnabled,
+        nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? prev.nearbyRadiusMeters,
+        nearbyAnchor: prefs.nearbyAnchor ?? prev.nearbyAnchor,
+        visibleLayerChips: prefs.visibleLayerChips ?? prev.visibleLayerChips,
+        uiScale: prefs.uiScale ?? prev.uiScale,
+        highContrast: prefs.highContrast ?? prev.highContrast,
+        colorblindFriendly: prefs.colorblindFriendly ?? prev.colorblindFriendly,
+        reducedMotion: prefs.reducedMotion ?? prev.reducedMotion,
+        hapticAlerts: prefs.hapticAlerts ?? prev.hapticAlerts,
+        soundAlerts: prefs.soundAlerts ?? prev.soundAlerts,
+        offlineMode: prefs.offlineMode ?? prev.offlineMode,
+      };
+      savePreferencesPatch({ ...prefs, ...next });
+      return next;
+    });
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Apply dark mode & accessibility attributes on <html>
   const didMountThemeRef = useRef(false);
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -264,6 +428,24 @@ export function App() {
     savePreferencesPatch({ darkMode });
   }, [darkMode]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    if (appSettings.uiScale === 'normal') root.removeAttribute('data-ui-scale');
+    else root.setAttribute('data-ui-scale', appSettings.uiScale);
+    if (appSettings.highContrast) root.setAttribute('data-contrast', 'high');
+    else root.removeAttribute('data-contrast');
+    if (appSettings.reducedMotion) root.setAttribute('data-motion', 'reduced');
+    else root.removeAttribute('data-motion');
+  }, [appSettings.uiScale, appSettings.highContrast, appSettings.reducedMotion]);
+
+  // Never keep report pick mode or draft modal active after signing out
+  useEffect(() => {
+    if (!user) {
+      setReportPickMode(false);
+      setReportDraft(null);
+    }
+  }, [user]);
+
   const didMountPrefsRef = useRef(false);
   useEffect(() => {
     if (!didMountPrefsRef.current) {
@@ -273,11 +455,12 @@ export function App() {
     savePreferencesPatch({ stayHours, remEnabled, remLeadMin });
   }, [stayHours, remEnabled, remLeadMin]);
 
-  // Sync official server time on mount, throttle resync on visibilitychange (30m)
+  // Sync official server time on mount, throttle resync on visibilitychange (30m); skipped in offlineMode
   useEffect(() => {
     let mounted = true;
 
     const doSync = async (forceInitial: boolean) => {
+      if (appSettingsRef.current.offlineMode) return;
       const st = forceInitial
         ? await syncOfficialClock()
         : await syncOfficialClockIfStale(30 * 60_000);
@@ -565,6 +748,7 @@ export function App() {
             ? `🔔 En ${minsLeft} min arranca Blinkay`
             : `🔔 En ${minsLeft} min pasa a PROHIBIDO`;
       const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, nowMs)}).`;
+      playReminderFeedback(appSettingsRef.current.soundAlerts, appSettingsRef.current.hapticAlerts);
       pushToast(
         title,
         body,
@@ -717,7 +901,7 @@ export function App() {
     }
   };
 
-  // Submit community SignReport
+  // Submit community SignReport (strictly requires an active signed-in session)
   const handleCreateReport = async (payload: {
     lat: number;
     lng: number;
@@ -729,15 +913,26 @@ export function App() {
     schedule: SignReportSchedule;
     note: string;
   }) => {
+    if (!userRef.current) {
+      pushToast('Iniciá sesión primero', 'Para reportar un cartel debés ingresar con tu cuenta de Google.', 'warn');
+      setReportDraft(null);
+      setReportPickMode(false);
+      return;
+    }
     setSubmittingReport(true);
     try {
-      const authCtx = await ensureSignedIn();
-      if (!authCtx) return;
-      const created = await authCtx.fb.createSignReport(payload);
+      const fb = await ensureFirebaseReady();
+      if (!fb.auth.currentUser) {
+        pushToast('Sesión requerida', 'Volvé a iniciar sesión con Google para publicar el reporte.', 'warn');
+        setReportDraft(null);
+        setReportPickMode(false);
+        return;
+      }
+      const created = await fb.createSignReport(payload);
       setReports((prev) => {
         const next = [created, ...prev.filter((x) => x.id !== created.id)];
-        if (prev.length > 0) authCtx.fb.updateSignReportsCache(next);
-        else authCtx.fb.prependSignReportToCache(created);
+        if (prev.length > 0) fb.updateSignReportsCache(next);
+        else fb.prependSignReportToCache(created);
         return next;
       });
       setLayers((prev) => (prev.community ? prev : { ...prev, community: true }));
@@ -808,6 +1003,7 @@ export function App() {
     const qNorm = normalizeDiacritics(q);
     const barrioMatch = BARRIOS_SEARCH_INDEX.find((b) => b.norm.includes(qNorm))?.item;
     if (barrioMatch && !/\d/.test(q)) {
+      setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
       mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       return;
     }
@@ -819,13 +1015,29 @@ export function App() {
     const cacheMap = readGeocodeCache();
     const cachedHit = cacheMap[qNorm];
     if (cachedHit && Date.now() - cachedHit.ts < GEOCODE_CACHE_TTL_MS) {
+      setSearchAnchor({ lng: cachedHit.lng, lat: cachedHit.lat, label: q });
       mapHandleRef.current?.flyTo(cachedHit.lng, cachedHit.lat, 16.5);
+      return;
+    }
+
+    if (appSettingsRef.current.offlineMode) {
+      if (barrioMatch) {
+        setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+        mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
+      } else {
+        pushToast(
+          'Modo sin conexión activo',
+          'Buscá por barrio local o desactivá "Modo sin conexión" en Ajustes para geocodificar calles.',
+          'warn',
+        );
+      }
       return;
     }
 
     const nowMs = Date.now();
     if (nowMs < nominatimBackoffUntilRef.current) {
       if (barrioMatch) {
+        setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
         pushToast('Buscador temporalmente limitado', 'Esperá unos segundos antes de buscar otra dirección.', 'warn');
@@ -864,12 +1076,14 @@ export function App() {
           const lat = parseFloat(arr[0].lat);
           if (Number.isFinite(lng) && Number.isFinite(lat)) {
             writeGeocodeCache(qNorm, lng, lat);
+            setSearchAnchor({ lng, lat, label: q });
             mapHandleRef.current?.flyTo(lng, lat, 16.5);
             return;
           }
         }
       }
       if (barrioMatch) {
+        setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
         pushToast('Sin resultados en CABA', `No encontramos "${q}" dentro de la Ciudad de Buenos Aires.`, 'info');
@@ -877,6 +1091,7 @@ export function App() {
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       if (barrioMatch) {
+        setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
         pushToast('No se pudo buscar ahora', 'Verificá tu conexión o probá buscando por barrio.', 'warn');
@@ -925,11 +1140,17 @@ export function App() {
   };
 
   const toggleLayer = async (k: keyof LayerVisibility) => {
-    if (k === 'community' && !layers.community && !user) {
-      const authCtx = await ensureSignedIn();
-      if (!authCtx) return;
-      setLayers((prev) => ({ ...prev, community: true }));
-      return;
+    if (k === 'community' && !layers.community) {
+      if (appSettingsRef.current.offlineMode) {
+        pushToast('Modo sin conexión activo', 'Desactivalo en Ajustes para cargar reportes comunitarios.', 'warn');
+        return;
+      }
+      if (!user) {
+        const authCtx = await ensureSignedIn();
+        if (!authCtx) return;
+        setLayers((prev) => ({ ...prev, community: true }));
+        return;
+      }
     }
     setLayers((prev) => {
       const next = { ...prev, [k]: !prev[k] };
@@ -965,19 +1186,35 @@ export function App() {
       lado: 'I' | 'D' | '';
       barrio: string;
     }) => {
+      if (!userRef.current) return;
       setReportDraft(info);
     },
     [],
   );
 
   const handleMapMoveEnd = useCallback((view: MapViewport) => {
+    setMapCenter({ lng: view.lng, lat: view.lat });
     savePreferencesPatch({ mapView: view });
   }, []);
 
-  const handleMapGpsUpdate = useCallback((_lng: number, _lat: number, ts: number) => {
+  const handleMapGpsUpdate = useCallback((lng: number, lat: number, ts: number) => {
     const st = syncFromGpsTimestamp(ts);
     setClockStatus(st);
+    if (lat >= -34.72 && lat <= -34.51 && lng >= -58.55 && lng <= -58.32) {
+      setGpsCenter({ lng, lat });
+    }
   }, []);
+
+  // Derive active nearby distance anchor (only active when nearbyEnabled === true)
+  const nearbyCenter = useMemo<{ lng: number; lat: number } | null>(() => {
+    if (!appSettings.nearbyEnabled) return null;
+    if (appSettings.nearbyAnchor === 'gps') return gpsCenter ?? mapCenter;
+    if (appSettings.nearbyAnchor === 'search') return searchAnchor ?? mapCenter;
+    if (appSettings.nearbyAnchor === 'center') return mapCenter;
+    return searchAnchor ?? gpsCenter ?? mapCenter;
+  }, [appSettings.nearbyEnabled, appSettings.nearbyAnchor, gpsCenter, searchAnchor, mapCenter]);
+
+  const nearbyRadiusMeters = appSettings.nearbyEnabled ? appSettings.nearbyRadiusMeters : null;
 
   const artStart = toArtParts(activeStartMs);
   const todayHolidayName = HOLIDAY_MAP.get(artStart.isoDate);
@@ -1162,10 +1399,29 @@ export function App() {
           <button
             type="button"
             className={`btn chip ${reportPickMode ? 'danger' : ''}`}
-            onClick={() => setReportPickMode((v) => !v)}
-            title="Reportar un cartel de estacionamiento tocando el mapa"
+            disabled={!user}
+            onClick={() => {
+              if (!user) return;
+              setReportPickMode((v) => !v);
+            }}
+            title={
+              user
+                ? 'Reportar un cartel de estacionamiento tocando el mapa'
+                : 'Iniciá sesión con Google para reportar carteles'
+            }
           >
-            <Flag size={12} /> {reportPickMode ? 'Tocá el mapa...' : 'Reportar cartel'}
+            {user ? <Flag size={12} /> : <Lock size={11} />}{' '}
+            {reportPickMode ? 'Tocá el mapa...' : user ? 'Reportar cartel' : 'Reportar'}
+          </button>
+
+          <button
+            type="button"
+            className={`btn chip ${appSettings.nearbyEnabled ? 'radius-on' : ''}`}
+            onClick={() => setSettingsOpen(true)}
+            title="Ajustes (radio de distancia, accesibilidad, chips y modo offline)"
+            aria-label="Abrir ajustes"
+          >
+            <Settings size={13} />
           </button>
 
           <button
@@ -1257,7 +1513,15 @@ export function App() {
           ) : (
             <span className="badge ok">
               Medido gratis toda tu estadía
-              {tomorrowHolidayName ? ` · Mañana: ${tomorrowHolidayName}` : ''}
+              {tomorrowHolidayName
+                ? ` · Mañana ${fmtArtDayTag(activeStartMs + 86_400_000)}: ${tomorrowHolidayName}`
+                : ''}
+            </span>
+          )}
+
+          {appSettings.offlineMode && (
+            <span className="badge warn">
+              <WifiOff size={11} /> Sin conexión
             </span>
           )}
         </div>
@@ -1281,7 +1545,11 @@ export function App() {
             cajWindow={cajWindow}
             reports={reports}
             activeSession={activeSession}
-            reportPickMode={reportPickMode}
+            reportPickMode={Boolean(user && reportPickMode)}
+            nearbyCenter={nearbyCenter}
+            nearbyRadiusMeters={nearbyRadiusMeters}
+            colorblindFriendly={appSettings.colorblindFriendly}
+            reducedMotion={appSettings.reducedMotion}
             onSelectFeature={handleMapSelectFeature}
             onPickReportLocation={handleMapPickReportLocation}
             onMoveEnd={handleMapMoveEnd}
@@ -1289,39 +1557,61 @@ export function App() {
             mapHandleRef={mapHandleRef}
           />
 
-          {/* Floating Layer Toggles */}
+          {/* Floating Layer Toggles + Quick Distance Filter */}
           <div className="map-floating-top">
             <div className="glass-box layer-bar">
-              <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
-                Veredas
-              </button>
-              <button type="button" className={`btn chip ${layers.busZones ? 'on' : ''}`} onClick={() => toggleLayer('busZones')}>
-                Paradas ±10m
-              </button>
-              <button type="button" className={`btn chip ${layers.garages ? 'on' : ''}`} onClick={() => toggleLayer('garages')}>
-                Garajes (P)
-              </button>
-              <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
-                Cajones/Taxis
-              </button>
-              <button type="button" className={`btn chip ${layers.mapillary ? 'on' : ''}`} onClick={() => toggleLayer('mapillary')}>
-                Carteles IA
-              </button>
-              <button type="button" className={`btn chip ${layers.ciclovias ? 'on' : ''}`} onClick={() => toggleLayer('ciclovias')}>
-                Ciclovías
-              </button>
-              <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
-                Metrobus
-              </button>
-              <button
-                type="button"
-                className={`btn chip ${layers.community ? 'on' : ''}`}
-                onClick={() => toggleLayer('community')}
-                title="Cargar reportes comunitarios (bajo demanda)"
-              >
-                Comunidad{user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
-              </button>
-              {user && layers.community && (
+              {appSettings.visibleLayerChips.includes('veredas') && (
+                <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
+                  {LAYER_CHIP_LABELS.veredas}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('busZones') && (
+                <button type="button" className={`btn chip ${layers.busZones ? 'on' : ''}`} onClick={() => toggleLayer('busZones')}>
+                  {LAYER_CHIP_LABELS.busZones}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('garages') && (
+                <button type="button" className={`btn chip ${layers.garages ? 'on' : ''}`} onClick={() => toggleLayer('garages')}>
+                  {LAYER_CHIP_LABELS.garages}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('cajones') && (
+                <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
+                  {LAYER_CHIP_LABELS.cajones}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('mapillary') && (
+                <button
+                  type="button"
+                  className={`btn chip ${layers.mapillary ? 'on' : ''}`}
+                  onClick={() => toggleLayer('mapillary')}
+                  title="Carteles viales detectados por visión artificial en fotos callejeras de Mapillary (desde 2023)"
+                >
+                  {LAYER_CHIP_LABELS.mapillary}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('ciclovias') && (
+                <button type="button" className={`btn chip ${layers.ciclovias ? 'on' : ''}`} onClick={() => toggleLayer('ciclovias')}>
+                  {LAYER_CHIP_LABELS.ciclovias}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('metrobus') && (
+                <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
+                  {LAYER_CHIP_LABELS.metrobus}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('community') && (
+                <button
+                  type="button"
+                  className={`btn chip ${layers.community ? 'on' : ''}`}
+                  onClick={() => toggleLayer('community')}
+                  title="Cargar reportes comunitarios (bajo demanda)"
+                >
+                  {LAYER_CHIP_LABELS.community}
+                  {user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
+                </button>
+              )}
+              {user && layers.community && appSettings.visibleLayerChips.includes('community') && (
                 <button
                   type="button"
                   className="btn chip"
@@ -1333,13 +1623,63 @@ export function App() {
                   <RefreshCw size={12} />
                 </button>
               )}
-              <button
-                type="button"
-                className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
-                onClick={() => toggleLayer('onlyMapillaryAlerts')}
+              {appSettings.visibleLayerChips.includes('onlyMapillaryAlerts') && (
+                <button
+                  type="button"
+                  className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
+                  onClick={() => toggleLayer('onlyMapillaryAlerts')}
+                  title="Mostrar solo cuadras donde Mapillary detectó un cartel de prohibido en una calle que GCBA marca libre"
+                >
+                  {LAYER_CHIP_LABELS.onlyMapillaryAlerts}
+                </button>
+              )}
+              <label
+                className={`btn chip ${appSettings.nearbyEnabled ? 'radius-on' : ''}`}
+                style={{ gap: 3, padding: '2px 6px' }}
+                title="Mostrar solo capas dentro de una distancia máxima"
               >
-                ⚠ Solo alertas
-              </button>
+                <Compass size={11} />
+                <select
+                  aria-label="Filtrar por distancia"
+                  value={appSettings.nearbyEnabled ? String(appSettings.nearbyRadiusMeters) : '0'}
+                  onChange={(e) => {
+                    const meters = Number(e.target.value);
+                    if (meters <= 0) {
+                      updateAppSettings({ nearbyEnabled: false });
+                    } else {
+                      updateAppSettings({ nearbyEnabled: true, nearbyRadiusMeters: meters });
+                    }
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: 'inherit',
+                    fontWeight: 'inherit',
+                    padding: 0,
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                >
+                  <option value="0" style={{ color: '#0f172a', background: '#ffffff' }}>
+                    Radio: Todo
+                  </option>
+                  {[200, 400, 600, 1000, 1500, 2000, 3000].map((m) => (
+                    <option key={m} value={String(m)} style={{ color: '#0f172a', background: '#ffffff' }}>
+                      ≤ {fmtRadiusShort(m)}
+                    </option>
+                  ))}
+                  {appSettings.nearbyEnabled &&
+                    ![200, 400, 600, 1000, 1500, 2000, 3000].includes(appSettings.nearbyRadiusMeters) && (
+                      <option
+                        value={String(appSettings.nearbyRadiusMeters)}
+                        style={{ color: '#0f172a', background: '#ffffff' }}
+                      >
+                        ≤ {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
+                      </option>
+                    )}
+                </select>
+              </label>
             </div>
           </div>
 
@@ -1347,26 +1687,39 @@ export function App() {
           <div className="glass-box map-legend">
             {layers.veredas && layers.onlyMapillaryAlerts && (
               <span>
-                <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel IA
+                <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
               </span>
             )}
             {layers.veredas && !layers.onlyMapillaryAlerts && (
               <>
                 <span>
-                  <i className="swatch" style={{ background: '#10b981' }} /> Libre 24 h
+                  <i
+                    className="swatch"
+                    style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
+                  />{' '}
+                  Libre 24 h
                 </span>
                 {(!aveWindow.nowActive || !medWindow.nowActive) && (
                   <span>
-                    <i className="swatch dashed" style={{ color: '#84cc16' }} /> Libre temporal
+                    <i
+                      className="swatch dashed"
+                      style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
+                    />{' '}
+                    Libre temporal
                   </span>
                 )}
                 {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
                   <span>
-                    <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av. {fmtArtHM(aveWindow.firstOnMs)}
+                    <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
+                    {fmtArtShort(aveWindow.firstOnMs, activeStartMs)}
                   </span>
                 ) : aveWindow.nowActive ? (
                   <span>
-                    <i className="swatch" style={{ background: '#f59e0b' }} /> Av. 7–21 h
+                    <i
+                      className="swatch"
+                      style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
+                    />{' '}
+                    Av. 7–21 h
                   </span>
                 ) : null}
                 {medWindow.nowActive ? (
@@ -1375,16 +1728,25 @@ export function App() {
                       <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
                     </span>
                     <span>
-                      <i className="swatch" style={{ background: '#8b5cf6' }} /> Progresiva
+                      <i
+                        className="swatch"
+                        style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
+                      />{' '}
+                      Progresiva
                     </span>
                   </>
                 ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
                   <span>
-                    <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido {fmtArtHM(medWindow.firstOnMs)}
+                    <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
+                    {fmtArtShort(medWindow.firstOnMs, activeStartMs)}
                   </span>
                 ) : null}
                 <span>
-                  <i className="swatch" style={{ background: '#ef4444' }} /> Prohibido 24 h
+                  <i
+                    className="swatch"
+                    style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
+                  />{' '}
+                  Prohibido 24 h
                 </span>
               </>
             )}
@@ -1401,6 +1763,12 @@ export function App() {
             {layers.mapillary && (
               <span>
                 <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
+              </span>
+            )}
+            {appSettings.nearbyEnabled && (
+              <span>
+                <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
+                {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
               </span>
             )}
             {layers.community && (
@@ -1592,7 +1960,14 @@ export function App() {
                       <button
                         type="button"
                         className="btn"
-                        onClick={() =>
+                        disabled={!user}
+                        title={
+                          user
+                            ? 'Reportar un cartel o cambio en esta cuadra'
+                            : 'Iniciá sesión con Google para reportar carteles'
+                        }
+                        onClick={() => {
+                          if (!user) return;
                           setReportDraft({
                             lat: selected.lngLat[1],
                             lng: selected.lngLat[0],
@@ -1600,10 +1975,11 @@ export function App() {
                             altura: p.alt,
                             lado: p.lado,
                             barrio: p.barrio,
-                          })
-                        }
+                          });
+                        }}
                       >
-                        <Flag size={13} /> Reportar cartel
+                        {user ? <Flag size={13} /> : <Lock size={12} />}{' '}
+                        {user ? 'Reportar cartel' : 'Iniciá sesión para reportar'}
                       </button>
                     </div>
 
@@ -1619,7 +1995,7 @@ export function App() {
                         </strong>
                       </div>
                       <div className="kv-row">
-                        <span>Cajones Azules · Carteles IA</span>
+                        <span>Cajones Azules · Carteles calle</span>
                         <strong>
                           {p.caj} · {p.mnp} prohib. / {p.mcic} ciclovía
                         </strong>
@@ -1627,7 +2003,7 @@ export function App() {
                       {p.mcnf === 2 && (
                         <div className="kv-row">
                           <span style={{ color: '#f97316', fontWeight: 600 }}>⚠ Alerta de verificación</span>
-                          <strong style={{ color: '#f97316' }}>Cartel detectado en calle</strong>
+                          <strong style={{ color: '#f97316' }}>Cartel detectado en calle (Mapillary)</strong>
                         </div>
                       )}
                     </div>
@@ -1635,25 +2011,60 @@ export function App() {
                 );
               })()
             ) : selected.type === 'bus' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>Parada de Colectivo (±10 m)</strong>
-                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
-                    <X size={13} />
-                  </button>
-                </div>
-                <div className="badge danger">PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)</div>
-                <div className="kv-row">
-                  <span>Ubicación</span>
-                  <strong>
-                    {selected.props.calle} {selected.props.altura}
-                  </strong>
-                </div>
-                <div className="kv-row">
-                  <span>Líneas</span>
-                  <strong>{selected.props.lineas || 'Sin detalle'}</strong>
-                </div>
-              </div>
+              (() => {
+                const bp = selected.props;
+                const verifKey = bp.verif || 'gcba_2019';
+                const vMeta = BUS_VERIF_META[verifKey] || BUS_VERIF_META.gcba_2019;
+                const mlyYr = Number(bp.mly_yr || 0);
+                const osmYr = Number(bp.osm_yr || 0);
+                const sourcesList: string[] = [];
+                if (bp.src !== 'osm') sourcesList.push('GCBA (08/08/2019)');
+                if (mlyYr > 0) sourcesList.push(`Mapillary (${mlyYr})`);
+                if (osmYr > 0) sourcesList.push(`OSM (${osmYr})`);
+                else if (bp.src === 'osm') sourcesList.push('OSM');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>Parada de Colectivo (±10 m)</strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className="badge danger">PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)</span>
+                      <span className={`badge ${vMeta.badgeClass}`}>{vMeta.label}</span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Ubicación</span>
+                      <strong>
+                        {bp.calle} {bp.altura}
+                      </strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Líneas</span>
+                      <strong>{bp.lineas || 'Sin detalle'}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Corroboración</span>
+                      <strong>{sourcesList.join(' · ') || 'GCBA (08/08/2019)'}</strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      {vMeta.detail}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span>Imágenes callejeras: Mapillary (CC BY-SA 4.0)</span>
+                      <a
+                        href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=19`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                      >
+                        Ver calle <ExternalLink size={11} />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()
             ) : selected.type === 'garage' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1918,6 +2329,7 @@ export function App() {
                       Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
                       activeStartMs,
                     );
+                    playReminderFeedback(appSettings.soundAlerts, appSettings.hapticAlerts);
                     pushToast(
                       `🔔 Vista previa (${fireTxt})`,
                       `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, activeStartMs)}).`,
@@ -1983,7 +2395,7 @@ export function App() {
                     ? `Pago hasta ${fmtArtHM(medWindow.firstOffMs)}`
                     : 'Vigente ahora'
                   : medWindow.crossesIntoActive && medWindow.firstOnMs
-                    ? `⚠ Arranca ${fmtArtHM(medWindow.firstOnMs)}`
+                    ? `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, activeStartMs)}`
                     : 'Gratis en tu estadía'}
               </span>
             </div>
@@ -2039,14 +2451,31 @@ export function App() {
         </aside>
       </div>
 
-      {/* Community Sign Report Modal (lazy-loaded on demand) */}
-      {reportDraft && (
+      {/* Community Sign Report Modal (strictly requires signed-in user) */}
+      {user && reportDraft && (
         <Suspense fallback={null}>
           <ReportModal
             initial={reportDraft}
             submitting={submittingReport}
             onClose={() => setReportDraft(null)}
             onSubmit={handleCreateReport}
+          />
+        </Suspense>
+      )}
+
+      {/* Local Settings & Guide Modal (lazy-loaded on demand) */}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={appSettings}
+            hasGps={Boolean(gpsCenter)}
+            hasSearchAnchor={Boolean(searchAnchor)}
+            isFullscreen={isFullscreen}
+            onChange={updateAppSettings}
+            onImportAll={handleImportPreferences}
+            onToggleFullscreen={handleToggleFullscreen}
+            onNotify={pushToast}
+            onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
       )}

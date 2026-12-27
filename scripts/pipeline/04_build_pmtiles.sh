@@ -51,7 +51,7 @@ tippecanoe \
   -Z14 -z15 \
   --no-feature-limit \
   --no-tile-size-limit \
-  -y calle -y altura -y lineas -y kind -y label -y horario -y cat -y recent -y yr -y dir -y ang \
+  -y calle -y altura -y lineas -y src -y verif -y mly_yr -y osm_yr -y kind -y label -y horario -y cat -y recent -y yr -y dir -y ang \
   -L "paradas_colectivo_zonas:${OUT_DIR}/paradas_colectivo_zonas.geojson" \
   -L "cajones_especiales:${OUT_DIR}/cajones_especiales.geojson" \
   -L "mapillary_signs:${TMP_DIR}/mapillary_signs_recent.geojson"

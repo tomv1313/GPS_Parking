@@ -39,16 +39,22 @@ export function artDateTimeToEpochMs(isoDate: string, timeHHMM: string): number 
 
 const DOW_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
+export function fmtArtDayTag(epochMs: number): string {
+  const p = toArtParts(epochMs);
+  return `${DOW_SHORT[p.dow]} ${p.day}/${String(p.month).padStart(2, '0')}`;
+}
+
 export function fmtArtShort(epochMs: number, referenceMs?: number): string {
   const p = toArtParts(epochMs);
   const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  const dayTag = `${DOW_SHORT[p.dow]} ${p.day}`;
   if (referenceMs !== undefined) {
     const ref = toArtParts(referenceMs);
-    if (p.isoDate === ref.isoDate) return `Hoy ${hm}`;
+    if (p.isoDate === ref.isoDate) return `Hoy ${dayTag} ${hm}`;
     const tomorrow = toArtParts(referenceMs + 86_400_000);
-    if (p.isoDate === tomorrow.isoDate) return `Mañana ${hm}`;
+    if (p.isoDate === tomorrow.isoDate) return `Mañana ${dayTag} ${hm}`;
   }
-  return `${DOW_SHORT[p.dow]} ${hm}`;
+  return `${dayTag}/${String(p.month).padStart(2, '0')} ${hm}`;
 }
 
 export function fmtArtHM(epochMs: number): string {
@@ -275,7 +281,7 @@ export function evaluateVeredaWindow(
         color: '#f97316',
         dashed: true,
         headline: `⚠ LIBRE AHORA · PROHIBIDO DESDE ${fmtArtShort(w.firstOnMs, startMs)}`,
-        detail: `Tu estadía (${stayHours} h) supera la ventana libre: a las ${fmtArtShort(w.firstOnMs, startMs)} pasa a PROHIBIDO (riesgo de grúa).`,
+        detail: `Tu estadía (${stayHours} h) supera la ventana libre: desde ${fmtArtShort(w.firstOnMs, startMs)} pasa a PROHIBIDO (riesgo de grúa).`,
         severity: 'warn',
         nextChangeMs: w.firstOnMs,
         crossesChange: true,

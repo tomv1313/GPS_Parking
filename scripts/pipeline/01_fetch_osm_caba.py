@@ -47,6 +47,7 @@ class CabaOsmExtractor(osmium.SimpleHandler):
                 "id": n.id,
                 "lat": round(lat, 6),
                 "lon": round(lon, 6),
+                "ts": str(n.timestamp)[:10] if n.timestamp else "",
                 "tags": t,
             })
 

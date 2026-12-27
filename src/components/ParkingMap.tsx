@@ -45,6 +45,10 @@ interface ParkingMapProps {
   reports: SignReport[];
   activeSession: ParkingSession | null;
   reportPickMode: boolean;
+  nearbyCenter: { lng: number; lat: number } | null;
+  nearbyRadiusMeters: number | null;
+  colorblindFriendly?: boolean;
+  reducedMotion?: boolean;
   onSelectFeature: (feat: SelectedFeature) => void;
   onPickReportLocation: (info: {
     lng: number;
@@ -69,20 +73,93 @@ const INTERACTIVE_LAYERS = [
   'veredas-dashed',
 ];
 
+const RADIUS_ONLY_LAYERS = [
+  'paradas-zonas-halo',
+  'paradas-zonas-line',
+  'cajones-circle',
+  'garajes-circle',
+  'garajes-label',
+  'ciclovias-line',
+  'metrobus-line',
+  'zonas-tarifadas-fill',
+  'zonas-tarifadas-line',
+];
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function buildGeoCircleRing(lat: number, lng: number, radiusMeters: number, steps = 64): [number, number][] {
+  const latDelta = radiusMeters / 111320;
+  const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const lngDelta = radiusMeters / (111320 * cosLat);
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * 2 * Math.PI;
+    pts.push([lng + lngDelta * Math.cos(theta), lat + latDelta * Math.sin(theta)]);
+  }
+  return pts;
+}
+
+function buildDistanceFilter(
+  center: { lng: number; lat: number } | null,
+  radiusMeters: number | null,
+): maplibregl.ExpressionSpecification | null {
+  if (!center || !radiusMeters || radiusMeters <= 0) return null;
+  return [
+    '<=',
+    ['distance', { type: 'Point', coordinates: [center.lng, center.lat] }],
+    radiusMeters,
+  ] as unknown as maplibregl.ExpressionSpecification;
+}
+
+function composeFilter(
+  base: maplibregl.FilterSpecification | null,
+  distFilter: maplibregl.ExpressionSpecification | null,
+): maplibregl.FilterSpecification | null {
+  if (base && distFilter) return ['all', base, distFilter] as maplibregl.FilterSpecification;
+  return base || (distFilter as maplibregl.FilterSpecification | null) || null;
+}
+
 function computeDynamicColors(
   aveW: RegimeWindowResult,
   medW: RegimeWindowResult,
   cajW: RegimeWindowResult,
+  colorblindFriendly: boolean,
 ) {
-  const aveColor = aveW.nowActive ? '#f59e0b' : aveW.crossesIntoActive ? '#f97316' : '#84cc16';
+  const free24Color = colorblindFriendly ? '#0072b2' : '#10b981';
+  const free45Color = colorblindFriendly ? '#56b4e9' : '#14b8a6';
+  const prohib24Color = colorblindFriendly ? '#d55e00' : '#ef4444';
+  const tempFreeColor = colorblindFriendly ? '#56b4e9' : '#84cc16';
+
+  const aveColor = aveW.nowActive
+    ? colorblindFriendly
+      ? '#e69f00'
+      : '#f59e0b'
+    : aveW.crossesIntoActive
+      ? '#f97316'
+      : tempFreeColor;
   const aveDashed = !aveW.nowActive;
 
-  const medSimpleColor = medW.nowActive ? '#3b82f6' : medW.crossesIntoActive ? '#0ea5e9' : '#84cc16';
-  const medProgColor = medW.nowActive ? '#8b5cf6' : medW.crossesIntoActive ? '#c026d3' : '#84cc16';
+  const medSimpleColor = medW.nowActive ? '#3b82f6' : medW.crossesIntoActive ? '#0ea5e9' : tempFreeColor;
+  const medProgColor = medW.nowActive
+    ? colorblindFriendly
+      ? '#cc79a7'
+      : '#8b5cf6'
+    : medW.crossesIntoActive
+      ? '#c026d3'
+      : tempFreeColor;
   const medDashed = !medW.nowActive;
 
-  const cajAzulColor = cajW.nowActive ? '#4f46e5' : cajW.crossesIntoActive ? '#f97316' : '#84cc16';
-  const cajAzulStroke = cajW.crossesIntoActive ? '#ef4444' : '#ffffff';
+  const cajAzulColor = cajW.nowActive ? '#4f46e5' : cajW.crossesIntoActive ? '#f97316' : tempFreeColor;
+  const cajAzulStroke = cajW.crossesIntoActive ? prohib24Color : '#ffffff';
 
   const zoneFillSimple = medW.nowActive
     ? 'rgba(59, 130, 246, 0.22)'
@@ -98,6 +175,9 @@ function computeDynamicColors(
   const zoneLineProg = medW.nowActive ? '#7c3aed' : medW.crossesIntoActive ? '#a21caf' : '#65a30d';
 
   return {
+    free24Color,
+    free45Color,
+    prohib24Color,
     aveColor,
     aveDashed,
     medSimpleColor,
@@ -122,6 +202,10 @@ export const ParkingMap = memo(function ParkingMap({
   reports,
   activeSession,
   reportPickMode,
+  nearbyCenter,
+  nearbyRadiusMeters,
+  colorblindFriendly = false,
+  reducedMotion = false,
   onSelectFeature,
   onPickReportLocation,
   onMoveEnd,
@@ -143,6 +227,10 @@ export const ParkingMap = memo(function ParkingMap({
     reports,
     activeSession,
     reportPickMode,
+    nearbyCenter,
+    nearbyRadiusMeters,
+    colorblindFriendly,
+    reducedMotion,
     onSelectFeature,
     onPickReportLocation,
     onMoveEnd,
@@ -156,16 +244,69 @@ export const ParkingMap = memo(function ParkingMap({
     reports,
     activeSession,
     reportPickMode,
+    nearbyCenter,
+    nearbyRadiusMeters,
+    colorblindFriendly,
+    reducedMotion,
     onSelectFeature,
     onPickReportLocation,
     onMoveEnd,
     onGpsUpdate,
   };
 
+  function syncNearbyOverlay(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
+    const { nearbyCenter: nc, nearbyRadiusMeters: nr } = propsRef.current;
+    const ringSrc = map.getSource('nearby-radius-src') as maplibregl.GeoJSONSource | undefined;
+    const dotSrc = map.getSource('nearby-center-src') as maplibregl.GeoJSONSource | undefined;
+    if (ringSrc) {
+      ringSrc.setData({
+        type: 'FeatureCollection',
+        features:
+          nc && nr && nr > 0
+            ? [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: buildGeoCircleRing(nc.lat, nc.lng, nr, 64),
+                  },
+                },
+              ]
+            : [],
+      });
+    }
+    if (dotSrc) {
+      dotSrc.setData({
+        type: 'FeatureCollection',
+        features:
+          nc && nr && nr > 0
+            ? [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: { type: 'Point', coordinates: [nc.lng, nc.lat] },
+                },
+              ]
+            : [],
+      });
+    }
+  }
+
   function syncRegimeStyle(map: maplibregl.Map) {
     if (!styleReadyRef.current) return;
-    const { layers: ly, aveWindow: aveW, medWindow: medW, cajWindow: cajW } = propsRef.current;
-    const c = computeDynamicColors(aveW, medW, cajW);
+    const {
+      layers: ly,
+      aveWindow: aveW,
+      medWindow: medW,
+      cajWindow: cajW,
+      nearbyCenter: nc,
+      nearbyRadiusMeters: nr,
+      colorblindFriendly: cb,
+    } = propsRef.current;
+    const c = computeDynamicColors(aveW, medW, cajW, cb);
+    const distFilter = buildDistanceFilter(nc, nr);
 
     const solidRules: number[] = [0, 2, 4];
     const dashedRules: number[] = [];
@@ -177,9 +318,9 @@ export const ParkingMap = memo(function ParkingMap({
     const colorExpr: maplibregl.ExpressionSpecification = [
       'match',
       ['get', 'rule'],
-      0, '#10b981',
-      4, '#14b8a6',
-      2, '#ef4444',
+      0, c.free24Color,
+      4, c.free45Color,
+      2, c.prohib24Color,
       1, c.aveColor,
       3, c.aveColor,
       5, c.medSimpleColor,
@@ -187,21 +328,24 @@ export const ParkingMap = memo(function ParkingMap({
       '#94a3b8',
     ];
 
-    const solidFilter: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
+    const solidBase: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
       ? ['all', ['in', ['get', 'rule'], ['literal', solidRules]], ['==', ['get', 'mcnf'], 2]]
       : ['in', ['get', 'rule'], ['literal', solidRules]];
 
-    const dashedFilter: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
+    const dashedBase: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
       ? ['all', ['in', ['get', 'rule'], ['literal', dashedRules]], ['==', ['get', 'mcnf'], 2]]
       : ['in', ['get', 'rule'], ['literal', dashedRules]];
 
     if (map.getLayer('veredas-solid')) {
-      map.setFilter('veredas-solid', solidFilter);
+      map.setFilter('veredas-solid', composeFilter(solidBase, distFilter));
       map.setPaintProperty('veredas-solid', 'line-color', colorExpr);
     }
     if (map.getLayer('veredas-dashed')) {
-      map.setFilter('veredas-dashed', dashedFilter);
+      map.setFilter('veredas-dashed', composeFilter(dashedBase, distFilter));
       map.setPaintProperty('veredas-dashed', 'line-color', colorExpr);
+    }
+    if (map.getLayer('veredas-alert-casing')) {
+      map.setFilter('veredas-alert-casing', composeFilter(['==', ['get', 'mcnf'], 2], distFilter));
     }
 
     if (map.getLayer('zonas-tarifadas-fill')) {
@@ -243,13 +387,19 @@ export const ParkingMap = memo(function ParkingMap({
     }
 
     if (map.getLayer('mapillary-signs-circle')) {
-      map.setFilter(
-        'mapillary-signs-circle',
-        ly.onlyMapillaryAlerts
-          ? ['all', ['==', ['get', 'recent'], 1], ['in', ['get', 'cat'], ['literal', ['no_parking', 'no_stopping']]]]
-          : ['==', ['get', 'recent'], 1],
-      );
+      const mlyBase: maplibregl.FilterSpecification = ly.onlyMapillaryAlerts
+        ? ['all', ['==', ['get', 'recent'], 1], ['in', ['get', 'cat'], ['literal', ['no_parking', 'no_stopping']]]]
+        : ['==', ['get', 'recent'], 1];
+      map.setFilter('mapillary-signs-circle', composeFilter(mlyBase, distFilter));
     }
+
+    for (const lid of RADIUS_ONLY_LAYERS) {
+      if (map.getLayer(lid)) {
+        map.setFilter(lid, distFilter);
+      }
+    }
+
+    syncNearbyOverlay(map);
   }
 
   function syncLayerVisibility(map: maplibregl.Map, forceAll = false) {
@@ -292,10 +442,14 @@ export const ParkingMap = memo(function ParkingMap({
     if (!styleReadyRef.current) return;
     const repSrc = map.getSource('community-reports') as maplibregl.GeoJSONSource | undefined;
     if (!repSrc) return;
-    const repList = propsRef.current.reports;
+    const { reports: repList, nearbyCenter: nc, nearbyRadiusMeters: nr } = propsRef.current;
+    const visibleReports =
+      nc && nr && nr > 0
+        ? repList.filter((r) => haversineMeters(nc.lat, nc.lng, r.lat, r.lng) <= nr)
+        : repList;
     repSrc.setData({
       type: 'FeatureCollection',
-      features: repList.map((r) => ({
+      features: visibleReports.map((r) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
         properties: {
@@ -433,7 +587,7 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 4. Bus stop 20m curb prohibition bays (yellow halo + crimson core)
+    // 4. Bus stop 20m curb prohibition bays (corroborated post-2019: gold halo; GCBA-2019-only: slate halo)
     map.addLayer({
       id: 'paradas-zonas-halo',
       type: 'line',
@@ -442,7 +596,12 @@ export const ParkingMap = memo(function ParkingMap({
       minzoom: 14,
       layout: { 'line-cap': 'butt' },
       paint: {
-        'line-color': '#fde047',
+        'line-color': [
+          'case',
+          ['==', ['coalesce', ['get', 'verif'], 'gcba_2019'], 'gcba_2019'],
+          '#cbd5e1',
+          '#fde047',
+        ],
         'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5.5, 17, 10],
         'line-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.3, 14.5, 1],
       },
@@ -581,6 +740,38 @@ export const ParkingMap = memo(function ParkingMap({
         'circle-radius': 8,
         'circle-color': '#2563eb',
         'circle-stroke-width': 3,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+
+    // 10. Nearby Distance Filter visual ring + reference anchor dot
+    map.addSource('nearby-radius-src', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'nearby-radius-line',
+      type: 'line',
+      source: 'nearby-radius-src',
+      paint: {
+        'line-color': '#0ea5e9',
+        'line-width': 2.2,
+        'line-dasharray': [5, 4],
+        'line-opacity': 0.8,
+      },
+    });
+    map.addSource('nearby-center-src', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'nearby-center-dot',
+      type: 'circle',
+      source: 'nearby-center-src',
+      paint: {
+        'circle-radius': 5,
+        'circle-color': '#0ea5e9',
+        'circle-stroke-width': 2,
         'circle-stroke-color': '#ffffff',
       },
     });
@@ -731,7 +922,7 @@ export const ParkingMap = memo(function ParkingMap({
 
     mapHandleRef.current = {
       flyTo: (lng: number, lat: number, zoom = 16) => {
-        map.flyTo({ center: [lng, lat], zoom, duration: 750 });
+        map.flyTo({ center: [lng, lat], zoom, duration: propsRef.current.reducedMotion ? 0 : 750 });
       },
     };
 
@@ -756,7 +947,12 @@ export const ParkingMap = memo(function ParkingMap({
     map.setStyle(darkMode ? STYLE_DARK : STYLE_LIGHT);
   }, [darkMode]);
 
-  // 1a. Update regime paint/filters ONLY when regime booleans or alert filter change
+  // 1a. Update regime paint/filters ONLY when regime booleans, alert filter, palette, or nearby radius change
+  const nearbyKey =
+    nearbyCenter && nearbyRadiusMeters && nearbyRadiusMeters > 0
+      ? `${nearbyCenter.lng.toFixed(5)},${nearbyCenter.lat.toFixed(5)},${nearbyRadiusMeters}`
+      : 'off';
+
   const regimeStyleKey = [
     aveWindow.nowActive,
     aveWindow.crossesIntoActive,
@@ -765,6 +961,8 @@ export const ParkingMap = memo(function ParkingMap({
     cajWindow.nowActive,
     cajWindow.crossesIntoActive,
     layers.onlyMapillaryAlerts,
+    colorblindFriendly,
+    nearbyKey,
   ].join('|');
 
   useEffect(() => {
@@ -789,11 +987,11 @@ export const ParkingMap = memo(function ParkingMap({
     if (map) syncLayerVisibility(map, false);
   }, [layerVisKey]);
 
-  // 2. Update community GeoJSON source only when reports list changes
+  // 2. Update community GeoJSON source when reports list or nearby radius filter changes
   useEffect(() => {
     const map = mapRef.current;
     if (map) syncReportsSource(map);
-  }, [reports]);
+  }, [reports, nearbyKey]);
 
   // 3. Update parked car marker only when active session changes
   useEffect(() => {
