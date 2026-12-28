@@ -435,7 +435,10 @@ export function SettingsModal({
                 <strong>Entornos (E / + / ! / X / S / $ / D):</strong> muestra establecimientos educativos (±10 m en horario escolar y aviso de posible dársena <em>Sube y Baja</em>, con halo amarillo si Mapillary detectó cartel), centros de salud (±10 m 24 h), comisarías/bomberos (24 h sin cartel ni detención), pasos ferroviarios a nivel (±50 m a cada lado), bocas de Subte (24 h sin cartel), bancos (Lun–Vie 10–15 h) y embajadas/consulados.
               </div>
               <div>
-                <strong>Centro / Peatonal:</strong> delimita el <strong>Área Ambiental Buenos Aires Centro</strong> (Ley 5.786, Lun–Vie hábiles 11–16 h, requiere permiso REBAC), calles de convivencia/peatonales (24 h sin cartel), carriles exclusivos y puentes/túneles.
+                <strong>Centro / Peatonal:</strong> delimita el <strong>Área Ambiental Buenos Aires Centro</strong> (Ley 5.786, Lun–Vie hábiles 11–16 h; el GCBA mantiene actualmente la libre circulación sin trámite REBAC vigente), calles de convivencia/peatonales (24 h sin cartel), carriles exclusivos y puentes/túneles.
+              </div>
+              <div>
+                <strong>Residentes registrados (CABA):</strong> en la Ciudad no existen cuadras públicas exclusivas para residentes (solo reservas domiciliarias individuales por discapacidad, Cap. 7.3). En la zona tarifada, los residentes empadronados vía MiBA estacionan <strong>gratis en un radio de 300 m</strong> de su domicilio, sin reservar lugar fijo (no residentes pueden estacionar pagando por Blinkay).
               </div>
               <div>
                 <strong>Ferias / Decks (F / G / B):</strong> 184 <strong>Ferias barriales FIAB</strong> resaltadas en rojo/naranja cuando coinciden con tu día o estadía, decks gastronómicos con permiso GCBA otorgado y estaciones Ecobici sobre calzada.

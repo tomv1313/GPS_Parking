@@ -1615,12 +1615,18 @@ export function App() {
           )}
 
           {centroWindow.nowActive ? (
-            <span className="badge danger">
-              Centro REBAC activo (11–16 h)
+            <span
+              className="badge info"
+              title="Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite"
+            >
+              Centro Ley 5.786 (11–16 h · libre circ. vigente)
             </span>
           ) : centroWindow.crossesIntoActive && centroWindow.firstOnMs ? (
-            <span className="badge warn">
-              ⚠ Centro REBAC desde {fmtArtShort(centroWindow.firstOnMs, liveNowMs)}
+            <span
+              className="badge info"
+              title="Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite"
+            >
+              Centro Ley 5.786 desde {fmtArtShort(centroWindow.firstOnMs, liveNowMs)} (libre circ. vigente)
             </span>
           ) : null}
 
@@ -1825,118 +1831,158 @@ export function App() {
           </div>
 
           {/* Floating Dynamic Legend */}
-          <div className="glass-box map-legend">
-            {layers.veredas && layers.onlyMapillaryAlerts && (
-              <span>
-                <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
-              </span>
-            )}
-            {layers.veredas && !layers.onlyMapillaryAlerts && (
-              <>
+          {(layers.veredas ||
+            layers.busZones ||
+            layers.cajones ||
+            layers.entornos ||
+            layers.zonasRestringidas ||
+            layers.extrasUrbanos ||
+            layers.ciclovias ||
+            layers.metrobus ||
+            layers.garages ||
+            layers.mapillary ||
+            appSettings.nearbyEnabled ||
+            layers.community) && (
+            <div className="glass-box map-legend">
+              {layers.veredas && layers.onlyMapillaryAlerts && (
                 <span>
-                  <i
-                    className="swatch"
-                    style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
-                  />{' '}
-                  Libre 24 h
+                  <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
                 </span>
-                {(!aveWindow.nowActive || !medWindow.nowActive) && (
-                  <span>
-                    <i
-                      className="swatch dashed"
-                      style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
-                    />{' '}
-                    Libre temporal
-                  </span>
-                )}
-                {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
-                  <span>
-                    <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
-                    {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
-                  </span>
-                ) : aveWindow.nowActive ? (
+              )}
+              {layers.veredas && !layers.onlyMapillaryAlerts && (
+                <>
                   <span>
                     <i
                       className="swatch"
-                      style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
+                      style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
                     />{' '}
-                    Av. 7–21 h
+                    Libre 24 h
                   </span>
-                ) : null}
-                {medWindow.nowActive ? (
-                  <>
+                  {(!aveWindow.nowActive || !medWindow.nowActive) && (
                     <span>
-                      <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
+                      <i
+                        className="swatch dashed"
+                        style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
+                      />{' '}
+                      Libre temporal
                     </span>
+                  )}
+                  {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
+                    <span>
+                      <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
+                      {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
+                    </span>
+                  ) : aveWindow.nowActive ? (
                     <span>
                       <i
                         className="swatch"
-                        style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
+                        style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
                       />{' '}
-                      Progresiva
+                      Av. 7–21 h
                     </span>
-                  </>
-                ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+                  ) : null}
+                  {medWindow.nowActive ? (
+                    <>
+                      <span>
+                        <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
+                      </span>
+                      <span>
+                        <i
+                          className="swatch"
+                          style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
+                        />{' '}
+                        Progresiva
+                      </span>
+                    </>
+                  ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+                    <span>
+                      <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
+                      {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
+                    </span>
+                  ) : null}
                   <span>
-                    <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
-                    {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
+                    <i
+                      className="swatch"
+                      style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
+                    />{' '}
+                    Prohibido 24 h
                   </span>
-                ) : null}
+                </>
+              )}
+              {layers.busZones && (
+                <span>
+                  <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
+                </span>
+              )}
+              {layers.ciclovias && (
+                <span>
+                  <i className="swatch dashed" style={{ color: '#06b6d4' }} /> Ciclovía
+                </span>
+              )}
+              {layers.metrobus && (
+                <span>
+                  <i className="swatch" style={{ background: '#f43f5e' }} /> Metrobus
+                </span>
+              )}
+              {layers.cajones && (
                 <span>
                   <i
-                    className="swatch"
-                    style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
+                    className="swatch dot"
+                    style={{
+                      background: cajWindow.nowActive
+                        ? '#4f46e5'
+                        : cajWindow.crossesIntoActive
+                          ? '#f97316'
+                          : appSettings.colorblindFriendly
+                            ? '#56b4e9'
+                            : '#84cc16',
+                    }}
                   />{' '}
-                  Prohibido 24 h
+                  Cajón/Taxi
                 </span>
-              </>
-            )}
-            {layers.busZones && (
-              <span>
-                <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
-              </span>
-            )}
-            {layers.entornos && (
-              <span>
-                <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
-              </span>
-            )}
-            {layers.zonasRestringidas && (
-              <span>
-                <i
-                  className="swatch dashed"
-                  style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
-                />{' '}
-                Centro/Peat.
-              </span>
-            )}
-            {layers.extrasUrbanos && (
-              <span>
-                <i className="swatch dot" style={{ background: '#b45309' }} /> Ferias/Decks/Bici
-              </span>
-            )}
-            {layers.garages && (
-              <span>
-                <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
-              </span>
-            )}
-            {layers.mapillary && (
-              <span>
-                <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
-              </span>
-            )}
-            {appSettings.nearbyEnabled && (
-              <span>
-                <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
-                {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
-              </span>
-            )}
-            {layers.community && (
-              <span>
-                <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
-              </span>
-            )}
-          </div>
+              )}
+              {layers.entornos && (
+                <span>
+                  <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
+                </span>
+              )}
+              {layers.zonasRestringidas && (
+                <span>
+                  <i
+                    className="swatch dashed"
+                    style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
+                  />{' '}
+                  Centro/Peat.
+                </span>
+              )}
+              {layers.extrasUrbanos && (
+                <span>
+                  <i className="swatch dot" style={{ background: '#b45309' }} /> Ferias/Decks/Bici
+                </span>
+              )}
+              {layers.garages && (
+                <span>
+                  <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
+                </span>
+              )}
+              {layers.mapillary && (
+                <span>
+                  <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
+                </span>
+              )}
+              {appSettings.nearbyEnabled && (
+                <span>
+                  <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
+                  {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
+                </span>
+              )}
+              {layers.community && (
+                <span>
+                  <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right / Bottom Sheet Side Panel */}
@@ -2189,6 +2235,33 @@ export function App() {
                       )}
                     </div>
 
+                    {isMed && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '7px 10px',
+                          border: '1px solid rgba(59, 130, 246, 0.35)',
+                          background: 'rgba(59, 130, 246, 0.08)',
+                          fontSize: 11,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        <strong>Residentes registrados (radio 300 m):</strong> quienes viven en zona tarifada pueden
+                        empadronar 1 vehículo vía MiBA para estacionar <strong>gratis</strong> en su radio.{' '}
+                        <span style={{ color: 'var(--muted)' }}>
+                          No reserva lugar exclusivo: cualquier conductor puede estacionar acá pagando por Blinkay.
+                        </span>{' '}
+                        <a
+                          href="https://buenosaires.gob.ar/movilidad-e-infraestructura/movilidad/estacionamiento/beneficio-para-residentes"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: 'var(--accent)', fontWeight: 600 }}
+                        >
+                          Ver beneficio GCBA ↗
+                        </a>
+                      </div>
+                    )}
+
                     {selected.contextAlerts && selected.contextAlerts.length > 0 && (
                       <div
                         style={{
@@ -2437,27 +2510,45 @@ export function App() {
                     <X size={13} />
                   </button>
                 </div>
-                <div
-                  className={`badge ${
-                    centroWindow.nowActive ? 'danger' : centroWindow.crossesIntoActive ? 'warn' : 'ok'
-                  }`}
-                >
-                  {centroWindow.nowActive
-                    ? `PROHIBIDO CIRCULAR SIN REBAC${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
-                    : centroWindow.crossesIntoActive && centroWindow.firstOnMs
-                      ? `⚠ RESTRICCIÓN ARRANCA ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
-                      : `✓ LIBRE EN TU VENTANA${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  <span className="badge info">LIBRE CIRCULACIÓN TEMPORAL VIGENTE</span>
+                  <span
+                    className={`badge ${
+                      centroWindow.nowActive ? 'warn' : centroWindow.crossesIntoActive ? 'warn' : 'ok'
+                    }`}
+                  >
+                    {centroWindow.nowActive
+                      ? `Franja Ley 5.786 activa${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
+                      : centroWindow.crossesIntoActive && centroWindow.firstOnMs
+                        ? `Franja Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
+                        : `Fuera de franja 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
+                  </span>
                 </div>
                 <div className="kv-row">
-                  <span>Horario vigente</span>
+                  <span>Horario legal (Ley 5.786)</span>
                   <strong>{selected.props.horario}</strong>
+                </div>
+                <div className="kv-row">
+                  <span>Estado actual GCBA</span>
+                  <strong>Sin restricción de ingreso (REBAC suspendido)</strong>
                 </div>
                 <div className="kv-row">
                   <span>Normativa</span>
                   <strong>{selected.props.ley}</strong>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                  Las calles internas del polígono restringen el ingreso de autos particulares sin permiso REBAC los días hábiles de 11 a 16 h (control por cámaras). Las avenidas pasantes (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siguen habilitadas para circular.
+                  Por Ley 5.786, las calles internas del polígono requieren permiso REBAC de 11 a 16 h (gratuito para{' '}
+                  <strong>residentes con cochera</strong>; no habilita a estacionar en calle). Sin embargo, el GCBA
+                  mantiene actualmente la <strong>libre circulación sin trámite vigente</strong>. Las avenidas pasantes
+                  (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siempre están habilitadas.{' '}
+                  <a
+                    href="https://buenosaires.gob.ar/tramites/permiso-de-ingreso-las-areas-peatonales"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--accent)', fontWeight: 600 }}
+                  >
+                    Ver aviso GCBA ↗
+                  </a>
                 </div>
                 <StreetInspectBar
                   lat={selected.lngLat[1]}
@@ -2910,6 +3001,19 @@ export function App() {
                   iOS
                 </a>
               </div>
+            </div>
+
+            <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 7, paddingTop: 7, borderTop: '1px solid var(--border)', lineHeight: 1.4 }}>
+              <strong>Residentes registrados (MiBA):</strong> estacionan gratis en un radio de 300 m de su domicilio (no
+              reserva lugar fijo; no residentes pagan en Blinkay).{' '}
+              <a
+                href="https://buenosaires.gob.ar/movilidad-e-infraestructura/movilidad/estacionamiento/beneficio-para-residentes"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--accent)', fontWeight: 600 }}
+              >
+                Requisitos GCBA ↗
+              </a>
             </div>
           </div>
         </aside>

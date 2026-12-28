@@ -1277,7 +1277,9 @@ export const ParkingMap = memo(function ParkingMap({
           const clid = ch.layer.id;
           const cp = ch.properties || {};
           if (clid === 'zonas-restringidas-fill') {
-            alertSet.add('Área Ambiental Buenos Aires Centro (Lun–Vie 11–16 h · REBAC)');
+            alertSet.add(
+              'Área Ambiental Centro (Ley 5.786, Lun–Vie 11–16 h · trámite REBAC actualmente suspendido / libre circulación vigente)',
+            );
           } else if (clid === 'pasos-nivel-zonas-line') {
             alertSet.add('Paso ferroviario a nivel cercano (prohibido ±50 m · Art. 7.1.9 b)');
           } else if (clid === 'vias-restringidas-line') {

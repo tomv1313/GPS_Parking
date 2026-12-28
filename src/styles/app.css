@@ -282,15 +282,15 @@ body,
 
 .map-legend {
   position: absolute;
-  bottom: 10px;
+  bottom: 38px;
   left: 10px;
-  right: 320px;
-  max-width: 580px;
-  padding: 6px 10px;
+  right: auto;
+  max-width: min(760px, calc(100% - 20px));
+  padding: 5px 10px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 4px 10px;
   font-size: 11px;
   z-index: 10;
   pointer-events: none;
