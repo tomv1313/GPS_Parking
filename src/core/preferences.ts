@@ -2,7 +2,7 @@
  * Local preference persistence (theme, stay duration, reminder lead minutes, nearby radius filter,
  * accessibility, visible layer chips, offline mode, and last CABA map viewport).
  */
-import { ALL_LAYER_CHIP_KEYS, type LayerChipKey } from '../types/parking';
+import { ALL_LAYER_CHIP_KEYS, type LayerChipKey } from '../types/parking.ts';
 
 export interface MapViewport {
   lng: number;
@@ -25,6 +25,7 @@ export interface StoredPreferences {
   nearbyAnchor?: NearbyAnchorMode;
   // Layer chip customization
   visibleLayerChips?: LayerChipKey[];
+  layerChipsVersion?: number;
   // Accessibility & alerts (adapted from Baquía Radar)
   uiScale?: UiScale;
   highContrast?: boolean;
@@ -37,6 +38,8 @@ export interface StoredPreferences {
 }
 
 const PREFS_KEY = 'baquia_prefs_v1';
+const CURRENT_CHIPS_VERSION = 2;
+const V2_NEW_CHIPS: LayerChipKey[] = ['entornos', 'zonasRestringidas', 'extrasUrbanos'];
 const VALID_CHIP_SET = new Set<LayerChipKey>(ALL_LAYER_CHIP_KEYS);
 const VALID_SCALES = new Set<UiScale>(['normal', 'large', 'xlarge']);
 const VALID_ANCHORS = new Set<NearbyAnchorMode>(['auto', 'gps', 'search', 'center']);
@@ -85,6 +88,7 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
     out.nearbyAnchor = p.nearbyAnchor as NearbyAnchorMode;
   }
 
+  const savedVer = typeof p.layerChipsVersion === 'number' ? p.layerChipsVersion : 1;
   if (Array.isArray(p.visibleLayerChips)) {
     const seen = new Set<LayerChipKey>();
     const chips: LayerChipKey[] = [];
@@ -94,7 +98,16 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
         chips.push(item as LayerChipKey);
       }
     }
-    out.visibleLayerChips = chips;
+    if (savedVer < CURRENT_CHIPS_VERSION) {
+      for (const added of V2_NEW_CHIPS) {
+        if (!seen.has(added)) {
+          seen.add(added);
+          chips.push(added);
+        }
+      }
+    }
+    out.visibleLayerChips = ALL_LAYER_CHIP_KEYS.filter((k) => seen.has(k));
+    out.layerChipsVersion = CURRENT_CHIPS_VERSION;
   }
 
   if (typeof p.uiScale === 'string' && VALID_SCALES.has(p.uiScale as UiScale)) {
@@ -122,7 +135,11 @@ export function loadPreferences(): StoredPreferences {
 export function savePreferencesPatch(patch: Partial<StoredPreferences>): void {
   try {
     const current = loadPreferences();
-    const merged: StoredPreferences = sanitizePreferences({ ...current, ...patch });
+    const withVer =
+      patch.visibleLayerChips !== undefined
+        ? { ...patch, layerChipsVersion: CURRENT_CHIPS_VERSION }
+        : patch;
+    const merged: StoredPreferences = sanitizePreferences({ ...current, ...withVer });
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
   } catch {
     // ignore storage quota or private mode failures

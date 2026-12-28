@@ -44,6 +44,8 @@ import {
   artDateTimeToEpochMs,
   buildHolidayMap,
   calcBlinkayCost,
+  computeFeriaDowStates,
+  evalFeriaWindow,
   evalRegimeWindow,
   evaluateVeredaWindow,
   fmtArtDayTag,
@@ -73,6 +75,7 @@ import {
   CATEGORY_LABELS,
   LAYER_CHIP_LABELS,
   type BarrioIndexItem,
+  type EntornoKind,
   type HolidayItem,
   type LayerVisibility,
   type ParkingSession,
@@ -116,11 +119,64 @@ const DEFAULT_LAYERS: LayerVisibility = {
   busZones: true,
   garages: true,
   cajones: true,
+  entornos: true,
+  zonasRestringidas: true,
+  extrasUrbanos: true,
   mapillary: true,
   ciclovias: true,
   metrobus: true,
   community: false,
   onlyMapillaryAlerts: false,
+};
+
+const ENTORNO_META: Record<
+  EntornoKind,
+  { title: string; law: string; scheduleLabel: string; note: string; noSignRequired?: boolean }
+> = {
+  escuela: {
+    title: 'Establecimiento Educativo (±10 m / Sube y Baja)',
+    law: 'Ley 2.148 Art. 7.1.9 inc. l.2 · Art. 7.1.23 · Ley 6.546',
+    scheduleLabel: 'Días hábiles en horario de clase (ref. 7–19 h)',
+    note: 'Prohibido estacionar ±10 m de la entrada en horas de clase (con cartel/cordón). Más de 200 escuelas cuentan además con dársena "Sube y Baja" más extensa delimitada entre discos.',
+  },
+  salud: {
+    title: 'Hospital / Centro de Salud (±10 m)',
+    law: 'Ley 2.148 Art. 7.1.9 inc. l.1 y l.8',
+    scheduleLabel: 'Todos los días · 24 horas',
+    note: 'Prohibido estacionar ±10 m a cada lado de la entrada y frente a tomas de agua para camiones cisterna.',
+  },
+  emergencia: {
+    title: 'Comisaría / Cuartel de Bomberos',
+    law: 'Ley 2.148 Art. 7.1.9 inc. g · Art. 7.1.7 · Art. 7.1.12',
+    scheduleLabel: '24 horas · Prohibido estacionar Y detenerse',
+    note: 'Rige sin necesidad de cartel vertical e incluye la acera de enfrente cuando la calzada es angosta para maniobrar.',
+    noSignRequired: true,
+  },
+  paso_nivel: {
+    title: 'Paso Ferroviario a Nivel (±50 m)',
+    law: 'Ley 2.148 Art. 7.1.9 inc. b',
+    scheduleLabel: 'Todos los días · 24 horas',
+    note: 'Prohibido estacionar a menos de 50 metros a cada lado de las vías (100 m totales de restricción por cruce).',
+  },
+  subte: {
+    title: 'Boca de Subte',
+    law: 'Ley 2.148 Art. 7.1.9 inc. k · Art. 7.1.12',
+    scheduleLabel: 'Todos los días · 24 horas',
+    note: 'Prohibido estacionar frente a bocas de acceso al subterráneo. No requiere señalización vertical para multar.',
+    noSignRequired: true,
+  },
+  banco: {
+    title: 'Institución Bancaria (±10 m)',
+    law: 'Ley 2.148 Art. 7.1.9 inc. l.5 · Art. 7.1.7',
+    scheduleLabel: 'Días hábiles 10:00–15:00 h (atención al público)',
+    note: 'Durante el horario bancario está prohibido estacionar ±10 m y tampoco se admite la detención (salvo caudales/servicios).',
+  },
+  embajada: {
+    title: 'Embajada / Consulado (Reserva)',
+    law: 'Ley 2.148 Cap. 7.2 Art. 7.2.2 inc. b y 7.2.3',
+    scheduleLabel: 'Días hábiles en horario de atención (ref. 9–17 h)',
+    note: 'Reserva señalizada frente a la entrada principal (o arteria próxima) únicamente durante el horario de funcionamiento.',
+  },
 };
 
 const MLY_LABELS: Record<string, string> = {
@@ -718,6 +774,26 @@ export function App() {
     () => evalRegimeWindow('caj', evalStartMs, stayHours, HOLIDAY_MAP),
     [evalStartMs, stayHours],
   );
+  const centroWindow = useMemo(
+    () => evalRegimeWindow('centro', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
+  );
+  const schoolWindow = useMemo(
+    () => evalRegimeWindow('school', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
+  );
+  const bancoWindow = useMemo(
+    () => evalRegimeWindow('banco', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
+  );
+  const embajadaWindow = useMemo(
+    () => evalRegimeWindow('embajada', evalStartMs, stayHours, HOLIDAY_MAP),
+    [evalStartMs, stayHours],
+  );
+  const feriaDowStates = useMemo(
+    () => computeFeriaDowStates(evalStartMs, stayHours),
+    [evalStartMs, stayHours],
+  );
   const blinkayCost = useMemo(() => calcBlinkayCost(medWindow.activeMins), [medWindow.activeMins]);
 
   const activeSession = useMemo(() => sessions.find((s) => s.active) || null, [sessions]);
@@ -1164,6 +1240,15 @@ export function App() {
       if (k === 'busZones' && layers.busZones && cur.type === 'bus') return null;
       if (k === 'garages' && layers.garages && cur.type === 'garage') return null;
       if (k === 'cajones' && layers.cajones && cur.type === 'cajon') return null;
+      if (k === 'entornos' && layers.entornos && cur.type === 'entorno') return null;
+      if (
+        k === 'zonasRestringidas' &&
+        layers.zonasRestringidas &&
+        (cur.type === 'zona_restringida' || cur.type === 'via_restringida')
+      ) {
+        return null;
+      }
+      if (k === 'extrasUrbanos' && layers.extrasUrbanos && cur.type === 'extra_urbano') return null;
       if (k === 'mapillary' && layers.mapillary && cur.type === 'mapillary') return null;
       if (k === 'community' && layers.community && cur.type === 'report') return null;
       return cur;
@@ -1519,6 +1604,16 @@ export function App() {
             </span>
           )}
 
+          {centroWindow.nowActive ? (
+            <span className="badge danger">
+              Centro REBAC activo (11–16 h)
+            </span>
+          ) : centroWindow.crossesIntoActive && centroWindow.firstOnMs ? (
+            <span className="badge warn">
+              ⚠ Centro REBAC desde {fmtArtShort(centroWindow.firstOnMs, liveNowMs)}
+            </span>
+          ) : null}
+
           {appSettings.offlineMode && (
             <span className="badge warn">
               <WifiOff size={11} /> Sin conexión
@@ -1543,6 +1638,12 @@ export function App() {
             aveWindow={aveWindow}
             medWindow={medWindow}
             cajWindow={cajWindow}
+            centroWindow={centroWindow}
+            schoolWindow={schoolWindow}
+            bancoWindow={bancoWindow}
+            embajadaWindow={embajadaWindow}
+            feriaActiveDows={feriaDowStates.activeNowDows}
+            feriaCrossingDows={feriaDowStates.crossingDows}
             reports={reports}
             activeSession={activeSession}
             reportPickMode={Boolean(user && reportPickMode)}
@@ -1578,6 +1679,36 @@ export function App() {
               {appSettings.visibleLayerChips.includes('cajones') && (
                 <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
                   {LAYER_CHIP_LABELS.cajones}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('entornos') && (
+                <button
+                  type="button"
+                  className={`btn chip ${layers.entornos ? 'on' : ''}`}
+                  onClick={() => toggleLayer('entornos')}
+                  title="Escuelas (±10 m / Sube y Baja), hospitales, comisarías/bomberos, pasos a nivel (±50 m), bocas de Subte, bancos y embajadas"
+                >
+                  {LAYER_CHIP_LABELS.entornos}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('zonasRestringidas') && (
+                <button
+                  type="button"
+                  className={`btn chip ${layers.zonasRestringidas ? 'on' : ''}`}
+                  onClick={() => toggleLayer('zonasRestringidas')}
+                  title="Área Ambiental Buenos Aires Centro (Ley 5.786, Lun–Vie 11–16 h), calles de convivencia/peatonales, carriles exclusivos y puentes/túneles"
+                >
+                  {LAYER_CHIP_LABELS.zonasRestringidas}
+                </button>
+              )}
+              {appSettings.visibleLayerChips.includes('extrasUrbanos') && (
+                <button
+                  type="button"
+                  className={`btn chip ${layers.extrasUrbanos ? 'on' : ''}`}
+                  onClick={() => toggleLayer('extrasUrbanos')}
+                  title="Ferias barriales FIAB (con horario por día), decks gastronómicos otorgados y estaciones Ecobici sobre calzada"
+                >
+                  {LAYER_CHIP_LABELS.extrasUrbanos}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('mapillary') && (
@@ -1755,6 +1886,25 @@ export function App() {
                 <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
               </span>
             )}
+            {layers.entornos && (
+              <span>
+                <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
+              </span>
+            )}
+            {layers.zonasRestringidas && (
+              <span>
+                <i
+                  className="swatch dashed"
+                  style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
+                />{' '}
+                Centro/Peat.
+              </span>
+            )}
+            {layers.extrasUrbanos && (
+              <span>
+                <i className="swatch dot" style={{ background: '#b45309' }} /> Ferias/Decks/Bici
+              </span>
+            )}
             {layers.garages && (
               <span>
                 <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
@@ -1882,8 +2032,9 @@ export function App() {
                 <strong style={{ fontSize: 14 }}>Tocá cualquier cuadra del mapa</strong>
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
                   Hacé zoom (z13+) para ver las <strong>50.407 veredas de CABA</strong> coloreadas según la hora oficial
-                  de Buenos Aires y tu estadía. Podés inspeccionar paradas de colectivo (±10 m), garajes pagos, cajones
-                  azules, carteles detectados y reportes comunitarios.
+                  de Buenos Aires y tu estadía. También podés inspeccionar <strong>entornos</strong> (escuelas/Sube y Baja,
+                  hospitales, comisarías, pasos a nivel ±50 m, subte, bancos, embajadas), <strong>Área Ambiental Centro</strong>,
+                  ferias FIAB, decks, Ecobici, paradas (±10 m), garajes y carteles callejeros.
                 </p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {[
@@ -2007,6 +2158,29 @@ export function App() {
                         </div>
                       )}
                     </div>
+
+                    {selected.contextAlerts && selected.contextAlerts.length > 0 && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '8px 10px',
+                          border: '1px solid rgba(245, 158, 11, 0.5)',
+                          background: 'rgba(245, 158, 11, 0.10)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        <strong style={{ fontSize: 11, color: '#d97706' }}>
+                          ⚠ Restricciones cercanas en esta cuadra/zona
+                        </strong>
+                        {selected.contextAlerts.map((msg) => (
+                          <div key={msg} style={{ fontSize: 11, lineHeight: 1.35 }}>
+                            • {msg}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })()
@@ -2127,6 +2301,243 @@ export function App() {
                   <strong>{selected.props.horario}</strong>
                 </div>
               </div>
+            ) : selected.type === 'entorno' ? (
+              (() => {
+                const ep = selected.props;
+                const meta = ENTORNO_META[ep.kind] || ENTORNO_META.escuela;
+                const win =
+                  ep.sched === 'school'
+                    ? schoolWindow
+                    : ep.sched === 'banco'
+                      ? bancoWindow
+                      : ep.sched === 'embajada'
+                        ? embajadaWindow
+                        : null;
+                let badgeClass = 'danger';
+                let badgeTxt =
+                  ep.sched === '24h_ns'
+                    ? 'PROHIBIDO ESTACIONAR Y DETENERSE 24 h'
+                    : ep.sched === '24h_nc'
+                      ? 'PROHIBIDO 24 h (SIN CARTEL)'
+                      : `PROHIBIDO 24 h (±${ep.rad || 10} m)`;
+                if (win) {
+                  if (win.nowActive) {
+                    badgeClass = 'danger';
+                    badgeTxt =
+                      ep.kind === 'escuela'
+                        ? 'HORARIO ESCOLAR ACTIVO'
+                        : ep.kind === 'banco'
+                          ? 'HORARIO BANCARIO ACTIVO (10–15 h)'
+                          : 'HORARIO DE ATENCIÓN ACTIVO';
+                  } else if (win.crossesIntoActive && win.firstOnMs) {
+                    badgeClass = 'warn';
+                    badgeTxt = `⚠ RESTRICCIÓN ARRANCA ${fmtArtShort(win.firstOnMs, liveNowMs)}`;
+                  } else {
+                    badgeClass = 'temp';
+                    badgeTxt = `⏱ FUERA DE HORARIO${win.nextOnMs ? ` (próx. ${fmtArtShort(win.nextOnMs, liveNowMs)})` : ''}`;
+                  }
+                }
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{ep.nombre}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{meta.title}</div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className={`badge ${badgeClass}`}>{badgeTxt}</span>
+                      {meta.noSignRequired && <span className="badge warn">No requiere cartel</span>}
+                      {ep.kind === 'escuela' && Number(ep.mly) === 1 && (
+                        <span className="badge warn">Cartel prohibido en Mapillary (posible Sube y Baja)</span>
+                      )}
+                    </div>
+                    {ep.dir && (
+                      <div className="kv-row">
+                        <span>Ubicación</span>
+                        <strong>
+                          {ep.dir}
+                          {ep.barrio ? ` · ${ep.barrio}` : ''}
+                        </strong>
+                      </div>
+                    )}
+                    {ep.sub && (
+                      <div className="kv-row">
+                        <span>Detalle</span>
+                        <strong>{ep.sub}</strong>
+                      </div>
+                    )}
+                    <div className="kv-row">
+                      <span>Horario de referencia</span>
+                      <strong>{meta.scheduleLabel}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Normativa</span>
+                      <strong>{meta.law}</strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>{meta.note}</div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span>Verificar señalización en el lugar</span>
+                      <a
+                        href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=19`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                      >
+                        Ver calle (Mapillary) <ExternalLink size={11} />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : selected.type === 'zona_restringida' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong>{selected.props.nombre}</strong>
+                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div
+                  className={`badge ${
+                    centroWindow.nowActive ? 'danger' : centroWindow.crossesIntoActive ? 'warn' : 'ok'
+                  }`}
+                >
+                  {centroWindow.nowActive
+                    ? `PROHIBIDO CIRCULAR SIN REBAC${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
+                    : centroWindow.crossesIntoActive && centroWindow.firstOnMs
+                      ? `⚠ RESTRICCIÓN ARRANCA ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
+                      : `✓ LIBRE EN TU VENTANA${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
+                </div>
+                <div className="kv-row">
+                  <span>Horario vigente</span>
+                  <strong>{selected.props.horario}</strong>
+                </div>
+                <div className="kv-row">
+                  <span>Normativa</span>
+                  <strong>{selected.props.ley}</strong>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                  Las calles internas del polígono restringen el ingreso de autos particulares sin permiso REBAC los días hábiles de 11 a 16 h (control por cámaras). Las avenidas pasantes (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siguen habilitadas para circular.
+                </div>
+              </div>
+            ) : selected.type === 'via_restringida' ? (
+              (() => {
+                const vp = selected.props;
+                const isCarril = vp.kind === 'carril_exclusivo';
+                const badgeClass = isCarril
+                  ? aveWindow.nowActive
+                    ? 'danger'
+                    : aveWindow.crossesIntoActive
+                      ? 'warn'
+                      : 'temp'
+                  : 'danger';
+                const badgeTxt = isCarril
+                  ? aveWindow.nowActive
+                    ? 'CARRIL EXCLUSIVO ACTIVO'
+                    : aveWindow.crossesIntoActive && aveWindow.firstOnMs
+                      ? `⚠ ACTIVO DESDE ${fmtArtShort(aveWindow.firstOnMs, liveNowMs)}`
+                      : '⏱ FUERA DE FRANJA HÁBIL'
+                  : vp.kind === 'puente_tunel'
+                    ? 'PROHIBIDO ESTACIONAR Y DETENERSE 24 h'
+                    : 'PROHIBIDO 24 h AMBAS ACERAS (SIN CARTEL)';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <strong>{vp.nombre}</strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className={`badge ${badgeClass}`}>{badgeTxt}</div>
+                    <div className="kv-row">
+                      <span>Régimen</span>
+                      <strong>{vp.horario}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Normativa</span>
+                      <strong>{vp.ley}</strong>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : selected.type === 'extra_urbano' ? (
+              (() => {
+                const xp = selected.props;
+                const isFeria = xp.kind === 'feria';
+                const fWin = isFeria
+                  ? evalFeriaWindow(
+                      Number(xp.dow ?? -1),
+                      Number(xp.h0 ?? 480),
+                      Number(xp.h1 ?? 840),
+                      evalStartMs,
+                      stayHours,
+                    )
+                  : null;
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{xp.nombre}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {isFeria
+                            ? 'Feria Barrial FIAB (Art. 7.1.9 inc. ñ)'
+                            : xp.kind === 'deck'
+                              ? 'Deck gastronómico en calzada (Res. 1/2026)'
+                              : 'Estación Ecobici sobre calzada'}
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    {isFeria && fWin ? (
+                      <div
+                        className={`badge ${
+                          fWin.nowActive ? 'danger' : fWin.crossesIntoActive ? 'warn' : 'ok'
+                        }`}
+                      >
+                        {fWin.nowActive
+                          ? `FERIA ACTIVA AHORA${fWin.firstOffMs ? ` (hasta ${fmtArtHM(fWin.firstOffMs)})` : ''}`
+                          : fWin.crossesIntoActive && fWin.firstOnMs
+                            ? `⚠ FERIA ARRANCA EN TU ESTADÍA (${fmtArtShort(fWin.firstOnMs, liveNowMs)})`
+                            : `✓ Sin feria en tu ventana (${xp.dia || ''})`}
+                      </div>
+                    ) : (
+                      <div className="badge warn">
+                        {xp.kind === 'deck' ? 'CALZADA OCUPADA POR DECK' : 'DÁRSENA ECOBICI EN CALZADA'}
+                      </div>
+                    )}
+                    {xp.dir && (
+                      <div className="kv-row">
+                        <span>Ubicación</span>
+                        <strong>
+                          {xp.dir}
+                          {xp.barrio ? ` · ${xp.barrio}` : ''}
+                        </strong>
+                      </div>
+                    )}
+                    <div className="kv-row">
+                      <span>Horario / Uso</span>
+                      <strong>{xp.horario}</strong>
+                    </div>
+                    {xp.cap && (
+                      <div className="kv-row">
+                        <span>Capacidad</span>
+                        <strong>{xp.cap}</strong>
+                      </div>
+                    )}
+                    {isFeria && (
+                      <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                        Atención si estacionás la noche anterior: los puestos comienzan a armar temprano el día de feria y el GCBA remueve autos en el sector demarcado.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : selected.type === 'mapillary' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>

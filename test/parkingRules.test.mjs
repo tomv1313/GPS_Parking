@@ -4,6 +4,8 @@ import {
   artDateTimeToEpochMs,
   buildHolidayMap,
   calcBlinkayCost,
+  computeFeriaDowStates,
+  evalFeriaWindow,
   evalRegimeWindow,
   evaluateVeredaWindow,
   fmtArtShort,
@@ -11,6 +13,7 @@ import {
   toArtParts,
 } from '../src/core/parkingRules.ts';
 import { buildParkingReminderIcs } from '../src/core/calendarIcs.ts';
+import { sanitizePreferences } from '../src/core/preferences.ts';
 
 const HOLIDAYS = buildHolidayMap([
   { fecha: '2026-12-25', nombre: 'Navidad', tipo: 'inamovible' },
@@ -89,14 +92,61 @@ test('Friday night -> Saturday morning on avenue is free (no 7-21 prohibition), 
   assert.equal(toArtParts(med.firstOnMs).hour, 8);
 });
 
-test('National holidays (e.g. Dec 25 / Jul 9) exempt avenues and Blinkay all day', () => {
+test('National holidays (e.g. Dec 25 / Jul 9) exempt avenues, Blinkay, Centro REBAC, schools, banks, and embassies', () => {
   const xmasNoon = artDateTimeToEpochMs('2026-12-25', '12:00'); // Fri holiday
-  const ave = evalRegimeWindow('ave', xmasNoon, 4, HOLIDAYS);
-  const med = evalRegimeWindow('med', xmasNoon, 4, HOLIDAYS);
-  assert.equal(ave.nowActive, false);
-  assert.equal(ave.activeMins, 0);
-  assert.equal(med.nowActive, false);
-  assert.equal(med.activeMins, 0);
+  for (const reg of ['ave', 'med', 'centro', 'school', 'banco', 'embajada']) {
+    const w = evalRegimeWindow(reg, xmasNoon, 4, HOLIDAYS);
+    assert.equal(w.nowActive, false, `${reg} must be exempt on holiday`);
+    assert.equal(w.activeMins, 0, `${reg} activeMins must be 0 on holiday`);
+  }
+});
+
+test('Ley 5.786 Centro REBAC (11-16h), Escuelas (7-19h), Bancos (10-15h), Embajadas (9-17h) evaluate weekday windows accurately', () => {
+  const mon1000 = artDateTimeToEpochMs('2026-12-28', '10:00'); // Mon 10:00 ART
+  const centro = evalRegimeWindow('centro', mon1000, 3, HOLIDAYS); // 10:00 -> 13:00 crosses 11:00
+  assert.equal(centro.nowActive, false);
+  assert.equal(centro.crossesIntoActive, true);
+  assert.equal(toArtParts(centro.firstOnMs).hour, 11);
+
+  const school = evalRegimeWindow('school', mon1000, 2, HOLIDAYS);
+  assert.equal(school.nowActive, true);
+
+  const banco = evalRegimeWindow('banco', mon1000, 2, HOLIDAYS);
+  assert.equal(banco.nowActive, true);
+  const mon1530 = artDateTimeToEpochMs('2026-12-28', '15:30');
+  assert.equal(evalRegimeWindow('banco', mon1530, 2, HOLIDAYS).nowActive, false);
+  assert.equal(evalRegimeWindow('embajada', mon1530, 2, HOLIDAYS).nowActive, true);
+});
+
+test('FIAB street fair evaluator warns when parking overnight before fair morning', () => {
+  // Monday 22:00 for 11h (until Tuesday 09:00) where Tuesday fair runs 08:00-14:00 (dow=2)
+  const mon2200 = artDateTimeToEpochMs('2026-12-28', '22:00');
+  const tueFair = evalFeriaWindow(2, 8 * 60, 14 * 60, mon2200, 11);
+  assert.equal(tueFair.nowActive, false);
+  assert.equal(tueFair.crossesIntoActive, true);
+  assert.equal(toArtParts(tueFair.firstOnMs).dow, 2);
+  assert.equal(toArtParts(tueFair.firstOnMs).hour, 8);
+
+  const dowStates = computeFeriaDowStates(mon2200, 11);
+  assert.deepEqual(dowStates.activeNowDows, []);
+  assert.deepEqual(dowStates.crossingDows, [2]);
+});
+
+test('sanitizePreferences migrates v1 visibleLayerChips to include new v2 restriction chips', () => {
+  const migrated = sanitizePreferences({
+    visibleLayerChips: ['veredas', 'busZones', 'garages'],
+  });
+  assert.equal(migrated.layerChipsVersion, 2);
+  assert.ok(migrated.visibleLayerChips.includes('entornos'));
+  assert.ok(migrated.visibleLayerChips.includes('zonasRestringidas'));
+  assert.ok(migrated.visibleLayerChips.includes('extrasUrbanos'));
+
+  // Explicit v2 user hiding entornos must be respected
+  const explicitV2 = sanitizePreferences({
+    layerChipsVersion: 2,
+    visibleLayerChips: ['veredas', 'busZones'],
+  });
+  assert.ok(!explicitV2.visibleLayerChips.includes('entornos'));
 });
 
 test('normalizeStreetForBlinkay formats GCBA names, Spanish accents, and preserves parity', () => {

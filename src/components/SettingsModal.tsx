@@ -432,13 +432,22 @@ export function SettingsModal({
                 Guía rápida de capas y fuentes
               </strong>
               <div>
-                <strong>Carteles calle (antes &ldquo;Carteles IA&rdquo;):</strong> son señales reales de tránsito (&ldquo;E&rdquo; tachada, prohibido detenerse, ciclovía) detectadas automáticamente por visión artificial sobre fotos callejeras de <strong>Mapillary (CC BY-SA 4.0)</strong> desde 2023. Si aparecen en una cuadra que el GCBA marca libre, verás el borde naranja punteado (<em>⚠ Solo alertas</em>).
+                <strong>Entornos (E / + / ! / X / S / $ / D):</strong> muestra establecimientos educativos (±10 m en horario escolar y aviso de posible dársena <em>Sube y Baja</em>, con halo amarillo si Mapillary detectó cartel), centros de salud (±10 m 24 h), comisarías/bomberos (24 h sin cartel ni detención), pasos ferroviarios a nivel (±50 m a cada lado), bocas de Subte (24 h sin cartel), bancos (Lun–Vie 10–15 h) y embajadas/consulados.
               </div>
               <div>
-                <strong>Paradas de colectivo (±10 m):</strong> el dataset oficial del GCBA data del <strong>08/08/2019</strong>. Cada parada ahora indica si fue <strong>corroborada</strong> con señal callejera de Mapillary y/o actualización de OpenStreetMap posteriores a esa fecha, o si figura únicamente en el padrón GCBA 2019.
+                <strong>Centro / Peatonal:</strong> delimita el <strong>Área Ambiental Buenos Aires Centro</strong> (Ley 5.786, Lun–Vie hábiles 11–16 h, requiere permiso REBAC), calles de convivencia/peatonales (24 h sin cartel), carriles exclusivos y puentes/túneles.
               </div>
               <div>
-                <strong>Reportes comunitarios:</strong> para publicar un cartel o novedad necesitás iniciar sesión con Google (medida antispam con límite de 1 reporte por minuto).
+                <strong>Ferias / Decks (F / G / B):</strong> 184 <strong>Ferias barriales FIAB</strong> resaltadas en rojo/naranja cuando coinciden con tu día o estadía, decks gastronómicos con permiso GCBA otorgado y estaciones Ecobici sobre calzada.
+              </div>
+              <div>
+                <strong>Carteles calle (antes &ldquo;Carteles IA&rdquo;):</strong> señales reales detectadas en fotos callejeras de <strong>Mapillary (CC BY-SA 4.0)</strong> desde 2023. Si aparecen en una cuadra que el GCBA marca libre, verás el borde naranja punteado (<em>⚠ Solo alertas</em>).
+              </div>
+              <div>
+                <strong>Paradas de colectivo (±10 m):</strong> el padrón oficial del GCBA es del <strong>08/08/2019</strong>; cada parada indica si fue corroborada con Mapillary y/o OpenStreetMap posteriores.
+              </div>
+              <div>
+                <strong>Recordatorio legal (no mapeable metro a metro):</strong> siempre verificá en el lugar ochavas, sendas peatonales, rampas de discapacidad, garajes particulares (+1 m a cada lado en calles angostas), reservas domiciliarias de discapacidad, contenedores de residuos y obras temporales.
               </div>
             </div>
           </>

@@ -4,7 +4,7 @@ export const BA_TZ = 'America/Argentina/Buenos_Aires';
 // Argentina has been fixed at UTC-3 year-round (no DST) since 2009.
 const ART_OFFSET_MS = -3 * 60 * 60 * 1000;
 
-export type RegimeType = 'ave' | 'med' | 'caj';
+export type RegimeType = 'ave' | 'med' | 'caj' | 'centro' | 'school' | 'banco' | 'embajada';
 
 export interface ArtParts {
   year: number;
@@ -102,10 +102,87 @@ export function isRegimeActiveAt(
   if (regime === 'ave') {
     return kind === 'weekday' && p.minuteOfDay >= 7 * 60 && p.minuteOfDay < 21 * 60;
   }
+  if (regime === 'centro') {
+    // Ley 5.786 Área Ambiental Buenos Aires Centro: días hábiles 11:00–16:00
+    return kind === 'weekday' && p.minuteOfDay >= 11 * 60 && p.minuteOfDay < 16 * 60;
+  }
+  if (regime === 'school') {
+    // Art. 7.1.9 inc. l.2 + Sube y Baja: horario escolar hábil típico 07:00–19:00
+    return kind === 'weekday' && p.minuteOfDay >= 7 * 60 && p.minuteOfDay < 19 * 60;
+  }
+  if (regime === 'banco') {
+    // Art. 7.1.9 inc. l.5: horario bancario CABA días hábiles 10:00–15:00
+    return kind === 'weekday' && p.minuteOfDay >= 10 * 60 && p.minuteOfDay < 15 * 60;
+  }
+  if (regime === 'embajada') {
+    // Cap. 7.2 Art. 7.2.2 b / 7.2.3: horario habitual de atención 09:00–17:00
+    return kind === 'weekday' && p.minuteOfDay >= 9 * 60 && p.minuteOfDay < 17 * 60;
+  }
   // med (Blinkay) and caj (Cajones Azules): Lun-Vie hábiles 8-20, Sábados 8-13, Dom/Feriados gratis/libre
   if (kind === 'weekday') return p.minuteOfDay >= 8 * 60 && p.minuteOfDay < 20 * 60;
   if (kind === 'saturday') return p.minuteOfDay >= 8 * 60 && p.minuteOfDay < 13 * 60;
   return false;
+}
+
+export interface FeriaWindowResult {
+  nowActive: boolean;
+  crossesIntoActive: boolean;
+  firstOnMs: number | null;
+  firstOffMs: number | null;
+}
+
+/** Evaluate whether a weekly FIAB street fair (single weekday dow 0..6, h0..h1 minutes) is active now or starts during the planned stay. */
+export function evalFeriaWindow(
+  dow: number,
+  h0Min: number,
+  h1Min: number,
+  startMs: number,
+  stayHours: number,
+): FeriaWindowResult {
+  if (dow < 0 || dow > 6 || h1Min <= h0Min) {
+    return { nowActive: false, crossesIntoActive: false, firstOnMs: null, firstOffMs: null };
+  }
+  const isAt = (ms: number) => {
+    const p = toArtParts(ms);
+    return p.dow === dow && p.minuteOfDay >= h0Min && p.minuteOfDay < h1Min;
+  };
+  const stepMs = 10 * 60_000;
+  const endMs = startMs + Math.round(stayHours * 60) * 60_000;
+  const nowActive = isAt(startMs);
+  let prev = nowActive;
+  let firstOnMs: number | null = null;
+  let firstOffMs: number | null = null;
+  let t = startMs;
+  while (t < endMs) {
+    const nextB = Math.min(endMs, Math.floor(t / stepMs) * stepMs + stepMs);
+    const active = isAt(t);
+    if (!prev && active && firstOnMs === null) firstOnMs = t;
+    if (prev && !active && firstOffMs === null) firstOffMs = t;
+    prev = active;
+    t = nextB;
+  }
+  return {
+    nowActive,
+    crossesIntoActive: !nowActive && firstOnMs !== null,
+    firstOnMs,
+    firstOffMs,
+  };
+}
+
+/** Compute which FIAB weekdays (0..6) are currently active vs. starting during the stay window (for MapLibre dynamic styling). */
+export function computeFeriaDowStates(
+  startMs: number,
+  stayHours: number,
+): { activeNowDows: number[]; crossingDows: number[] } {
+  const activeNowDows: number[] = [];
+  const crossingDows: number[] = [];
+  for (let d = 0; d <= 6; d++) {
+    // Representative FIAB core hours (8:00–14:00 covers 87% of fairs; map uses broad 08:00–20:00 indicator and exact inspector checks h0..h1)
+    const w = evalFeriaWindow(d, 8 * 60, 14 * 60, startMs, stayHours);
+    if (w.nowActive) activeNowDows.push(d);
+    else if (w.crossesIntoActive) crossingDows.push(d);
+  }
+  return { activeNowDows, crossingDows };
 }
 
 export interface RegimeWindowResult {

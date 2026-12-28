@@ -19,6 +19,9 @@ export interface LayerVisibility {
   busZones: boolean;
   garages: boolean;
   cajones: boolean;
+  entornos: boolean;
+  zonasRestringidas: boolean;
+  extrasUrbanos: boolean;
   mapillary: boolean;
   ciclovias: boolean;
   metrobus: boolean;
@@ -33,6 +36,9 @@ export const ALL_LAYER_CHIP_KEYS: LayerChipKey[] = [
   'busZones',
   'garages',
   'cajones',
+  'entornos',
+  'zonasRestringidas',
+  'extrasUrbanos',
   'mapillary',
   'ciclovias',
   'metrobus',
@@ -45,6 +51,9 @@ export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
   busZones: 'Paradas ±10m',
   garages: 'Garajes (P)',
   cajones: 'Cajones/Taxis',
+  entornos: 'Entornos',
+  zonasRestringidas: 'Centro/Peat.',
+  extrasUrbanos: 'Ferias/Decks',
   mapillary: 'Carteles calle',
   ciclovias: 'Ciclovías',
   metrobus: 'Metrobus',
@@ -204,11 +213,70 @@ export interface ParkingSession {
   active: boolean;
 }
 
+export type EntornoKind =
+  | 'escuela'
+  | 'salud'
+  | 'emergencia'
+  | 'paso_nivel'
+  | 'subte'
+  | 'banco'
+  | 'embajada';
+
+export interface EntornoProps {
+  kind: EntornoKind;
+  nombre: string;
+  dir: string;
+  barrio: string;
+  sub: string;
+  sched: 'school' | '24h' | '24h_ns' | '24h_nc' | 'banco' | 'embajada' | string;
+  rad: number;
+  mly?: number;
+  src?: string;
+}
+
+export interface ZonaRestringidaProps {
+  kind: 'area_ambiental' | string;
+  nombre: string;
+  horario: string;
+  ley: string;
+  sched: string;
+}
+
+export type ViaRestringidaKind = 'convivencia' | 'carril_exclusivo' | 'puente_tunel';
+
+export interface ViaRestringidaProps {
+  kind: ViaRestringidaKind;
+  nombre: string;
+  horario: string;
+  ley: string;
+  sched: string;
+}
+
+export type ExtraUrbanoKind = 'feria' | 'deck' | 'ecobici';
+
+export interface ExtraUrbanoProps {
+  kind: ExtraUrbanoKind;
+  nombre: string;
+  dir: string;
+  barrio: string;
+  dia?: string;
+  dow?: number;
+  h0?: number;
+  h1?: number;
+  horario: string;
+  cap?: string;
+  src?: string;
+}
+
 export type SelectedFeature =
-  | { type: 'vereda'; props: VeredaProps; lngLat: [number, number] }
+  | { type: 'vereda'; props: VeredaProps; lngLat: [number, number]; contextAlerts?: string[] }
   | { type: 'bus'; props: BusZoneProps; lngLat: [number, number] }
   | { type: 'garage'; props: GarageProps; lngLat: [number, number] }
   | { type: 'cajon'; props: CajonProps; lngLat: [number, number] }
+  | { type: 'entorno'; props: EntornoProps; lngLat: [number, number] }
+  | { type: 'zona_restringida'; props: ZonaRestringidaProps; lngLat: [number, number] }
+  | { type: 'via_restringida'; props: ViaRestringidaProps; lngLat: [number, number] }
+  | { type: 'extra_urbano'; props: ExtraUrbanoProps; lngLat: [number, number] }
   | { type: 'mapillary'; props: MapillarySignProps; lngLat: [number, number] }
   | { type: 'report'; report: SignReport; lngLat: [number, number] }
   | null;

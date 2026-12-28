@@ -5,6 +5,8 @@ import { CachedPmtilesSource } from '../core/pmtilesCacheSource';
 import type {
   BusZoneProps,
   CajonProps,
+  EntornoProps,
+  ExtraUrbanoProps,
   GarageProps,
   LayerVisibility,
   MapillarySignProps,
@@ -12,6 +14,8 @@ import type {
   SelectedFeature,
   SignReport,
   VeredaProps,
+  ViaRestringidaProps,
+  ZonaRestringidaProps,
 } from '../types/parking';
 import type { RegimeWindowResult } from '../core/parkingRules';
 import type { MapViewport } from '../core/preferences';
@@ -42,6 +46,12 @@ interface ParkingMapProps {
   aveWindow: RegimeWindowResult;
   medWindow: RegimeWindowResult;
   cajWindow: RegimeWindowResult;
+  centroWindow: RegimeWindowResult;
+  schoolWindow: RegimeWindowResult;
+  bancoWindow: RegimeWindowResult;
+  embajadaWindow: RegimeWindowResult;
+  feriaActiveDows: number[];
+  feriaCrossingDows: number[];
   reports: SignReport[];
   activeSession: ParkingSession | null;
   reportPickMode: boolean;
@@ -65,22 +75,44 @@ interface ParkingMapProps {
 
 const INTERACTIVE_LAYERS = [
   'community-reports-circle',
+  'entornos-circle',
+  'extras-urbanos-circle',
   'mapillary-signs-circle',
   'garajes-circle',
   'cajones-circle',
   'paradas-zonas-line',
+  'pasos-nivel-zonas-line',
   'veredas-solid',
   'veredas-dashed',
+  'vias-restringidas-line',
+  'zonas-restringidas-fill',
+];
+
+const CONTEXT_CHECK_LAYERS = [
+  'entornos-circle',
+  'pasos-nivel-zonas-line',
+  'extras-urbanos-circle',
+  'vias-restringidas-line',
+  'zonas-restringidas-fill',
 ];
 
 const RADIUS_ONLY_LAYERS = [
   'paradas-zonas-halo',
   'paradas-zonas-line',
+  'pasos-nivel-zonas-halo',
+  'pasos-nivel-zonas-line',
   'cajones-circle',
   'garajes-circle',
   'garajes-label',
+  'entornos-circle',
+  'entornos-label',
+  'extras-urbanos-circle',
+  'extras-urbanos-label',
   'ciclovias-line',
   'metrobus-line',
+  'vias-restringidas-line',
+  'zonas-restringidas-fill',
+  'zonas-restringidas-line',
   'zonas-tarifadas-fill',
   'zonas-tarifadas-line',
 ];
@@ -132,6 +164,10 @@ function computeDynamicColors(
   aveW: RegimeWindowResult,
   medW: RegimeWindowResult,
   cajW: RegimeWindowResult,
+  centroW: RegimeWindowResult,
+  schoolW: RegimeWindowResult,
+  bancoW: RegimeWindowResult,
+  embajadaW: RegimeWindowResult,
   colorblindFriendly: boolean,
 ) {
   const free24Color = colorblindFriendly ? '#0072b2' : '#10b981';
@@ -174,6 +210,19 @@ function computeDynamicColors(
   const zoneLineSimple = medW.nowActive ? '#2563eb' : medW.crossesIntoActive ? '#0284c7' : '#65a30d';
   const zoneLineProg = medW.nowActive ? '#7c3aed' : medW.crossesIntoActive ? '#a21caf' : '#65a30d';
 
+  // Ley 5.786 Área Ambiental Buenos Aires Centro (Lun-Vie 11-16h)
+  const centroFill = centroW.nowActive
+    ? 'rgba(225, 29, 72, 0.17)'
+    : centroW.crossesIntoActive
+      ? 'rgba(249, 115, 22, 0.15)'
+      : 'rgba(100, 116, 139, 0.08)';
+  const centroLine = centroW.nowActive ? '#e11d48' : centroW.crossesIntoActive ? '#ea580c' : '#64748b';
+
+  // Entornos dinámicos según horario
+  const schoolColor = schoolW.nowActive ? '#d97706' : schoolW.crossesIntoActive ? '#f97316' : '#64748b';
+  const bancoColor = bancoW.nowActive ? '#7c3aed' : bancoW.crossesIntoActive ? '#f97316' : '#64748b';
+  const embajadaColor = embajadaW.nowActive ? '#0f766e' : embajadaW.crossesIntoActive ? '#f97316' : '#64748b';
+
   return {
     free24Color,
     free45Color,
@@ -189,6 +238,11 @@ function computeDynamicColors(
     zoneFillProg,
     zoneLineSimple,
     zoneLineProg,
+    centroFill,
+    centroLine,
+    schoolColor,
+    bancoColor,
+    embajadaColor,
   };
 }
 
@@ -199,6 +253,12 @@ export const ParkingMap = memo(function ParkingMap({
   aveWindow,
   medWindow,
   cajWindow,
+  centroWindow,
+  schoolWindow,
+  bancoWindow,
+  embajadaWindow,
+  feriaActiveDows,
+  feriaCrossingDows,
   reports,
   activeSession,
   reportPickMode,
@@ -224,6 +284,12 @@ export const ParkingMap = memo(function ParkingMap({
     aveWindow,
     medWindow,
     cajWindow,
+    centroWindow,
+    schoolWindow,
+    bancoWindow,
+    embajadaWindow,
+    feriaActiveDows,
+    feriaCrossingDows,
     reports,
     activeSession,
     reportPickMode,
@@ -241,6 +307,12 @@ export const ParkingMap = memo(function ParkingMap({
     aveWindow,
     medWindow,
     cajWindow,
+    centroWindow,
+    schoolWindow,
+    bancoWindow,
+    embajadaWindow,
+    feriaActiveDows,
+    feriaCrossingDows,
     reports,
     activeSession,
     reportPickMode,
@@ -301,11 +373,17 @@ export const ParkingMap = memo(function ParkingMap({
       aveWindow: aveW,
       medWindow: medW,
       cajWindow: cajW,
+      centroWindow: centroW,
+      schoolWindow: schoolW,
+      bancoWindow: bancoW,
+      embajadaWindow: embajadaW,
+      feriaActiveDows,
+      feriaCrossingDows,
       nearbyCenter: nc,
       nearbyRadiusMeters: nr,
       colorblindFriendly: cb,
     } = propsRef.current;
-    const c = computeDynamicColors(aveW, medW, cajW, cb);
+    const c = computeDynamicColors(aveW, medW, cajW, centroW, schoolW, bancoW, embajadaW, cb);
     const distFilter = buildDistanceFilter(nc, nr);
 
     const solidRules: number[] = [0, 2, 4];
@@ -367,6 +445,29 @@ export const ParkingMap = memo(function ParkingMap({
       ]);
     }
 
+    // Ley 5.786 Área Ambiental Buenos Aires Centro (Lun-Vie 11-16h)
+    if (map.getLayer('zonas-restringidas-fill')) {
+      map.setPaintProperty('zonas-restringidas-fill', 'fill-color', c.centroFill);
+    }
+    if (map.getLayer('zonas-restringidas-line')) {
+      map.setPaintProperty('zonas-restringidas-line', 'line-color', c.centroLine);
+    }
+
+    // Vías restringidas (convivencia 24h, carriles exclusivos con horario ave, puentes/túneles 24h)
+    if (map.getLayer('vias-restringidas-line')) {
+      map.setPaintProperty('vias-restringidas-line', 'line-color', [
+        'match',
+        ['get', 'kind'],
+        'convivencia',
+        '#a855f7',
+        'carril_exclusivo',
+        c.aveColor,
+        'puente_tunel',
+        '#991b1b',
+        '#94a3b8',
+      ]);
+    }
+
     if (map.getLayer('cajones-circle')) {
       map.setPaintProperty('cajones-circle', 'circle-color', [
         'match',
@@ -382,6 +483,68 @@ export const ParkingMap = memo(function ParkingMap({
         ['get', 'kind'],
         'carga_descarga',
         c.cajAzulStroke,
+        '#ffffff',
+      ]);
+    }
+
+    // Entornos sensibles con evaluación horaria (escuelas, bancos, embajadas vs 24h)
+    if (map.getLayer('entornos-circle')) {
+      map.setPaintProperty('entornos-circle', 'circle-color', [
+        'match',
+        ['get', 'kind'],
+        'escuela',
+        c.schoolColor,
+        'salud',
+        '#dc2626',
+        'emergencia',
+        '#1d4ed8',
+        'paso_nivel',
+        '#b91c1c',
+        'subte',
+        '#0284c7',
+        'banco',
+        c.bancoColor,
+        'embajada',
+        c.embajadaColor,
+        '#64748b',
+      ]);
+      map.setPaintProperty('entornos-circle', 'circle-stroke-color', [
+        'case',
+        ['all', ['==', ['get', 'kind'], 'escuela'], ['==', ['get', 'mly'], 1]],
+        '#fde047',
+        ['in', ['get', 'kind'], ['literal', ['emergencia', 'paso_nivel']]],
+        '#fde047',
+        '#ffffff',
+      ]);
+    }
+
+    // Extras urbanos: Ferias FIAB resaltadas dinámicamente si coinciden con tu día/estadía
+    if (map.getLayer('extras-urbanos-circle')) {
+      map.setPaintProperty('extras-urbanos-circle', 'circle-color', [
+        'case',
+        ['==', ['get', 'kind'], 'feria'],
+        [
+          'case',
+          ['in', ['get', 'dow'], ['literal', feriaActiveDows]],
+          '#e11d48',
+          ['in', ['get', 'dow'], ['literal', feriaCrossingDows]],
+          '#f97316',
+          '#64748b',
+        ],
+        ['==', ['get', 'kind'], 'deck'],
+        '#b45309',
+        '#ea580c',
+      ]);
+      map.setPaintProperty('extras-urbanos-circle', 'circle-stroke-color', [
+        'case',
+        [
+          'all',
+          ['==', ['get', 'kind'], 'feria'],
+          ['in', ['get', 'dow'], ['literal', [...feriaActiveDows, ...feriaCrossingDows]]],
+        ],
+        '#fef08a',
+        ['==', ['get', 'kind'], 'ecobici'],
+        '#fef08a',
         '#ffffff',
       ]);
     }
@@ -411,11 +574,20 @@ export const ParkingMap = memo(function ParkingMap({
       ['veredas-alert-casing', ly.veredas],
       ['zonas-tarifadas-fill', ly.veredas],
       ['zonas-tarifadas-line', ly.veredas],
+      ['zonas-restringidas-fill', ly.zonasRestringidas],
+      ['zonas-restringidas-line', ly.zonasRestringidas],
+      ['vias-restringidas-line', ly.zonasRestringidas],
       ['cajones-circle', ly.cajones],
       ['ciclovias-line', ly.ciclovias],
       ['metrobus-line', ly.metrobus],
       ['paradas-zonas-halo', ly.busZones],
       ['paradas-zonas-line', ly.busZones],
+      ['pasos-nivel-zonas-halo', ly.entornos],
+      ['pasos-nivel-zonas-line', ly.entornos],
+      ['entornos-circle', ly.entornos],
+      ['entornos-label', ly.entornos],
+      ['extras-urbanos-circle', ly.extrasUrbanos],
+      ['extras-urbanos-label', ly.extrasUrbanos],
       ['garajes-circle', ly.garages],
       ['garajes-label', ly.garages],
       ['mapillary-signs-circle', ly.mapillary],
@@ -517,7 +689,33 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 2. Metrobus & Ciclovías
+    // 1b. Ley 5.786 Área Ambiental Buenos Aires Centro (Microcentro / Tribunales)
+    map.addLayer({
+      id: 'zonas-restringidas-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'zonas_restringidas',
+      minzoom: 10.5,
+      paint: {
+        'fill-color': 'rgba(225, 29, 72, 0.14)',
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10.5, 0.9, 15.5, 0.65],
+      },
+    });
+    map.addLayer({
+      id: 'zonas-restringidas-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'zonas_restringidas',
+      minzoom: 10.5,
+      paint: {
+        'line-color': '#e11d48',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.8, 15, 3],
+        'line-dasharray': [4, 2.5],
+        'line-opacity': 0.88,
+      },
+    });
+
+    // 2. Metrobus, Ciclovías & Vías Restringidas (Convivencia, Carriles Exclusivos, Puentes/Túneles)
     map.addLayer({
       id: 'metrobus-line',
       type: 'line',
@@ -539,6 +737,19 @@ export const ParkingMap = memo(function ParkingMap({
         'line-opacity': 0.55,
         'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.4, 16, 5],
         'line-dasharray': [2, 1.5],
+      },
+    });
+    map.addLayer({
+      id: 'vias-restringidas-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'vias_restringidas',
+      minzoom: 13,
+      paint: {
+        'line-color': '#a855f7',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 16, 5.5],
+        'line-dasharray': [3, 1.8],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.35, 13.7, 0.85],
       },
     });
 
@@ -620,6 +831,35 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
+    // 4b. Pasos ferroviarios a nivel ±50m curb prohibition zones (Art. 7.1.9 b)
+    map.addLayer({
+      id: 'pasos-nivel-zonas-halo',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'pasos_nivel_zonas',
+      minzoom: 13.5,
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#facc15',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 5.5, 17, 10.5],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.35, 14.2, 0.95],
+      },
+    });
+    map.addLayer({
+      id: 'pasos-nivel-zonas-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'pasos_nivel_zonas',
+      minzoom: 13.5,
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#b91c1c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 3, 17, 6],
+        'line-dasharray': [2, 1.5],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0.35, 14.2, 1],
+      },
+    });
+
     // 5. Cajones especiales (Carga y Descarga / Taxis / Motos)
     map.addLayer({
       id: 'cajones-circle',
@@ -673,6 +913,92 @@ export const ParkingMap = memo(function ParkingMap({
       paint: {
         'text-color': '#ffffff',
         'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
+      },
+    });
+
+    // 6b. Entornos sensibles (Escuelas/Sube y Baja, Salud, Comisarías/Bomberos, Pasos nivel, Subte, Bancos, Embajadas)
+    map.addLayer({
+      id: 'entornos-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'entornos_restriccion',
+      minzoom: 14.3,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.3, 4.5, 16.5, 8.5],
+        'circle-color': '#d97706',
+        'circle-stroke-width': 1.6,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.3, 0.3, 14.8, 0.96],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 14.3, 0.3, 14.8, 0.98],
+      },
+    });
+    map.addLayer({
+      id: 'entornos-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'entornos_restriccion',
+      minzoom: 15.2,
+      layout: {
+        'text-field': [
+          'match',
+          ['get', 'kind'],
+          'escuela', 'E',
+          'salud', '+',
+          'emergencia', '!',
+          'paso_nivel', 'X',
+          'subte', 'S',
+          'banco', '$',
+          'embajada', 'D',
+          '•',
+        ],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 9.5,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+        'text-opacity': ['interpolate', ['linear'], ['zoom'], 15.2, 0.35, 15.6, 1],
+      },
+    });
+
+    // 6c. Extras urbanos (Ferias barriales FIAB, Decks gastronómicos, Ecobici en calzada)
+    map.addLayer({
+      id: 'extras-urbanos-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'extras_urbanos',
+      minzoom: 14.3,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.3, 4.5, 16.5, 8],
+        'circle-color': '#b45309',
+        'circle-stroke-width': 1.6,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.3, 0.3, 14.8, 0.96],
+        'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 14.3, 0.3, 14.8, 0.98],
+      },
+    });
+    map.addLayer({
+      id: 'extras-urbanos-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'extras_urbanos',
+      minzoom: 15.2,
+      layout: {
+        'text-field': [
+          'match',
+          ['get', 'kind'],
+          'feria', 'F',
+          'deck', 'G',
+          'ecobici', 'B',
+          '•',
+        ],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 9.5,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+        'text-opacity': ['interpolate', ['linear'], ['zoom'], 15.2, 0.35, 15.6, 1],
       },
     });
 
@@ -848,6 +1174,7 @@ export const ParkingMap = memo(function ParkingMap({
       typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
     if (hasFinePointer) {
       for (const lid of INTERACTIVE_LAYERS) {
+        if (lid === 'zonas-restringidas-fill') continue;
         map.on('mouseenter', lid, () => {
           hoverCountRef.current += 1;
           if (!propsRef.current.reportPickMode) {
@@ -907,6 +1234,26 @@ export const ParkingMap = memo(function ParkingMap({
         const rid = String(top.properties?.id || '');
         const found = repList.find((r) => r.id === rid);
         if (found) selCb({ type: 'report', report: found, lngLat: [found.lng, found.lat] });
+      } else if (lid === 'entornos-circle') {
+        selCb({ type: 'entorno', props: top.properties as unknown as EntornoProps, lngLat });
+      } else if (lid === 'pasos-nivel-zonas-line') {
+        const p = top.properties || {};
+        selCb({
+          type: 'entorno',
+          props: {
+            kind: 'paso_nivel',
+            nombre: String(p.nombre || 'Paso ferroviario a nivel'),
+            dir: String(p.calle || ''),
+            barrio: String(p.barrio || ''),
+            sub: 'Prohibido ±50 m a cada lado (100 m totales · Art. 7.1.9 b)',
+            sched: '24h',
+            rad: 50,
+            src: 'osm_rail',
+          },
+          lngLat,
+        });
+      } else if (lid === 'extras-urbanos-circle') {
+        selCb({ type: 'extra_urbano', props: top.properties as unknown as ExtraUrbanoProps, lngLat });
       } else if (lid === 'mapillary-signs-circle') {
         selCb({ type: 'mapillary', props: top.properties as unknown as MapillarySignProps, lngLat });
       } else if (lid === 'garajes-circle') {
@@ -916,7 +1263,54 @@ export const ParkingMap = memo(function ParkingMap({
       } else if (lid === 'paradas-zonas-line') {
         selCb({ type: 'bus', props: top.properties as unknown as BusZoneProps, lngLat });
       } else if (lid === 'veredas-solid' || lid === 'veredas-dashed') {
-        selCb({ type: 'vereda', props: top.properties as unknown as VeredaProps, lngLat });
+        // Collect contextual nearby restriction warnings from active rendered layers (0 extra bytes in PMTiles)
+        const ctxLayers = CONTEXT_CHECK_LAYERS.filter((l) => map.getLayer(l));
+        const ctxBox: [maplibregl.PointLike, maplibregl.PointLike] = [
+          [e.point.x - 24, e.point.y - 24],
+          [e.point.x + 24, e.point.y + 24],
+        ];
+        const ctxHits = ctxLayers.length ? map.queryRenderedFeatures(ctxBox, { layers: ctxLayers }) : [];
+        const alertSet = new Set<string>();
+        for (const ch of ctxHits) {
+          const clid = ch.layer.id;
+          const cp = ch.properties || {};
+          if (clid === 'zonas-restringidas-fill') {
+            alertSet.add('Área Ambiental Buenos Aires Centro (Lun–Vie 11–16 h · REBAC)');
+          } else if (clid === 'pasos-nivel-zonas-line') {
+            alertSet.add('Paso ferroviario a nivel cercano (prohibido ±50 m · Art. 7.1.9 b)');
+          } else if (clid === 'vias-restringidas-line') {
+            if (cp.kind === 'convivencia') alertSet.add('Calle de convivencia / peatonal (prohibido 24 h sin cartel)');
+            else if (cp.kind === 'carril_exclusivo') alertSet.add(`${String(cp.nombre || 'Carril exclusivo')} (Art. 7.1.9 n)`);
+            else if (cp.kind === 'puente_tunel') alertSet.add('Puente / túnel / bajo nivel (prohibido 24 h sin cartel)');
+          } else if (clid === 'entornos-circle') {
+            if (cp.kind === 'escuela') {
+              alertSet.add(
+                Number(cp.mly) === 1
+                  ? 'Escuela cercana con cartel detectado (posible Sube y Baja / ±10 m escolar)'
+                  : 'Escuela cercana (±10 m en horario escolar · verificá Sube y Baja)',
+              );
+            } else if (cp.kind === 'salud') alertSet.add('Centro de salud cercano (±10 m 24 h · Art. 7.1.9 l.1)');
+            else if (cp.kind === 'emergencia') alertSet.add('Comisaría/Bomberos cercano (prohib. estac. y det. 24 h sin cartel)');
+            else if (cp.kind === 'subte') alertSet.add('Boca de Subte cercana (prohibido frente a boca 24 h sin cartel)');
+            else if (cp.kind === 'banco') alertSet.add('Banco cercano (±10 m Lun–Vie 10–15 h · sin detención)');
+            else if (cp.kind === 'embajada') alertSet.add('Embajada/Consulado cercano (reserva en horario de atención)');
+          } else if (clid === 'extras-urbanos-circle') {
+            if (cp.kind === 'feria') alertSet.add(`Feria Barrial FIAB cercana (${String(cp.horario || cp.dia || '')})`);
+            else if (cp.kind === 'deck') alertSet.add('Deck gastronómico otorgado en esta cuadra');
+            else if (cp.kind === 'ecobici') alertSet.add('Estación Ecobici sobre calzada en esta cuadra');
+          }
+          if (alertSet.size >= 4) break;
+        }
+        selCb({
+          type: 'vereda',
+          props: top.properties as unknown as VeredaProps,
+          lngLat,
+          contextAlerts: alertSet.size ? Array.from(alertSet) : undefined,
+        });
+      } else if (lid === 'vias-restringidas-line') {
+        selCb({ type: 'via_restringida', props: top.properties as unknown as ViaRestringidaProps, lngLat });
+      } else if (lid === 'zonas-restringidas-fill') {
+        selCb({ type: 'zona_restringida', props: top.properties as unknown as ZonaRestringidaProps, lngLat });
       }
     });
 
@@ -960,6 +1354,16 @@ export const ParkingMap = memo(function ParkingMap({
     medWindow.crossesIntoActive,
     cajWindow.nowActive,
     cajWindow.crossesIntoActive,
+    centroWindow.nowActive,
+    centroWindow.crossesIntoActive,
+    schoolWindow.nowActive,
+    schoolWindow.crossesIntoActive,
+    bancoWindow.nowActive,
+    bancoWindow.crossesIntoActive,
+    embajadaWindow.nowActive,
+    embajadaWindow.crossesIntoActive,
+    feriaActiveDows.join(','),
+    feriaCrossingDows.join(','),
     layers.onlyMapillaryAlerts,
     colorblindFriendly,
     nearbyKey,
@@ -976,6 +1380,9 @@ export const ParkingMap = memo(function ParkingMap({
     layers.busZones,
     layers.garages,
     layers.cajones,
+    layers.entornos,
+    layers.zonasRestringidas,
+    layers.extrasUrbanos,
     layers.mapillary,
     layers.ciclovias,
     layers.metrobus,

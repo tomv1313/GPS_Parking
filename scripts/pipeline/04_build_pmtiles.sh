@@ -8,7 +8,7 @@ PMTILES_OUT="${OUT_DIR}/caba_estacionamiento.pmtiles"
 rm -rf "${TMP_DIR}"
 mkdir -p "${TMP_DIR}"
 
-echo "=== [1/4] Overview layers (z10-z15): zonas_tarifadas, metrobus, ciclovias (pruned unused barrios) ==="
+echo "=== [1/4] Overview layers (z10-z15): zonas_tarifadas, zonas_restringidas, metrobus, ciclovias ==="
 tippecanoe \
   -o "${TMP_DIR}/overview.pmtiles" \
   --force \
@@ -16,12 +16,13 @@ tippecanoe \
   --no-feature-limit \
   --no-tile-size-limit \
   --detect-shared-borders \
-  -y tarifa \
+  -y tarifa -y kind -y nombre -y horario -y ley -y sched \
   -L "zonas_tarifadas:${OUT_DIR}/zonas_tarifadas.geojson" \
+  -L "zonas_restringidas:${OUT_DIR}/zonas_restringidas.geojson" \
   -L "metrobus:${OUT_DIR}/metrobus.geojson" \
   -L "ciclovias:${OUT_DIR}/ciclovias.geojson"
 
-echo "=== [2/4] Street-level layers (z13-z15): veredas + garajes (strict -y attribute allowlist) ==="
+echo "=== [2/4] Street-level layers (z13-z15): veredas, garajes, vias_restringidas, pasos_nivel_zonas ==="
 tippecanoe \
   -o "${TMP_DIR}/streets.pmtiles" \
   --force \
@@ -31,10 +32,13 @@ tippecanoe \
   --simplification=2 \
   -y calle -y alt -y lado -y barrio -y rule -y tar -y bus -y caj -y mnp -y mcic -y mcnf \
   -y nombre -y dir -y tipo -y horas \
+  -y kind -y horario -y ley -y sched \
   -L "veredas:${OUT_DIR}/veredas.geojson" \
-  -L "garajes:${OUT_DIR}/garajes.geojson"
+  -L "garajes:${OUT_DIR}/garajes.geojson" \
+  -L "vias_restringidas:${OUT_DIR}/vias_restringidas.geojson" \
+  -L "pasos_nivel_zonas:${OUT_DIR}/pasos_nivel_zonas.geojson"
 
-echo "=== [3/4] Curb-detail layers (z14-z15): paradas_colectivo_zonas, cajones, recent mapillary_signs ==="
+echo "=== [3/4] Curb-detail layers (z14-z15): paradas, cajones, mapillary, entornos, extras_urbanos ==="
 # Pre-filter mapillary_signs to recent == 1 (older signs are never rendered by the client)
 python3 - "${OUT_DIR}/mapillary_signs.geojson" "${TMP_DIR}/mapillary_signs_recent.geojson" << 'PY'
 import json, sys
@@ -52,17 +56,20 @@ tippecanoe \
   --no-feature-limit \
   --no-tile-size-limit \
   -y calle -y altura -y lineas -y src -y verif -y mly_yr -y osm_yr -y kind -y label -y horario -y cat -y recent -y yr -y dir -y ang \
+  -y nombre -y barrio -y sub -y sched -y rad -y mly -y dia -y dow -y h0 -y h1 -y cap \
   -L "paradas_colectivo_zonas:${OUT_DIR}/paradas_colectivo_zonas.geojson" \
   -L "cajones_especiales:${OUT_DIR}/cajones_especiales.geojson" \
-  -L "mapillary_signs:${TMP_DIR}/mapillary_signs_recent.geojson"
+  -L "mapillary_signs:${TMP_DIR}/mapillary_signs_recent.geojson" \
+  -L "entornos_restriccion:${OUT_DIR}/entornos_restriccion.geojson" \
+  -L "extras_urbanos:${OUT_DIR}/extras_urbanos.geojson"
 
-echo "=== [4/4] Joining 8 active vector layers into compact PMTiles archive ==="
+echo "=== [4/4] Joining 13 active vector layers into compact PMTiles archive ==="
 tile-join \
   -o "${PMTILES_OUT}" \
   --force \
   --no-tile-size-limit \
   --name="CABA Estacionamiento Permitido" \
-  --description="Mapa unificado de estacionamiento en CABA: GCBA Ley 6594 + Estacionamiento Medido Feb-25 + Ciclovias/Paradas Dic-26 + Garajes + OSM + Mapillary v4" \
+  --description="Mapa unificado de estacionamiento en CABA: GCBA Ley 6594 + Estacionamiento Medido Feb-25 + Ciclovias/Paradas + Entornos (Escuelas/Sube y Baja, Salud, Comisarias, Pasos a Nivel, Subte, Bancos, Embajadas) + Area Ambiental Centro Ley 5786 + Ferias/Decks/Ecobici + OSM + Mapillary v4" \
   --attribution="GCBA Datos Abiertos, OpenStreetMap, Mapillary" \
   "${TMP_DIR}/overview.pmtiles" \
   "${TMP_DIR}/streets.pmtiles" \

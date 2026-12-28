@@ -284,8 +284,8 @@ body,
   position: absolute;
   bottom: 10px;
   left: 10px;
-  right: 210px;
-  max-width: 680px;
+  right: 320px;
+  max-width: 580px;
   padding: 6px 10px;
   display: flex;
   flex-wrap: wrap;

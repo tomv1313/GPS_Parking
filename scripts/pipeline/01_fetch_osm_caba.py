@@ -27,11 +27,28 @@ def in_caba(lon: float, lat: float) -> bool:
     return WEST <= lon <= EAST and SOUTH <= lat <= NORTH
 
 
+EXTRA_AMENITIES = {
+    "school",
+    "kindergarten",
+    "college",
+    "university",
+    "hospital",
+    "clinic",
+    "police",
+    "fire_station",
+    "bank",
+}
+
+
 class CabaOsmExtractor(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
         self.parking_ways = []
         self.pois_signs = []
+        self.level_crossings = []
+        self.living_ped_ways = []
+        self.bus_lane_ways = []
+        self.extra_pois = []
 
     def node(self, n):
         if not n.location.valid() or not n.tags:
@@ -41,7 +58,8 @@ class CabaOsmExtractor(osmium.SimpleHandler):
             return
         t = dict(n.tags)
         ts = t.get("traffic_sign", "")
-        if (ts and SIGN_RE.search(ts)) or t.get("amenity") == "parking" or t.get("highway") == "bus_stop":
+        am = t.get("amenity", "")
+        if (ts and SIGN_RE.search(ts)) or am == "parking" or t.get("highway") == "bus_stop":
             self.pois_signs.append({
                 "type": "node",
                 "id": n.id,
@@ -50,14 +68,39 @@ class CabaOsmExtractor(osmium.SimpleHandler):
                 "ts": str(n.timestamp)[:10] if n.timestamp else "",
                 "tags": t,
             })
+        if t.get("railway") == "level_crossing":
+            self.level_crossings.append({
+                "id": n.id,
+                "lat": round(lat, 6),
+                "lon": round(lon, 6),
+                "name": t.get("name", ""),
+            })
+        if am in EXTRA_AMENITIES or t.get("office") == "diplomatic":
+            self.extra_pois.append({
+                "id": f"n{n.id}",
+                "lat": round(lat, 6),
+                "lon": round(lon, 6),
+                "kind": "diplomatic" if t.get("office") == "diplomatic" else am,
+                "name": t.get("name", ""),
+                "addr": f"{t.get('addr:street', '')} {t.get('addr:housenumber', '')}".strip(),
+            })
 
     def way(self, w):
         if not w.tags:
             return
         t = dict(w.tags)
         has_pk_lane = any(k in t for k in PARKING_KEYS)
-        is_parking_poly = t.get("amenity") == "parking"
-        if not has_pk_lane and not is_parking_poly:
+        am = t.get("amenity", "")
+        is_parking_poly = am == "parking"
+        hw = t.get("highway", "")
+        is_living_ped = hw in ("living_street", "pedestrian")
+        is_bus_lane = bool(hw) and (
+            any("bus" in k and "lane" in k for k in t)
+            or any("designated" in str(v) and "bus" in k for k, v in t.items())
+        )
+        is_extra_poi = (am in EXTRA_AMENITIES) or (t.get("office") == "diplomatic")
+
+        if not (has_pk_lane or is_parking_poly or is_living_ped or is_bus_lane or is_extra_poi):
             return
         coords = []
         for nd in w.nodes:
@@ -65,9 +108,9 @@ class CabaOsmExtractor(osmium.SimpleHandler):
                 coords.append((nd.location.lon, nd.location.lat))
         if not coords:
             return
-        # Check if any node inside CABA bbox
         if not any(in_caba(lon, lat) for lon, lat in coords):
             return
+
         if has_pk_lane and len(coords) >= 2:
             self.parking_ways.append({
                 "type": "way",
@@ -75,16 +118,42 @@ class CabaOsmExtractor(osmium.SimpleHandler):
                 "tags": t,
                 "geometry": [{"lon": round(lon, 6), "lat": round(lat, 6)} for lon, lat in coords],
             })
-        if is_parking_poly:
+        if is_living_ped and len(coords) >= 2 and not (len(coords) >= 4 and coords[0] == coords[-1] and t.get("area") == "yes"):
+            self.living_ped_ways.append({
+                "id": w.id,
+                "highway": hw,
+                "name": t.get("name", ""),
+                "coords": [[round(lon, 5), round(lat, 5)] for lon, lat in coords],
+            })
+        if is_bus_lane and len(coords) >= 2:
+            nm = t.get("name", "")
+            # Exclude Metrobus ways (already rendered in dedicated Metrobus layer)
+            if "metrob" not in nm.lower():
+                self.bus_lane_ways.append({
+                    "id": w.id,
+                    "name": nm,
+                    "coords": [[round(lon, 5), round(lat, 5)] for lon, lat in coords],
+                })
+        if is_parking_poly or is_extra_poi:
             clon = sum(c[0] for c in coords) / len(coords)
             clat = sum(c[1] for c in coords) / len(coords)
             if in_caba(clon, clat):
-                self.pois_signs.append({
-                    "type": "way",
-                    "id": w.id,
-                    "center": {"lat": round(clat, 6), "lon": round(clon, 6)},
-                    "tags": t,
-                })
+                if is_parking_poly:
+                    self.pois_signs.append({
+                        "type": "way",
+                        "id": w.id,
+                        "center": {"lat": round(clat, 6), "lon": round(clon, 6)},
+                        "tags": t,
+                    })
+                if is_extra_poi:
+                    self.extra_pois.append({
+                        "id": f"w{w.id}",
+                        "lat": round(clat, 6),
+                        "lon": round(clon, 6),
+                        "kind": "diplomatic" if t.get("office") == "diplomatic" else am,
+                        "name": t.get("name", ""),
+                        "addr": f"{t.get('addr:street', '')} {t.get('addr:housenumber', '')}".strip(),
+                    })
 
 
 def main():
@@ -106,16 +175,32 @@ def main():
     with open(p2, "w", encoding="utf-8") as f:
         json.dump({"elements": handler.pois_signs}, f, ensure_ascii=False)
 
+    p3 = os.path.join(RAW_DIR, "osm_caba_extra_zones.json")
+    with open(p3, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "level_crossings": handler.level_crossings,
+                "living_ped_ways": handler.living_ped_ways,
+                "bus_lane_ways": handler.bus_lane_ways,
+                "extra_pois": handler.extra_pois,
+            },
+            f,
+            ensure_ascii=False,
+        )
+
     n_signs = sum(1 for e in handler.pois_signs if "traffic_sign" in e["tags"])
     n_gar = sum(1 for e in handler.pois_signs if e["tags"].get("amenity") == "parking")
     n_bus = sum(1 for e in handler.pois_signs if e["tags"].get("highway") == "bus_stop")
 
     print(
         f"DONE in {time.time()-t0:.1f}s | parking_ways={len(handler.parking_ways)} ({os.path.getsize(p1)/1024/1024:.2f} MB) "
-        f"| pois_signs={len(handler.pois_signs)} (signs={n_signs}, parking={n_gar}, bus_stops={n_bus})",
+        f"| pois_signs={len(handler.pois_signs)} (signs={n_signs}, parking={n_gar}, bus_stops={n_bus}) "
+        f"| extra: crossings={len(handler.level_crossings)}, living_ped={len(handler.living_ped_ways)}, "
+        f"bus_lanes={len(handler.bus_lane_ways)}, pois={len(handler.extra_pois)}",
         flush=True,
     )
 
 
 if __name__ == "__main__":
     main()
+
