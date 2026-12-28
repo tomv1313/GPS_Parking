@@ -30,7 +30,7 @@ tippecanoe \
   --no-feature-limit \
   --no-tile-size-limit \
   --simplification=2 \
-  -y calle -y alt -y lado -y barrio -y rule -y tar -y bus -y caj -y mnp -y mcic -y mcnf \
+  -y calle -y alt -y lado -y barrio -y rule -y tar -y bus -y caj -y mnp -y mcic -y mcnf -y conv \
   -y nombre -y dir -y tipo -y horas \
   -y kind -y horario -y ley -y sched \
   -L "veredas:${OUT_DIR}/veredas.geojson" \

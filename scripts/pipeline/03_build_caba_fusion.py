@@ -140,6 +140,34 @@ def ang_diff_180(a: float, b: float) -> float:
     return min(d, 180.0 - d)
 
 
+STREET_STOPWORDS = {"DE", "DEL", "LA", "LAS", "LOS", "EL", "Y", "E", "SAN", "SANTA"}
+
+
+def street_tokens(s: str) -> set[str]:
+    norm = norm_street(s)
+    return {tok for tok in norm.split() if len(tok) >= 2 and tok not in STREET_STOPWORDS}
+
+
+def street_names_match(a: str, b: str) -> bool:
+    ta = street_tokens(a)
+    tb = street_tokens(b)
+    if not ta or not tb:
+        return False
+    inter = ta & tb
+    if not inter:
+        return False
+    return len(inter) >= min(len(ta), len(tb)) or len(inter) / max(len(ta), len(tb)) >= 0.5
+
+
+def local_line_bearing(ls: LineString, pt: Point) -> float:
+    proj = ls.project(pt)
+    p0 = ls.interpolate(max(0.0, proj - 2.0))
+    p1 = ls.interpolate(min(ls.length, proj + 2.0))
+    if p0.distance(p1) > 0.2:
+        return line_bearing_deg(LineString([p0, p1]))
+    return line_bearing_deg(ls)
+
+
 def longest_linestring(g):
     if isinstance(g, LineString):
         return g
@@ -492,6 +520,7 @@ def main():
             "mly_ns": 0,
             "mly_cic": 0,
             "mly_conf": 0,
+            "conv": 2 if tipo == "PEATONAL" else 0,
         }
         veredas.append(rec)
         vereda_geoms.append(ls)
@@ -546,6 +575,7 @@ def main():
             "mly_ns": 0,
             "mly_cic": 0,
             "mly_conf": 0,
+            "conv": 0,
         }
         veredas.append(rec)
         vereda_geoms.append(ls)
@@ -627,6 +657,165 @@ def main():
             v["osm"] = v["osm_votes"].most_common(1)[0][0]
 
     print(f"  OSM parking tags matched to {sum(1 for v in veredas if v['osm'])} / {len(veredas)} veredas ({sum(1 for v in veredas if v['osm'])/len(veredas)*100:.1f}%)", flush=True)
+
+    # === [3b/8] Reconcile stale 2020 curbs against OSM living_street / pedestrian / plaza expansions ===
+    print("=== [3b/8] Reconciling convivencia, pedestrian streets, and plaza-overwritten ghost curbs ===", flush=True)
+    conv_stats = Counter()
+    osm_extra_path = os.path.join(RAW_DIR, "osm_caba_extra_zones.json")
+    if os.path.exists(osm_extra_path):
+        osm_extra = json.load(open(osm_extra_path, encoding="utf-8"))
+
+        lp_records = []
+        for w in osm_extra.get("living_ped_ways", []):
+            pts = w.get("coords") or []
+            if len(pts) < 2:
+                continue
+            ls_w = LineString([to_xy(p[0], p[1]) for p in pts])
+            if ls_w.length >= 4.0:
+                lp_records.append((w.get("highway", ""), w.get("name", ""), ls_w))
+        lp_tree = STRtree([r[2] for r in lp_records]) if lp_records else None
+
+        drv_records = []
+        for w in osm_extra.get("drivable_ways", []):
+            pts = w.get("coords") or []
+            if len(pts) < 2:
+                continue
+            ls_d = LineString([to_xy(p[0], p[1]) for p in pts])
+            if ls_d.length >= 2.0:
+                drv_records.append((w.get("hw", ""), w.get("name", ""), ls_d))
+        drv_tree = STRtree([r[2] for r in drv_records]) if drv_records else None
+
+        plaza_polys = []
+        for pp in osm_extra.get("plaza_ped_polys", []):
+            pts = pp.get("coords") or []
+            if len(pts) < 4:
+                continue
+            try:
+                poly = Polygon([to_xy(p[0], p[1]) for p in pts])
+                if poly.is_valid and poly.area > 5.0:
+                    plaza_polys.append(poly)
+            except Exception:
+                pass
+        plaza_tree = STRtree(plaza_polys) if plaza_polys else None
+
+        kept_veredas = []
+        for v in veredas:
+            ls = v["geom_xy"]
+            if ls.length < 2.0:
+                kept_veredas.append(v)
+                continue
+            vb = v["bearing"]
+            vmid = ls.interpolate(0.5, normalized=True)
+            calle = v["calle"]
+            is_av = v["tipo"] == "AVENIDA"
+
+            # Distance & overlap to nearest parallel normal drivable OSM road
+            best_drv_d = 999.0
+            best_drv_ov = 0.0
+            if drv_tree is not None:
+                for di in drv_tree.query(ls.buffer(25.0)):
+                    _, d_nm, d_ls = drv_records[di]
+                    ang = ang_diff_180(vb, local_line_bearing(d_ls, vmid))
+                    nm = street_names_match(calle, d_nm)
+                    if ang <= 25.0 or (nm and ang <= 40.0):
+                        d = vmid.distance(d_ls)
+                        if d < best_drv_d:
+                            best_drv_d = d
+                        if d <= 14.0:
+                            ov = ls.intersection(d_ls.buffer(11.0)).length / ls.length
+                            if ov > best_drv_ov:
+                                best_drv_ov = ov
+
+            # Strict match to OSM living_street / pedestrian way
+            best_lp = None
+            best_lp_score = -1.0
+            if lp_tree is not None:
+                for li in lp_tree.query(ls.buffer(15.0)):
+                    hw, wnm, wls = lp_records[li]
+                    nm = street_names_match(calle, wnm)
+                    ang = ang_diff_180(vb, local_line_bearing(wls, vmid))
+                    d = vmid.distance(wls)
+                    ov = ls.intersection(wls.buffer(11.0)).length / ls.length
+                    ok = (nm and ang <= 32.0 and d <= 12.5 and ov >= 0.45) or (
+                        not wnm and not is_av and ang <= 18.0 and d <= 8.5 and ov >= 0.65
+                    )
+                    if ok:
+                        score = ov * 10.0 - d * 0.2 + (2.0 if nm else 0.0)
+                        if score > best_lp_score:
+                            best_lp_score = score
+                            best_lp = (hw, d, ov)
+
+            # Overlap with OSM park / plaza / pedestrian-area polygons
+            park_frac = 0.0
+            if plaza_tree is not None:
+                for pi in plaza_tree.query(ls, predicate="intersects"):
+                    fr = ls.intersection(plaza_polys[pi]).length / ls.length
+                    if fr > park_frac:
+                        park_frac = fr
+
+            # Apply reconciliation: ignore LP match if a normal drivable road clearly dominates
+            if best_lp is not None and not (best_drv_ov >= 0.65 and best_drv_d + 1.5 < best_lp[1]):
+                hw, d_lp, _ = best_lp
+                # Prune ghost curb whose side was replaced by a plaza/sidewalk expansion (e.g. VERA 201-299)
+                if park_frac >= 0.50 and d_lp >= 6.5 and best_drv_d > 14.0:
+                    conv_stats["pruned_lp_park_shifted"] += 1
+                    continue
+
+                prev_rule = v["rule"]
+                if hw == "pedestrian":
+                    v["conv"] = 2
+                    v["rule"] = 2
+                    v["tarifa"] = ""
+                    v["tarifa_zona"] = ""
+                    v["tarifa_hor"] = ""
+                    v["flipped_6594"] = 0
+                    conv_stats["peatonal"] += 1
+                    if prev_rule != 2:
+                        conv_stats["reconciled_from_non_prohib"] += 1
+                else:
+                    # living_street (Ley 2.148 Art. 7.1.9 inc. a: prohibido 24h salvo dársenas demarcadas)
+                    if v["rule"] in (5, 6):
+                        # Preserve explicit Feb-2025 GCBA Estacionamiento Medido bays (e.g. Casco Histórico San Telmo)
+                        v["conv"] = 3
+                        conv_stats["convivencia_medido_darsenas"] += 1
+                    elif v["osm"] == "street_side":
+                        v["rule"] = 2
+                        v["conv"] = 3
+                        v["flipped_6594"] = 0
+                        conv_stats["convivencia_osm_darsenas"] += 1
+                        if prev_rule != 2:
+                            conv_stats["reconciled_from_non_prohib"] += 1
+                    else:
+                        v["rule"] = 2
+                        v["conv"] = 1
+                        v["flipped_6594"] = 0
+                        conv_stats["convivencia"] += 1
+                        if prev_rule != 2:
+                            conv_stats["reconciled_from_non_prohib"] += 1
+            else:
+                # Prune stale 2020 ghost curbs sitting inside a park/plaza with no drivable road nearby
+                min_thresh = 28.0 if is_av else 18.0
+                if park_frac >= 0.65 and best_drv_d > min_thresh and not v["tarifa"]:
+                    conv_stats["pruned_plaza_no_road"] += 1
+                    continue
+
+            kept_veredas.append(v)
+
+        if len(kept_veredas) != len(veredas):
+            veredas = kept_veredas
+            vereda_geoms = []
+            veredas_by_eje = defaultdict(list)
+            for new_idx, v in enumerate(veredas):
+                v["vidx"] = new_idx
+                vereda_geoms.append(v["geom_xy"])
+                if v["id_eje"]:
+                    veredas_by_eje[v["id_eje"]].append(new_idx)
+            vereda_tree = STRtree(vereda_geoms)
+            ave_indices = [v["vidx"] for v in veredas if v["tipo"] == "AVENIDA"]
+            ave_geoms = [vereda_geoms[i] for i in ave_indices]
+            ave_tree = STRtree(ave_geoms)
+
+    print(f"  Reconciliation stats: {dict(conv_stats)} | surviving veredas={len(veredas)}", flush=True)
 
     # === [4/8] Mapillary API v4 Signs with Angular Filter + Corner Guard + Ciclovía Remap + Persistence Filter ===
     print("=== [4/8] Processing full-CABA Mapillary v4 signs with audit filters ===", flush=True)
@@ -1286,6 +1475,7 @@ def main():
             "mnp": v["mly_np"] + v["mly_ns"],
             "mcic": v["mly_cic"],
             "mcnf": v["mly_conf"],
+            "conv": v["conv"],
         }
         veredas_out_feats.append({
             "type": "Feature",
@@ -1314,6 +1504,7 @@ def main():
             "rules": {RULE_LABELS[k]: v for k, v in sorted(rule_counts.items())},
             "rules_by_code": dict(sorted(rule_counts.items())),
             "flipped_ley_6594": sum(v["flipped_6594"] for v in veredas),
+            "conv_reconciliation": dict(conv_stats),
             "tarifa_simple_veredas": sum(1 for v in veredas if v["tarifa"] == "simple"),
             "tarifa_progresiva_veredas": sum(1 for v in veredas if v["tarifa"] == "progresiva"),
             "tarifa_kml_tramos_raw": len(tarif_tramos),

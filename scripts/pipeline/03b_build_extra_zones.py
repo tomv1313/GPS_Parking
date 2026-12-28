@@ -793,7 +793,11 @@ def main():
             "properties": {
                 "kind": "convivencia",
                 "nombre": nm,
-                "horario": "24 horas · ambas aceras (sin cartel)",
+                "horario": (
+                    "24 horas · calle peatonal (prohibido circular y estacionar, sin cartel)"
+                    if is_ped
+                    else "24 horas · ambas aceras salvo dársenas demarcadas (sin cartel)"
+                ),
                 "ley": "Art. 7.1.9 inc. a y Art. 7.1.12",
                 "sched": "24h_nc",
             },

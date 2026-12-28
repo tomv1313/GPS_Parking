@@ -89,6 +89,7 @@ export interface VeredaProps {
   mnp: number;
   mcic: number;
   mcnf: number;
+  conv?: number; // 0=normal, 1=calle de convivencia (prohib. 24h salvo dársenas), 2=peatonal, 3=convivencia con dársenas/medido
 }
 
 export interface BusZoneProps {

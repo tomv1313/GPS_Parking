@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
+import { StreetInspectBar } from './components/StreetInspectBar';
 import type { ParkingSettingsState } from './components/SettingsModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
@@ -920,6 +921,7 @@ export function App() {
       barrio: string;
       rule: RuleCode;
       tar: '' | 'simple' | 'progresiva';
+      conv?: number;
     };
     lngLat: [number, number];
   }) => {
@@ -932,7 +934,14 @@ export function App() {
         Notification.requestPermission().catch(() => {});
       }
 
-      const ev = evaluateVeredaWindow(vereda.props.rule, evalStartMs, stayHours, HOLIDAY_MAP, liveNowMs);
+      const ev = evaluateVeredaWindow(
+        vereda.props.rule,
+        evalStartMs,
+        stayHours,
+        HOLIDAY_MAP,
+        liveNowMs,
+        Number(vereda.props.conv || 0),
+      );
       const blinkayAddr =
         vereda.props.rule === 5 || vereda.props.rule === 6
           ? normalizeStreetForBlinkay(vereda.props.calle, vereda.props.alt)
@@ -1308,12 +1317,13 @@ export function App() {
 
   // Memoize selected vereda evaluation & Blinkay normalization so reminderPreview & inspector share 1 computation
   const selectedVeredaRule = selected?.type === 'vereda' ? selected.props.rule : null;
+  const selectedVeredaConv = selected?.type === 'vereda' ? Number(selected.props.conv || 0) : 0;
   const selectedVeredaEval = useMemo(
     () =>
       selectedVeredaRule !== null
-        ? evaluateVeredaWindow(selectedVeredaRule, evalStartMs, stayHours, HOLIDAY_MAP, liveNowMs)
+        ? evaluateVeredaWindow(selectedVeredaRule, evalStartMs, stayHours, HOLIDAY_MAP, liveNowMs, selectedVeredaConv)
         : null,
-    [selectedVeredaRule, evalStartMs, stayHours, liveNowMs],
+    [selectedVeredaRule, selectedVeredaConv, evalStartMs, stayHours, liveNowMs],
   );
   const selectedVeredaCalle = selected?.type === 'vereda' ? selected.props.calle : '';
   const selectedVeredaAlt = selected?.type === 'vereda' ? selected.props.alt : '';
@@ -2022,6 +2032,13 @@ export function App() {
                   </button>
                 )}
               </div>
+              <div style={{ marginTop: 8 }}>
+                <StreetInspectBar
+                  lat={activeSession.lat}
+                  lng={activeSession.lng}
+                  caption="Ver dónde dejaste el auto:"
+                />
+              </div>
             </div>
           )}
 
@@ -2031,7 +2048,7 @@ export function App() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>Tocá cualquier cuadra del mapa</strong>
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
-                  Hacé zoom (z13+) para ver las <strong>50.407 veredas de CABA</strong> coloreadas según la hora oficial
+                  Hacé zoom (z13+) para ver las <strong>~50.400 veredas de CABA</strong> coloreadas según la hora oficial
                   de Buenos Aires y tu estadía. También podés inspeccionar <strong>entornos</strong> (escuelas/Sube y Baja,
                   hospitales, comisarías, pasos a nivel ±50 m, subte, bancos, embajadas), <strong>Área Ambiental Centro</strong>,
                   ferias FIAB, decks, Ecobici, paradas (±10 m), garajes y carteles callejeros.
@@ -2061,6 +2078,7 @@ export function App() {
                 const p = selected.props;
                 const ev = selectedVeredaEval;
                 const isMed = p.rule === 5 || p.rule === 6;
+                const convVal = Number(p.conv || 0);
                 const blinkayAddr = selectedVeredaBlinkayAddr;
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2139,6 +2157,18 @@ export function App() {
                         <span>Regla base</span>
                         <strong>{RULE_LABELS[p.rule]}</strong>
                       </div>
+                      {convVal > 0 && (
+                        <div className="kv-row">
+                          <span>Tipo de vía</span>
+                          <strong style={{ color: '#a855f7' }}>
+                            {convVal === 2
+                              ? 'Calle peatonal (Art. 7.1.9 inc. a)'
+                              : convVal === 3
+                                ? 'Calle de convivencia · solo dársenas demarcadas'
+                                : 'Calle de convivencia (prohib. 24 h salvo dársenas)'}
+                          </strong>
+                        </div>
+                      )}
                       <div className="kv-row">
                         <span>Paradas colectivo en cuadra</span>
                         <strong style={{ color: p.bus > 0 ? '#e11d48' : undefined }}>
@@ -2181,6 +2211,12 @@ export function App() {
                         ))}
                       </div>
                     )}
+
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      showMapillaryAttribution={p.mnp > 0 || p.mcic > 0}
+                    />
                   </div>
                 );
               })()
@@ -2225,17 +2261,12 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       {vMeta.detail}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span>Imágenes callejeras: Mapillary (CC BY-SA 4.0)</span>
-                      <a
-                        href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=19`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                      >
-                        Ver calle <ExternalLink size={11} />
-                      </a>
-                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      caption="Corroborar parada en imágenes:"
+                      showMapillaryAttribution
+                    />
                   </div>
                 );
               })()
@@ -2262,6 +2293,11 @@ export function App() {
                     <strong>{selected.props.horas}</strong>
                   </div>
                 )}
+                <StreetInspectBar
+                  lat={selected.lngLat[1]}
+                  lng={selected.lngLat[0]}
+                  caption="Ver acceso del garage:"
+                />
               </div>
             ) : selected.type === 'cajon' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2300,6 +2336,11 @@ export function App() {
                   <span>Horario</span>
                   <strong>{selected.props.horario}</strong>
                 </div>
+                <StreetInspectBar
+                  lat={selected.lngLat[1]}
+                  lng={selected.lngLat[0]}
+                  caption="Ver demarcación en la calle:"
+                />
               </div>
             ) : selected.type === 'entorno' ? (
               (() => {
@@ -2379,17 +2420,12 @@ export function App() {
                       <strong>{meta.law}</strong>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>{meta.note}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span>Verificar señalización en el lugar</span>
-                      <a
-                        href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=19`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                      >
-                        Ver calle (Mapillary) <ExternalLink size={11} />
-                      </a>
-                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      caption="Verificar señalización en el lugar:"
+                      showMapillaryAttribution={ep.kind === 'escuela' && Number(ep.mly) === 1}
+                    />
                   </div>
                 );
               })()
@@ -2423,6 +2459,10 @@ export function App() {
                 <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                   Las calles internas del polígono restringen el ingreso de autos particulares sin permiso REBAC los días hábiles de 11 a 16 h (control por cámaras). Las avenidas pasantes (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siguen habilitadas para circular.
                 </div>
+                <StreetInspectBar
+                  lat={selected.lngLat[1]}
+                  lng={selected.lngLat[0]}
+                />
               </div>
             ) : selected.type === 'via_restringida' ? (
               (() => {
@@ -2443,7 +2483,7 @@ export function App() {
                       : '⏱ FUERA DE FRANJA HÁBIL'
                   : vp.kind === 'puente_tunel'
                     ? 'PROHIBIDO ESTACIONAR Y DETENERSE 24 h'
-                    : 'PROHIBIDO 24 h AMBAS ACERAS (SIN CARTEL)';
+                    : 'PROHIBIDO 24 h AMBAS ACERAS (SALVO DÁRSENAS)';
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -2461,6 +2501,16 @@ export function App() {
                       <span>Normativa</span>
                       <strong>{vp.ley}</strong>
                     </div>
+                    {vp.kind === 'convivencia' && (
+                      <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                        En calles de convivencia está prohibido estacionar las 24 h sobre la calzada (sin cartel), salvo en dársenas expresamente demarcadas. En calles peatonales no se permite circular ni estacionar.
+                      </div>
+                    )}
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      caption="Ver dársenas y trazado actual:"
+                    />
                   </div>
                 );
               })()
@@ -2535,6 +2585,10 @@ export function App() {
                         Atención si estacionás la noche anterior: los puestos comienzan a armar temprano el día de feria y el GCBA remueve autos en el sector demarcado.
                       </div>
                     )}
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                    />
                   </div>
                 );
               })()
@@ -2558,17 +2612,12 @@ export function App() {
                     {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
                   </strong>
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span>Detección vial: Mapillary (CC BY-SA 4.0)</span>
-                  <a
-                    href={`https://www.mapillary.com/app/?lat=${selected.lngLat[1].toFixed(6)}&lng=${selected.lngLat[0].toFixed(6)}&z=18`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'inherit', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                  >
-                    Mapillary <ExternalLink size={11} />
-                  </a>
-                </div>
+                <StreetInspectBar
+                  lat={selected.lngLat[1]}
+                  lng={selected.lngLat[0]}
+                  caption="Inspeccionar cartel en imágenes:"
+                  showMapillaryAttribution
+                />
               </div>
             ) : selected.type === 'report' ? (
               (() => {
@@ -2677,6 +2726,10 @@ export function App() {
                         />
                       </Suspense>
                     )}
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                    />
                   </div>
                 );
               })()

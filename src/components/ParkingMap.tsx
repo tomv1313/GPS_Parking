@@ -1263,6 +1263,8 @@ export const ParkingMap = memo(function ParkingMap({
       } else if (lid === 'paradas-zonas-line') {
         selCb({ type: 'bus', props: top.properties as unknown as BusZoneProps, lngLat });
       } else if (lid === 'veredas-solid' || lid === 'veredas-dashed') {
+        const verProps = top.properties as unknown as VeredaProps;
+        const verConv = Number(verProps.conv || 0);
         // Collect contextual nearby restriction warnings from active rendered layers (0 extra bytes in PMTiles)
         const ctxLayers = CONTEXT_CHECK_LAYERS.filter((l) => map.getLayer(l));
         const ctxBox: [maplibregl.PointLike, maplibregl.PointLike] = [
@@ -1279,8 +1281,11 @@ export const ParkingMap = memo(function ParkingMap({
           } else if (clid === 'pasos-nivel-zonas-line') {
             alertSet.add('Paso ferroviario a nivel cercano (prohibido ±50 m · Art. 7.1.9 b)');
           } else if (clid === 'vias-restringidas-line') {
-            if (cp.kind === 'convivencia') alertSet.add('Calle de convivencia / peatonal (prohibido 24 h sin cartel)');
-            else if (cp.kind === 'carril_exclusivo') alertSet.add(`${String(cp.nombre || 'Carril exclusivo')} (Art. 7.1.9 n)`);
+            if (cp.kind === 'convivencia') {
+              if (verConv === 0) {
+                alertSet.add('Calle de convivencia / peatonal cercana (prohibido 24 h sin cartel, salvo dársenas)');
+              }
+            } else if (cp.kind === 'carril_exclusivo') alertSet.add(`${String(cp.nombre || 'Carril exclusivo')} (Art. 7.1.9 n)`);
             else if (cp.kind === 'puente_tunel') alertSet.add('Puente / túnel / bajo nivel (prohibido 24 h sin cartel)');
           } else if (clid === 'entornos-circle') {
             if (cp.kind === 'escuela') {
@@ -1303,7 +1308,7 @@ export const ParkingMap = memo(function ParkingMap({
         }
         selCb({
           type: 'vereda',
-          props: top.properties as unknown as VeredaProps,
+          props: verProps,
           lngLat,
           contextAlerts: alertSet.size ? Array.from(alertSet) : undefined,
         });

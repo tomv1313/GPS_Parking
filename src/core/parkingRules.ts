@@ -309,8 +309,54 @@ export function evaluateVeredaWindow(
   stayHours: number,
   holidays: Map<string, string>,
   referenceMs: number = startMs,
+  conv: number = 0,
 ): VeredaEvaluation {
   if (rule === 2) {
+    if (conv === 1) {
+      return {
+        color: '#ef4444',
+        dashed: false,
+        headline: 'PROHIBIDO 24 h · CALLE DE CONVIVENCIA (solo dársenas)',
+        detail:
+          'Ley 2.148 Art. 7.1.9 inc. a: en calles de convivencia está prohibido estacionar las 24 h en ambas aceras (sin cartel), salvo en dársenas expresamente demarcadas.',
+        severity: 'danger',
+        nextChangeMs: null,
+        crossesChange: false,
+        regimeKind: 'perm',
+        paidMins: 0,
+        estCost: 0,
+      };
+    }
+    if (conv === 2) {
+      return {
+        color: '#ef4444',
+        dashed: false,
+        headline: 'PROHIBIDO 24 h · CALLE PEATONAL',
+        detail:
+          'Ley 2.148 Art. 7.1.9 inc. a y Art. 7.1.12: calle peatonal, prohibido circular y estacionar las 24 h (sin necesidad de cartel).',
+        severity: 'danger',
+        nextChangeMs: null,
+        crossesChange: false,
+        regimeKind: 'perm',
+        paidMins: 0,
+        estCost: 0,
+      };
+    }
+    if (conv === 3) {
+      return {
+        color: '#ef4444',
+        dashed: false,
+        headline: 'CALLE DE CONVIVENCIA · SOLO DÁRSENAS DEMARCADAS',
+        detail:
+          'Ley 2.148 Art. 7.1.9 inc. a: prohibido estacionar sobre la calzada 24 h; únicamente se admite dentro de las dársenas/bahías expresamente demarcadas.',
+        severity: 'danger',
+        nextChangeMs: null,
+        crossesChange: false,
+        regimeKind: 'perm',
+        paidMins: 0,
+        estCost: 0,
+      };
+    }
     return {
       color: '#ef4444',
       dashed: false,
@@ -388,13 +434,17 @@ export function evaluateVeredaWindow(
   const cost = calcBlinkayCost(w.activeMins);
   const estCost = isProg ? cost.progresiva : cost.simple;
   const lbl = isProg ? 'Tarifa Progresiva (+30%/h)' : 'Tarifa Simple ($1.000/h)';
+  const convBaySuffix =
+    conv === 3
+      ? ' Calle de convivencia: estacioná únicamente dentro de las dársenas/sector demarcado.'
+      : '';
 
   if (w.nowActive) {
     return {
       color: isProg ? '#8b5cf6' : '#3b82f6',
       dashed: false,
       headline: `MEDIDO AHORA · ${lbl}`,
-      detail: `Tiempo pago: ${fmtDuration(w.activeMins)} → estimado $${estCost.toLocaleString('es-AR')}${w.firstOffMs ? ` (gratis desde ${fmtArtHM(w.firstOffMs)})` : ''}.`,
+      detail: `Tiempo pago: ${fmtDuration(w.activeMins)} → estimado $${estCost.toLocaleString('es-AR')}${w.firstOffMs ? ` (gratis desde ${fmtArtHM(w.firstOffMs)})` : ''}.${convBaySuffix}`,
       severity: 'paid',
       nextChangeMs: w.firstOffMs ?? w.endMs,
       crossesChange: false,
@@ -408,7 +458,7 @@ export function evaluateVeredaWindow(
       color: isProg ? '#c026d3' : '#0ea5e9',
       dashed: true,
       headline: `⚠ GRATIS HASTA ${fmtArtShort(w.firstOnMs, referenceMs)} · LUEGO BLINKAY`,
-      detail: `Tu estadía (${stayHours} h) cruza el inicio del medido (${fmtArtShort(w.firstOnMs, referenceMs)}): ${fmtDuration(w.activeMins)} pagos (~$${estCost.toLocaleString('es-AR')}).`,
+      detail: `Tu estadía (${stayHours} h) cruza el inicio del medido (${fmtArtShort(w.firstOnMs, referenceMs)}): ${fmtDuration(w.activeMins)} pagos (~$${estCost.toLocaleString('es-AR')}).${convBaySuffix}`,
       severity: 'warn',
       nextChangeMs: w.firstOnMs,
       crossesChange: true,
@@ -421,7 +471,7 @@ export function evaluateVeredaWindow(
     color: '#84cc16',
     dashed: true,
     headline: `⏱ GRATIS EN TU VENTANA${w.nextOnMs ? ` (Medido ${fmtArtShort(w.nextOnMs, referenceMs)})` : ''}`,
-    detail: `Sin costo durante tus ${stayHours} h. Si extendés después de ${w.nextOnMs ? fmtArtShort(w.nextOnMs, referenceMs) : 'las 08:00'}, debés activar Blinkay.`,
+    detail: `Sin costo durante tus ${stayHours} h. Si extendés después de ${w.nextOnMs ? fmtArtShort(w.nextOnMs, referenceMs) : 'las 08:00'}, debés activar Blinkay.${convBaySuffix}`,
     severity: 'temp',
     nextChangeMs: w.nextOnMs,
     crossesChange: false,

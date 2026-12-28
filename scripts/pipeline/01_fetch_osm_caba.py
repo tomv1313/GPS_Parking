@@ -40,6 +40,24 @@ EXTRA_AMENITIES = {
 }
 
 
+DRIVABLE_HIGHWAYS = {
+    "residential",
+    "tertiary",
+    "secondary",
+    "primary",
+    "trunk",
+    "unclassified",
+    "service",
+    "motorway",
+    "motorway_link",
+    "trunk_link",
+    "primary_link",
+    "secondary_link",
+    "tertiary_link",
+}
+PLAZA_LEISURE = {"park", "garden", "playground"}
+
+
 class CabaOsmExtractor(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
@@ -49,6 +67,8 @@ class CabaOsmExtractor(osmium.SimpleHandler):
         self.living_ped_ways = []
         self.bus_lane_ways = []
         self.extra_pois = []
+        self.plaza_ped_polys = []
+        self.drivable_ways = []
 
     def node(self, n):
         if not n.location.valid() or not n.tags:
@@ -94,13 +114,20 @@ class CabaOsmExtractor(osmium.SimpleHandler):
         is_parking_poly = am == "parking"
         hw = t.get("highway", "")
         is_living_ped = hw in ("living_street", "pedestrian")
+        is_drivable = hw in DRIVABLE_HIGHWAYS
+        is_plaza_poly = (
+            (hw == "pedestrian" and t.get("area") == "yes")
+            or t.get("leisure") in PLAZA_LEISURE
+            or t.get("landuse") == "village_green"
+            or t.get("place") == "square"
+        )
         is_bus_lane = bool(hw) and (
             any("bus" in k and "lane" in k for k in t)
             or any("designated" in str(v) and "bus" in k for k, v in t.items())
         )
         is_extra_poi = (am in EXTRA_AMENITIES) or (t.get("office") == "diplomatic")
 
-        if not (has_pk_lane or is_parking_poly or is_living_ped or is_bus_lane or is_extra_poi):
+        if not (has_pk_lane or is_parking_poly or is_living_ped or is_drivable or is_plaza_poly or is_bus_lane or is_extra_poi):
             return
         coords = []
         for nd in w.nodes:
@@ -118,10 +145,28 @@ class CabaOsmExtractor(osmium.SimpleHandler):
                 "tags": t,
                 "geometry": [{"lon": round(lon, 6), "lat": round(lat, 6)} for lon, lat in coords],
             })
+        if is_plaza_poly and len(coords) >= 4 and coords[0] == coords[-1]:
+            kind = "ped_area" if hw == "pedestrian" else (t.get("leisure") or t.get("landuse") or t.get("place") or "park")
+            self.plaza_ped_polys.append({
+                "id": w.id,
+                "kind": kind,
+                "name": t.get("name", ""),
+                "coords": [[round(lon, 5), round(lat, 5)] for lon, lat in coords],
+            })
         if is_living_ped and len(coords) >= 2 and not (len(coords) >= 4 and coords[0] == coords[-1] and t.get("area") == "yes"):
-            self.living_ped_ways.append({
+            pk_tags = {k: v for k, v in t.items() if "parking" in k}
+            entry = {
                 "id": w.id,
                 "highway": hw,
+                "name": t.get("name", ""),
+                "coords": [[round(lon, 5), round(lat, 5)] for lon, lat in coords],
+            }
+            if pk_tags:
+                entry["parking_tags"] = pk_tags
+            self.living_ped_ways.append(entry)
+        if is_drivable and len(coords) >= 2:
+            self.drivable_ways.append({
+                "hw": hw,
                 "name": t.get("name", ""),
                 "coords": [[round(lon, 5), round(lat, 5)] for lon, lat in coords],
             })
@@ -183,6 +228,8 @@ def main():
                 "living_ped_ways": handler.living_ped_ways,
                 "bus_lane_ways": handler.bus_lane_ways,
                 "extra_pois": handler.extra_pois,
+                "plaza_ped_polys": handler.plaza_ped_polys,
+                "drivable_ways": handler.drivable_ways,
             },
             f,
             ensure_ascii=False,
@@ -196,7 +243,8 @@ def main():
         f"DONE in {time.time()-t0:.1f}s | parking_ways={len(handler.parking_ways)} ({os.path.getsize(p1)/1024/1024:.2f} MB) "
         f"| pois_signs={len(handler.pois_signs)} (signs={n_signs}, parking={n_gar}, bus_stops={n_bus}) "
         f"| extra: crossings={len(handler.level_crossings)}, living_ped={len(handler.living_ped_ways)}, "
-        f"bus_lanes={len(handler.bus_lane_ways)}, pois={len(handler.extra_pois)}",
+        f"bus_lanes={len(handler.bus_lane_ways)}, pois={len(handler.extra_pois)}, "
+        f"plaza_polys={len(handler.plaza_ped_polys)}, drivable={len(handler.drivable_ways)}",
         flush=True,
     )
 

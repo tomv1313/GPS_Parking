@@ -211,3 +211,49 @@ test('GPS_Parking client & server quota safeguards remain intact (firestore/lite
   assert.ok(swSrc.includes('baquia-pmtiles-v1'), 'SW activate must preserve PMTiles CacheStorage');
   assert.ok(swSrc.includes('baquia-estacionar-assets-v1'), 'SW must split persistent immutable assets cache');
 });
+
+test('evaluateVeredaWindow distinguishes convivencia (solo dársenas), peatonal, and metered convivencia bays', () => {
+  const monNoon = artDateTimeToEpochMs('2026-12-28', '12:00');
+  const conv1 = evaluateVeredaWindow(2, monNoon, 2, HOLIDAYS, monNoon, 1);
+  assert.equal(conv1.severity, 'danger');
+  assert.match(conv1.headline, /CALLE DE CONVIVENCIA/i);
+  assert.match(conv1.detail, /dársenas/i);
+
+  const conv2 = evaluateVeredaWindow(2, monNoon, 2, HOLIDAYS, monNoon, 2);
+  assert.equal(conv2.severity, 'danger');
+  assert.match(conv2.headline, /PEATONAL/i);
+  assert.match(conv2.detail, /circular y estacionar/i);
+
+  const conv3Prohib = evaluateVeredaWindow(2, monNoon, 2, HOLIDAYS, monNoon, 3);
+  assert.equal(conv3Prohib.severity, 'danger');
+  assert.match(conv3Prohib.headline, /SOLO DÁRSENAS/i);
+
+  const conv3Med = evaluateVeredaWindow(5, monNoon, 2, HOLIDAYS, monNoon, 3);
+  assert.equal(conv3Med.severity, 'paid');
+  assert.match(conv3Med.detail, /dársenas\/sector demarcado/i);
+});
+
+test('buildStreetInspectLinks generates valid exact-coordinate links for Street View, Mapillary, KartaView, Satellite, and Mapa BA', async () => {
+  const { buildStreetInspectLinks } = await import('../src/core/streetLinks.ts');
+  const links = buildStreetInspectLinks(-34.601155, -58.435742);
+  assert.equal(links.length, 5);
+  const byId = Object.fromEntries(links.map((l) => [l.id, l.href]));
+  assert.equal(
+    byId.streetview,
+    'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=-34.601155,-58.435742',
+  );
+  assert.equal(
+    byId.mapillary,
+    'https://www.mapillary.com/app/?lat=-34.601155&lng=-58.435742&z=19&focus=photo',
+  );
+  assert.equal(byId.kartaview, 'https://kartaview.org/map/@-34.601155,-58.435742,18z');
+  assert.equal(
+    byId.satellite,
+    'https://www.google.com/maps/@-34.601155,-58.435742,19z/data=!3m1!1e3',
+  );
+  assert.equal(
+    byId.mapaba,
+    'https://mapa.buenosaires.gob.ar/mapas/?lat=-34.601155&lng=-58.435742&zl=18&modo=transporte',
+  );
+});
+
