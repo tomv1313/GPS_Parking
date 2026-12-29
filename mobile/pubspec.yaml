@@ -1,0 +1,33 @@
+name: gps_parking
+description: "Baquía Estacionar — App nativa Flutter (Android) de estacionamiento CABA offline, reglas horarias, tarifas Blinkay y recordatorios."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^3.5.0
+  maplibre: ^0.5.0
+  http: ^1.7.0
+  http_parser: ^4.1.0
+  shared_preferences: ^2.5.6
+  path_provider: ^2.1.7
+  path: ^1.9.1
+  intl: ^0.20.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/caba_estacionamiento.pmtiles
+    - assets/data/feriados_ar.json
+    - assets/data/barrios_index.json
