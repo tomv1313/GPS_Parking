@@ -31,6 +31,7 @@ class ParkingMapWidget extends StatefulWidget {
     required this.layers,
     required this.regimeSnapshot,
     required this.onSelectFeature,
+    this.onSelectFeatures,
     this.selectedFeature,
     this.userLocation,
     this.activeSession,
@@ -52,6 +53,7 @@ class ParkingMapWidget extends StatefulWidget {
   final List<SignReport> reports;
   final bool colorblindFriendly;
   final ValueChanged<SelectedFeature?> onSelectFeature;
+  final ValueChanged<List<SelectedFeature>>? onSelectFeatures;
   final ValueChanged<MapViewport>? onViewportChanged;
   final ValueChanged<ParkingMapHandle>? onMapReady;
   final ValueChanged<bool>? onOfflineFallbackChanged;
@@ -175,6 +177,9 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
           url: widget.pmtilesSourceUrl.isNotEmpty
               ? widget.pmtilesSourceUrl
               : LocalPmtilesProvider.vectorSourceUrl,
+          minZoom: cabaParkingMinZoom,
+          maxZoom: cabaParkingMaxZoom,
+          bounds: cabaParkingBounds,
           attribution: 'GCBA · OpenStreetMap · Mapillary (CC BY-SA 4.0)',
         ),
       );
@@ -308,14 +313,17 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
         if (style.layers[lid] != null && style.layers[lid]!.visible) lid,
     ];
     if (availableInteractive.isEmpty) {
+      widget.onSelectFeatures?.call(const []);
       widget.onSelectFeature(null);
       return;
     }
 
+    final zoom = controller.camera?.zoom ?? 15.0;
+    final boxSize = zoom >= 17.0 ? 16.0 : 22.0;
     final tapRect = Rect.fromCenter(
       center: event.screenPoint,
-      width: 20,
-      height: 20,
+      width: boxSize,
+      height: boxSize,
     );
     final hits = await controller.queryRenderedFeatures(
       QueryGeometry.rect(tapRect),
@@ -324,21 +332,18 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
     if (!mounted) return;
 
     if (hits.isEmpty) {
+      widget.onSelectFeatures?.call(const []);
       widget.onSelectFeature(null);
       return;
     }
 
     final tapLngLat = LngLat(event.point.lon, event.point.lat);
-
-    // Check whether the winning hit will be a vereda so we only run the wider
-    // contextual alert query when needed.
-    var resolved = resolveSelectedFeature(
-      tapLngLat: tapLngLat,
-      hits: hits,
-      reports: widget.reports,
+    final hasVeredaHit = hits.any(
+      (h) => h.layerId == 'veredas-solid' || h.layerId == 'veredas-dashed',
     );
 
-    if (resolved is SelectedVereda) {
+    var contextHits = const <RenderedFeature>[];
+    if (hasVeredaHit) {
       final availableContext = [
         for (final lid in contextCheckLayerIds)
           if (style.layers[lid] != null && style.layers[lid]!.visible) lid,
@@ -349,21 +354,23 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
           width: 48,
           height: 48,
         );
-        final ctxHits = await controller.queryRenderedFeatures(
+        contextHits = await controller.queryRenderedFeatures(
           QueryGeometry.rect(ctxRect),
           layerIds: availableContext,
         );
         if (!mounted) return;
-        resolved = resolveSelectedFeature(
-          tapLngLat: tapLngLat,
-          hits: hits,
-          contextHits: ctxHits,
-          reports: widget.reports,
-        );
       }
     }
 
-    widget.onSelectFeature(resolved);
+    final resolvedAll = resolveAllSelectedFeatures(
+      tapLngLat: tapLngLat,
+      hits: hits,
+      contextHits: contextHits,
+      reports: widget.reports,
+    );
+
+    widget.onSelectFeatures?.call(resolvedAll);
+    widget.onSelectFeature(resolvedAll.isEmpty ? null : resolvedAll.first);
   }
 
   void _handleCameraMoveEnd(MapEventCameraMoveEnd event) {

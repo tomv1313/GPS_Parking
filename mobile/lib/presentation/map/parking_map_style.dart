@@ -14,6 +14,10 @@ const String styleUrlLight = 'https://tiles.openfreemap.org/styles/positron';
 const String styleUrlDark = 'https://tiles.openfreemap.org/styles/dark';
 
 const String cabaParkingSourceId = 'caba_parking';
+const double cabaParkingMinZoom = 10.0;
+const double cabaParkingMaxZoom = 15.0;
+const List<double> cabaParkingBounds = [-58.5352, -34.7055, -58.3374, -34.5156];
+
 const String communityReportsSourceId = 'community-reports';
 const String parkedCarSourceId = 'parked-car';
 const String selectedPointSourceId = 'selected-point';
@@ -1463,6 +1467,47 @@ GeoJsonData buildPointFeatureCollection(LngLat? point) {
   });
 }
 
+/// Resolves all distinct [SelectedFeature] hits at a tapped point, sorted by
+/// interactive layer priority so the user can inspect overlapping layers
+/// (e.g., bus stop + vereda + Mapillary sign at the same curb).
+List<SelectedFeature> resolveAllSelectedFeatures({
+  required LngLat tapLngLat,
+  required List<RenderedFeature> hits,
+  List<RenderedFeature> contextHits = const [],
+  List<SignReport> reports = const [],
+  int maxResults = 6,
+}) {
+  if (hits.isEmpty) return const [];
+
+  final sorted = List<RenderedFeature>.from(hits)
+    ..sort((a, b) {
+      final ra = interactiveLayerIds.indexOf(a.layerId ?? '');
+      final rb = interactiveLayerIds.indexOf(b.layerId ?? '');
+      final normA = ra == -1 ? interactiveLayerIds.length + 1 : ra;
+      final normB = rb == -1 ? interactiveLayerIds.length + 1 : rb;
+      return normA.compareTo(normB);
+    });
+
+  final results = <SelectedFeature>[];
+  final seenKeys = <String>{};
+
+  for (final hit in sorted) {
+    final resolved = _resolveSingleHit(
+      tapLngLat: tapLngLat,
+      hit: hit,
+      contextHits: contextHits,
+      reports: reports,
+    );
+    if (resolved == null) continue;
+    final key = _selectedFeatureDedupKey(resolved);
+    if (seenKeys.add(key)) {
+      results.add(resolved);
+      if (results.length >= maxResults) break;
+    }
+  }
+  return results;
+}
+
 /// Resolves the highest-priority [SelectedFeature] from rendered map hits,
 /// preserving exact layer priority and contextual alert extraction from
 /// `src/components/ParkingMap.tsx`.
@@ -1472,23 +1517,24 @@ SelectedFeature? resolveSelectedFeature({
   List<RenderedFeature> contextHits = const [],
   List<SignReport> reports = const [],
 }) {
-  if (hits.isEmpty) return null;
+  final all = resolveAllSelectedFeatures(
+    tapLngLat: tapLngLat,
+    hits: hits,
+    contextHits: contextHits,
+    reports: reports,
+    maxResults: 1,
+  );
+  return all.isEmpty ? null : all.first;
+}
 
-  RenderedFeature? top;
-  var bestRank = interactiveLayerIds.length + 1;
-  for (final hit in hits) {
-    final lid = hit.layerId;
-    if (lid == null) continue;
-    final rank = interactiveLayerIds.indexOf(lid);
-    if (rank != -1 && rank < bestRank) {
-      bestRank = rank;
-      top = hit;
-    }
-  }
-  top ??= hits.first;
-
-  final lid = top.layerId ?? '';
-  final props = _asDynamicMap(top.properties);
+SelectedFeature? _resolveSingleHit({
+  required LngLat tapLngLat,
+  required RenderedFeature hit,
+  required List<RenderedFeature> contextHits,
+  required List<SignReport> reports,
+}) {
+  final lid = hit.layerId ?? '';
+  final props = _asDynamicMap(hit.properties);
 
   switch (lid) {
     case 'community-reports-circle':
@@ -1549,6 +1595,29 @@ SelectedFeature? resolveSelectedFeature({
     default:
       return null;
   }
+}
+
+String _selectedFeatureDedupKey(SelectedFeature feat) {
+  return switch (feat) {
+    SelectedVereda(:final props) =>
+      'vereda:${props.id.isNotEmpty ? props.id : '${props.calle}|${props.alt}|${props.lado}'}',
+    SelectedBusZone(:final props) =>
+      'bus:${props.calle}|${props.altura}|${props.lineas}',
+    SelectedGarage(:final props) => 'garage:${props.nombre}|${props.dir}',
+    SelectedCajon(:final props) =>
+      'cajon:${props.kind.value}|${props.calle}|${props.horario}',
+    SelectedEntorno(:final props) =>
+      'entorno:${props.kind.value}|${props.nombre}|${props.dir}',
+    SelectedExtraUrbano(:final props) =>
+      'extra:${props.kind.value}|${props.nombre}|${props.dir}',
+    SelectedMapillarySign(:final props) =>
+      'mly:${props.id.isNotEmpty ? props.id : '${props.cat.value}|${props.calle}|${props.yr}'}',
+    SelectedViaRestringida(:final props) =>
+      'via:${props.kind.value}|${props.nombre}',
+    SelectedZonaRestringida(:final props) =>
+      'zona:${props.kind}|${props.nombre}',
+    SelectedReport(:final report) => 'report:${report.id}',
+  };
 }
 
 List<String> extractVeredaContextAlerts({

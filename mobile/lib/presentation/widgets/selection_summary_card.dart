@@ -1,10 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/parking_rules.dart';
 
-/// Compact floating summary card shown when a map feature is tapped in Phase 2
-/// (expanded into the full interactive bottom sheet with Blinkay/AlarmManager in Phase 3).
-class SelectionSummaryCard extends StatelessWidget {
+/// Expandable/maximizable floating card shown when a map feature is tapped.
+/// Supports switching between overlapping features at the tapped point and
+/// expanding up to ~68% of the viewport so long descriptions are always fully
+/// readable.
+class SelectionSummaryCard extends StatefulWidget {
   const SelectionSummaryCard({
     super.key,
     required this.feature,
@@ -12,6 +16,10 @@ class SelectionSummaryCard extends StatelessWidget {
     required this.stayHours,
     required this.holidays,
     required this.onClose,
+    this.overlappingFeatures = const [],
+    this.selectedIndex = 0,
+    this.onSelectIndex,
+    this.onExpandedChanged,
   });
 
   final SelectedFeature feature;
@@ -19,38 +27,126 @@ class SelectionSummaryCard extends StatelessWidget {
   final num stayHours;
   final Map<String, String> holidays;
   final VoidCallback onClose;
+  final List<SelectedFeature> overlappingFeatures;
+  final int selectedIndex;
+  final ValueChanged<int>? onSelectIndex;
+  final ValueChanged<bool>? onExpandedChanged;
+
+  @override
+  State<SelectionSummaryCard> createState() => _SelectionSummaryCardState();
+}
+
+class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
+  bool _expanded = false;
+
+  void _toggleExpanded() {
+    setState(() => _expanded = !_expanded);
+    widget.onExpandedChanged?.call(_expanded);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final maxCardHeight = _expanded
+        ? math.max(300.0, screenHeight * 0.68)
+        : math.min(260.0, screenHeight * 0.36);
+
+    final hasMultiple = widget.overlappingFeatures.length > 1;
 
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      elevation: 6,
-      color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      elevation: 8,
+      color: isDark ? const Color(0xF70F172A) : const Color(0xFCFFFFFF),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-        child: _buildContent(context, theme),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxCardHeight),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Subtle handle bar (tappable to expand/collapse)
+            InkWell(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(18),
+              ),
+              onTap: _toggleExpanded,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 2),
+                child: Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF475569)
+                          : const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            if (hasMultiple)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                child: SizedBox(
+                  height: 30,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: widget.overlappingFeatures.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, idx) {
+                      final f = widget.overlappingFeatures[idx];
+                      final isSelected = idx == widget.selectedIndex;
+                      return ChoiceChip(
+                        label: Text(
+                          _shortLayerTag(f),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight:
+                                isSelected ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        selected: isSelected,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        onSelected: (_) => widget.onSelectIndex?.call(idx),
+                      );
+                    },
+                  ),
+                ),
+              ),
+
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(14, 4, 10, 12),
+                child: _buildContent(context, theme),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
+    final feature = widget.feature;
     switch (feature) {
       case SelectedVereda(:final props, :final contextAlerts):
         final ev = evaluateVeredaWindow(
           props.rule,
-          nowMs,
-          stayHours,
-          holidays,
-          referenceMs: nowMs,
+          widget.nowMs,
+          widget.stayHours,
+          widget.holidays,
+          referenceMs: widget.nowMs,
           conv: props.conv,
         );
         final accent = _parseHexColor(ev.color);
@@ -68,6 +164,11 @@ class SelectionSummaryCard extends StatelessWidget {
             ? normalizeStreetForBlinkay(props.calle, props.alt)
             : '';
 
+        final alertsToShow = _expanded
+            ? contextAlerts
+            : contextAlerts.take(2).toList(growable: false);
+        final hiddenAlerts = contextAlerts.length - alertsToShow.length;
+
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -76,12 +177,14 @@ class SelectionSummaryCard extends StatelessWidget {
               title: props.calle.isNotEmpty ? props.calle : 'Vereda CABA',
               subtitle: subtitleParts.join(' · '),
               accent: accent,
-              onClose: onClose,
+              expanded: _expanded,
+              onToggleExpand: _toggleExpanded,
+              onClose: widget.onClose,
             ),
             const SizedBox(height: 8),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(10),
@@ -97,13 +200,13 @@ class SelectionSummaryCard extends StatelessWidget {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Text(ev.detail, style: theme.textTheme.bodySmall),
                 ],
               ),
             ),
             if (blinkayAddr.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 'Blinkay: $blinkayAddr',
                 style: theme.textTheme.labelMedium?.copyWith(
@@ -111,16 +214,58 @@ class SelectionSummaryCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (contextAlerts.isNotEmpty) ...[
+            if (_expanded) ...[
+              const SizedBox(height: 8),
+              _MetaLine(label: 'Regla base', value: props.rule.label),
+              if (props.tar != TarifaType.none)
+                _MetaLine(
+                  label: 'Tarifa',
+                  value: props.tar == TarifaType.progresiva
+                      ? 'Progresiva (+30%/h)'
+                      : 'Simple (\$1.000/h)',
+                ),
+              if (props.bus > 0)
+                const _MetaLine(
+                  label: 'Parada en cuadra',
+                  value: 'Sí — respetar ±10 m del poste/cajón',
+                ),
+              if (props.caj > 0)
+                const _MetaLine(
+                  label: 'Cajón especial',
+                  value: 'Sí — verificar cartelería de carga/descarga o reserva',
+                ),
+              if (props.mcnf == 2)
+                const _MetaLine(
+                  label: 'Alerta Mapillary',
+                  value:
+                      'Se detectó cartel de prohibición en calle que puede diferir de la base GCBA. Verificá en el lugar.',
+                ),
+              _CoordsFooter(lngLat: feature.lngLat),
+            ],
+            if (alertsToShow.isNotEmpty) ...[
               const SizedBox(height: 6),
-              for (final alert in contextAlerts.take(2))
+              for (final alert in alertsToShow)
                 Padding(
-                  padding: const EdgeInsets.only(top: 2),
+                  padding: const EdgeInsets.only(top: 3),
                   child: Text(
                     '⚠ $alert',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: const Color(0xFFEA580C),
                       fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              if (hiddenAlerts > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: InkWell(
+                    onTap: _toggleExpanded,
+                    child: Text(
+                      '+ $hiddenAlerts alerta${hiddenAlerts == 1 ? '' : 's'} más (tocar para ampliar)',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -131,68 +276,139 @@ class SelectionSummaryCard extends StatelessWidget {
       case SelectedBusZone(:final props):
         return _SimpleCardBody(
           title: 'Parada de colectivo (±10 m)',
-          subtitle: '${props.calle} ${props.altura} · ${props.barrio}'.trim(),
+          subtitle: _joinNonEmpty([
+            '${props.calle} ${props.altura}'.trim(),
+            props.barrio,
+          ]),
           detail: props.lineas.isNotEmpty
               ? 'Líneas: ${props.lineas} — Prohibido estacionar 24 h (Art. 7.1.9).'
               : 'Prohibido estacionar 24 h en el cajón de parada (Art. 7.1.9).',
           accent: const Color(0xFFBE123C),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            if (props.verif != null && props.verif!.isNotEmpty)
+              _MetaLine(label: 'Verificación', value: _busVerifLabel(props.verif!)),
+            if (props.src != null && props.src!.isNotEmpty)
+              _MetaLine(label: 'Fuente', value: props.src!),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedGarage(:final props):
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Garaje comercial',
-          subtitle: '${props.dir} · ${props.barrio}'.trim(),
-          detail: [
-            if (props.tipo.isNotEmpty) props.tipo,
+          subtitle: _joinNonEmpty([props.dir, props.barrio]),
+          detail: _joinNonEmpty([
+            props.tipo,
             if (props.horas.isNotEmpty) 'Horario: ${props.horas}',
             if (props.cap.isNotEmpty) 'Capacidad: ${props.cap}',
-          ].join(' · '),
+          ]),
           accent: const Color(0xFF0284C7),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            if (props.pisos > 0)
+              _MetaLine(label: 'Pisos', value: '${props.pisos}'),
+            if (props.fee.isNotEmpty)
+              _MetaLine(label: 'Tarifa', value: props.fee),
+            if (props.src.isNotEmpty)
+              _MetaLine(label: 'Fuente', value: props.src),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedCajon(:final props):
         return _SimpleCardBody(
           title: props.label.isNotEmpty ? props.label : 'Cajón especial',
-          subtitle: '${props.calle} · ${props.barrio}'.trim(),
+          subtitle: _joinNonEmpty([props.calle, props.barrio]),
           detail: props.horario.isNotEmpty
               ? props.horario
               : 'Espacio reservado / carga y descarga.',
           accent: const Color(0xFF4F46E5),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            _MetaLine(label: 'Tipo', value: props.kind.value),
+            if (props.src.isNotEmpty)
+              _MetaLine(label: 'Fuente', value: props.src),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedEntorno(:final props):
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Entorno sensible',
-          subtitle: '${props.dir} · ${props.barrio}'.trim(),
+          subtitle: _joinNonEmpty([props.dir, props.barrio]),
           detail: props.sub.isNotEmpty
               ? props.sub
               : 'Restricción especial en radio de ${props.rad.round()} m.',
           accent: const Color(0xFFD97706),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            _MetaLine(label: 'Categoría', value: props.kind.value),
+            if (props.sched.isNotEmpty)
+              _MetaLine(label: 'Régimen horario', value: props.sched),
+            if (props.rad > 0)
+              _MetaLine(label: 'Radio', value: '${props.rad.round()} m'),
+            if (props.src != null && props.src!.isNotEmpty)
+              _MetaLine(label: 'Fuente', value: props.src!),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedExtraUrbano(:final props):
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Extra urbano',
-          subtitle: '${props.dir} · ${props.barrio}'.trim(),
+          subtitle: _joinNonEmpty([props.dir, props.barrio]),
           detail: props.horario.isNotEmpty
               ? props.horario
               : 'Feria barrial / deck gastronómico / Ecobici.',
           accent: const Color(0xFFB45309),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            _MetaLine(label: 'Tipo', value: props.kind.value),
+            if (props.dia != null && props.dia!.isNotEmpty)
+              _MetaLine(label: 'Día', value: props.dia!),
+            if (props.cap != null && props.cap!.isNotEmpty)
+              _MetaLine(label: 'Capacidad', value: props.cap!),
+            if (props.src != null && props.src!.isNotEmpty)
+              _MetaLine(label: 'Fuente', value: props.src!),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedMapillarySign(:final props):
         return _SimpleCardBody(
-          title: 'Cartel detectado en calle (${props.cat.value})',
-          subtitle: '${props.calle} ${props.altura} · ${props.barrio}'.trim(),
+          title: 'Cartel en calle · ${_mapillaryCatLabel(props.cat)}',
+          subtitle: _joinNonEmpty([
+            '${props.calle} ${props.altura}'.trim(),
+            props.barrio,
+          ]),
           detail:
-              'Relevamiento automático ${props.yr > 0 ? props.yr : ''} · Mapillary (CC BY-SA 4.0).',
+              'Relevamiento automático${props.yr > 0 ? ' (${props.yr})' : ''} · Fuente: Mapillary (CC BY-SA 4.0). Verificá la señal física al estacionar.',
           accent: const Color(0xFFF97316),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            if (props.yr > 0) _MetaLine(label: 'Última detección', value: '${props.yr}'),
+            if (props.ang >= 0)
+              _MetaLine(
+                label: 'Alineación con cuadra',
+                value: '${props.ang.toStringAsFixed(0)}°',
+              ),
+            if (props.lado.isNotEmpty)
+              _MetaLine(label: 'Mano', value: props.lado),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedViaRestringida(:final props):
@@ -203,7 +419,15 @@ class SelectionSummaryCard extends StatelessWidget {
               ? props.horario
               : 'Prohibición especial de estacionamiento.',
           accent: const Color(0xFFA855F7),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            _MetaLine(label: 'Tipo', value: props.kind.value),
+            if (props.sched.isNotEmpty)
+              _MetaLine(label: 'Régimen', value: props.sched),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedZonaRestringida(:final props):
@@ -212,18 +436,35 @@ class SelectionSummaryCard extends StatelessWidget {
           subtitle: props.ley,
           detail: props.horario,
           accent: const Color(0xFFE11D48),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            if (props.sched.isNotEmpty)
+              _MetaLine(label: 'Régimen', value: props.sched),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
 
       case SelectedReport(:final report):
         return _SimpleCardBody(
           title: report.category.label,
-          subtitle: '${report.street} ${report.altura} · ${report.barrio}'.trim(),
+          subtitle: _joinNonEmpty([
+            '${report.street} ${report.altura}'.trim(),
+            report.barrio,
+          ]),
           detail: report.note.isNotEmpty
               ? report.note
               : 'Reporte comunitario (${report.authorName}).',
           accent: const Color(0xFFE11D48),
-          onClose: onClose,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          extraMeta: [
+            if (report.authorName.isNotEmpty)
+              _MetaLine(label: 'Autor', value: report.authorName),
+            _CoordsFooter(lngLat: feature.lngLat),
+          ],
         );
     }
   }
@@ -234,12 +475,16 @@ class _HeaderRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.accent,
+    required this.expanded,
+    required this.onToggleExpand,
     required this.onClose,
   });
 
   final String title;
   final String subtitle;
   final Color accent;
+  final bool expanded;
+  final VoidCallback onToggleExpand;
   final VoidCallback onClose;
 
   @override
@@ -251,32 +496,47 @@ class _HeaderRow extends StatelessWidget {
         Container(
           width: 10,
           height: 10,
-          margin: const EdgeInsets.only(top: 5, right: 8),
+          margin: const EdgeInsets.only(top: 6, right: 8),
           decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
         ),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (subtitle.isNotEmpty)
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onToggleExpand,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: expanded ? null : 2,
+                  overflow: expanded ? null : TextOverflow.ellipsis,
                 ),
-            ],
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    maxLines: expanded ? null : 2,
+                    overflow: expanded ? null : TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
           ),
+        ),
+        IconButton(
+          onPressed: onToggleExpand,
+          icon: Icon(
+            expanded
+                ? Icons.close_fullscreen_rounded
+                : Icons.open_in_full_rounded,
+            size: 19,
+          ),
+          visualDensity: VisualDensity.compact,
+          tooltip: expanded ? 'Contraer' : 'Ampliar',
         ),
         IconButton(
           onPressed: onClose,
@@ -295,14 +555,20 @@ class _SimpleCardBody extends StatelessWidget {
     required this.subtitle,
     required this.detail,
     required this.accent,
+    required this.expanded,
+    required this.onToggleExpand,
     required this.onClose,
+    this.extraMeta = const [],
   });
 
   final String title;
   final String subtitle;
   final String detail;
   final Color accent;
+  final bool expanded;
+  final VoidCallback onToggleExpand;
   final VoidCallback onClose;
+  final List<Widget> extraMeta;
 
   @override
   Widget build(BuildContext context) {
@@ -315,15 +581,108 @@ class _SimpleCardBody extends StatelessWidget {
           title: title,
           subtitle: subtitle,
           accent: accent,
+          expanded: expanded,
+          onToggleExpand: onToggleExpand,
           onClose: onClose,
         ),
         if (detail.isNotEmpty) ...[
           const SizedBox(height: 6),
           Text(detail, style: theme.textTheme.bodySmall),
         ],
+        if (expanded && extraMeta.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          ...extraMeta,
+        ],
       ],
     );
   }
+}
+
+class _MetaLine extends StatelessWidget {
+  const _MetaLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$label: ',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            TextSpan(text: value, style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CoordsFooter extends StatelessWidget {
+  const _CoordsFooter({required this.lngLat});
+
+  final LngLat lngLat;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        'Ubicación: ${lngLat.lat.toStringAsFixed(5)}, ${lngLat.lng.toStringAsFixed(5)}',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+String _shortLayerTag(SelectedFeature feat) {
+  return switch (feat) {
+    SelectedVereda() => 'Vereda',
+    SelectedBusZone() => 'Parada ±10m',
+    SelectedGarage() => 'Garaje (P)',
+    SelectedCajon() => 'Cajón',
+    SelectedEntorno() => 'Entorno',
+    SelectedExtraUrbano() => 'Feria/Deck',
+    SelectedMapillarySign() => 'Cartel calle',
+    SelectedViaRestringida() => 'Vía restr.',
+    SelectedZonaRestringida() => 'Zona restr.',
+    SelectedReport() => 'Comunidad',
+  };
+}
+
+String _mapillaryCatLabel(MapillarySignCategory cat) {
+  return switch (cat) {
+    MapillarySignCategory.noParking => 'Prohibido estacionar',
+    MapillarySignCategory.noStopping => 'Prohibido estacionar y detenerse',
+    MapillarySignCategory.cicloviaRemapped => 'Ciclovía',
+    MapillarySignCategory.parkingInfo => 'Estacionamiento',
+    MapillarySignCategory.disabledParking => 'Reservado discapacidad',
+  };
+}
+
+String _busVerifLabel(String verif) {
+  return switch (verif) {
+    'mly_osm' || 'osm_mly' => 'Corroborada (Mapillary + OSM)',
+    'mly' => 'Corroborada (Mapillary)',
+    'osm' || 'osm_only' => 'Corroborada (OpenStreetMap)',
+    'gcba_2019' => 'Base GCBA 2019 (sin corroboración reciente)',
+    _ => verif,
+  };
+}
+
+String _joinNonEmpty(List<String> parts) {
+  return parts.where((p) => p.trim().isNotEmpty).join(' · ');
 }
 
 Color _parseHexColor(String hex) {

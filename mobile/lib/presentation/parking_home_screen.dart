@@ -22,6 +22,7 @@ typedef ParkingMapBuilder = Widget Function(
   required SelectedFeature? selectedFeature,
   required LngLat? userLocation,
   required ValueChanged<SelectedFeature?> onSelectFeature,
+  required ValueChanged<List<SelectedFeature>> onSelectFeatures,
   required ValueChanged<MapViewport> onViewportChanged,
   required ValueChanged<ParkingMapHandle> onMapReady,
   required ValueChanged<bool> onOfflineFallbackChanged,
@@ -57,9 +58,17 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
   Map<String, String> _holidays = const {};
   int _stayHours = 2;
   int _nowMs = DateTime.now().millisecondsSinceEpoch;
-  SelectedFeature? _selectedFeature;
+  List<SelectedFeature> _tappedFeatures = const [];
+  int _selectedFeatureIndex = 0;
+  bool _selectionCardExpanded = false;
   LngLat? _userLocation;
   bool _locating = false;
+
+  SelectedFeature? get _selectedFeature {
+    if (_tappedFeatures.isEmpty) return null;
+    final idx = _selectedFeatureIndex.clamp(0, _tappedFeatures.length - 1);
+    return _tappedFeatures[idx];
+  }
 
   @override
   void initState() {
@@ -203,6 +212,29 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
     unawaited(_prefsRepo?.savePatch(StoredPreferences(mapView: view)));
   }
 
+  void _handleSelectSingleFeature(SelectedFeature? feat) {
+    setState(() {
+      if (feat == null) {
+        _tappedFeatures = const [];
+        _selectedFeatureIndex = 0;
+        _selectionCardExpanded = false;
+      } else {
+        _tappedFeatures = [feat];
+        _selectedFeatureIndex = 0;
+      }
+    });
+  }
+
+  void _handleSelectFeatures(List<SelectedFeature> features) {
+    setState(() {
+      _tappedFeatures = features;
+      _selectedFeatureIndex = 0;
+      if (features.isEmpty) {
+        _selectionCardExpanded = false;
+      }
+    });
+  }
+
   Widget _buildMap(bool darkMode, ParkingRegimeSnapshot regime) {
     final url = _pmtilesUrl!;
     if (widget.mapBuilder != null) {
@@ -215,7 +247,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
         regimeSnapshot: regime,
         selectedFeature: _selectedFeature,
         userLocation: _userLocation,
-        onSelectFeature: (feat) => setState(() => _selectedFeature = feat),
+        onSelectFeature: _handleSelectSingleFeature,
+        onSelectFeatures: _handleSelectFeatures,
         onViewportChanged: _handleViewportChanged,
         onMapReady: (handle) => _mapHandle = handle,
         onOfflineFallbackChanged: (offline) {
@@ -232,7 +265,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
       regimeSnapshot: regime,
       selectedFeature: _selectedFeature,
       userLocation: _userLocation,
-      onSelectFeature: (feat) => setState(() => _selectedFeature = feat),
+      onSelectFeature: (_) {},
+      onSelectFeatures: _handleSelectFeatures,
       onViewportChanged: _handleViewportChanged,
       onMapReady: (handle) => _mapHandle = handle,
       onOfflineFallbackChanged: (offline) {
@@ -344,40 +378,49 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
             ),
           ),
 
-          // Right-hand GPS & CABA center controls
+          // Right-hand GPS & CABA center controls (fade out while card is maximized)
           Positioned(
+            key: const ValueKey('map-right-controls'),
             right: 12,
-            bottom: _selectedFeature != null ? 185 : 44,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _RoundMapButton(
-                  icon: Icons.location_city_rounded,
-                  tooltip: 'Centrar en CABA',
-                  isDark: darkMode,
-                  onPressed: () {
-                    _mapHandle?.flyTo(
-                      defaultCabaView.lng,
-                      defaultCabaView.lat,
-                      zoom: defaultCabaView.zoom,
-                    );
-                  },
+            bottom: _selectedFeature != null ? 276 : 44,
+            child: IgnorePointer(
+              ignoring: _selectionCardExpanded,
+              child: AnimatedOpacity(
+                opacity: _selectionCardExpanded ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 180),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _RoundMapButton(
+                      icon: Icons.location_city_rounded,
+                      tooltip: 'Centrar en CABA',
+                      isDark: darkMode,
+                      onPressed: () {
+                        _mapHandle?.flyTo(
+                          defaultCabaView.lng,
+                          defaultCabaView.lat,
+                          zoom: defaultCabaView.zoom,
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _RoundMapButton(
+                      icon: Icons.my_location_rounded,
+                      tooltip: 'Centrar en mi ubicación',
+                      isDark: darkMode,
+                      loading: _locating,
+                      highlighted: _userLocation != null,
+                      onPressed: _handleCenterOnGps,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                _RoundMapButton(
-                  icon: Icons.my_location_rounded,
-                  tooltip: 'Centrar en mi ubicación',
-                  isDark: darkMode,
-                  loading: _locating,
-                  highlighted: _userLocation != null,
-                  onPressed: _handleCenterOnGps,
-                ),
-              ],
+              ),
             ),
           ),
 
-          // Bottom area: selected feature card + mandatory legal attribution
+          // Bottom area: expandable selected feature card + mandatory legal attribution
           Positioned(
+            key: const ValueKey('map-bottom-overlay'),
             left: 0,
             right: 0,
             bottom: 0,
@@ -390,10 +433,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
                   if (_selectedFeature != null)
                     SelectionSummaryCard(
                       feature: _selectedFeature!,
+                      overlappingFeatures: _tappedFeatures,
+                      selectedIndex: _selectedFeatureIndex,
+                      onSelectIndex: (idx) =>
+                          setState(() => _selectedFeatureIndex = idx),
+                      onExpandedChanged: (expanded) =>
+                          setState(() => _selectionCardExpanded = expanded),
                       nowMs: _nowMs,
                       stayHours: _stayHours,
                       holidays: _holidays,
-                      onClose: () => setState(() => _selectedFeature = null),
+                      onClose: () => _handleSelectFeatures(const []),
                     ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),

@@ -282,6 +282,7 @@ void main() {
               required selectedFeature,
               required userLocation,
               required onSelectFeature,
+              required onSelectFeatures,
               required onViewportChanged,
               required onMapReady,
               required onOfflineFallbackChanged,

@@ -300,7 +300,7 @@ def main():
     barrio_tree = STRtree(barrio_polys)
     caba_poly_xy = unary_union(barrio_polys).buffer(60.0)
 
-    # Spatial index for metrobus
+    # Spatial index for metrobus (clipped strictly to CABA so corridors like Vicente López are excluded)
     mb_geoms = []
     mb_names = []
     mb_clean_feats = []
@@ -308,11 +308,37 @@ def main():
         g_xy = geom_to_xy(f["geometry"])
         if g_xy is None:
             continue
-        mb_geoms.append(g_xy)
+        g_clip = g_xy.intersection(caba_poly_xy)
+        if g_clip.is_empty:
+            continue
+        lines_xy = []
+        if g_clip.geom_type == "LineString":
+            lines_xy.append(g_clip)
+        elif g_clip.geom_type == "MultiLineString":
+            lines_xy.extend(g_clip.geoms)
+        elif g_clip.geom_type == "GeometryCollection":
+            for sub in g_clip.geoms:
+                if sub.geom_type == "LineString":
+                    lines_xy.append(sub)
+                elif sub.geom_type == "MultiLineString":
+                    lines_xy.extend(sub.geoms)
+        lines_ll = [
+            [[round(lon, 5), round(lat, 5)] for lon, lat in (to_ll(x, y) for x, y in ln.coords)]
+            for ln in lines_xy
+            if len(ln.coords) >= 2 and ln.length >= 2.0
+        ]
+        if not lines_ll:
+            continue
+        mb_geoms.append(g_clip)
         mb_names.append(fix_mojibake(f["properties"].get("METROBUS", "Metrobus")))
+        out_geom = (
+            {"type": "LineString", "coordinates": lines_ll[0]}
+            if len(lines_ll) == 1
+            else {"type": "MultiLineString", "coordinates": lines_ll}
+        )
         mb_clean_feats.append({
             "type": "Feature",
-            "geometry": {"type": f["geometry"]["type"], "coordinates": round_coords(f["geometry"]["coordinates"])},
+            "geometry": out_geom,
             "properties": {
                 "metrobus": fix_mojibake(f["properties"].get("METROBUS", "")),
                 "calle": fix_mojibake(f["properties"].get("NOM_MAPA", "")),
@@ -950,7 +976,40 @@ def main():
                 },
             })
 
-    print(f"  Mapillary raw={len(mly_feats_in)}, kept={len(mly_out_feats)}, stats={dict(mly_stats)}", flush=True)
+    # Spatial deduplication of Mapillary signs from consecutive frames/passes (same category within 15m)
+    mly_before_dedup = len(mly_out_feats)
+    if mly_out_feats:
+        def _mly_rank(ft):
+            pr = ft["properties"]
+            ang = pr.get("ang", -1)
+            dist = pr.get("dist", -1)
+            return (
+                int(pr.get("recent", 0)),
+                int(pr.get("yr", 0)),
+                -(ang if ang >= 0 else 999.0),
+                -(dist if dist >= 0 else 999.0),
+            )
+
+        ranked = sorted(mly_out_feats, key=_mly_rank, reverse=True)
+        pts_xy = [Point(to_xy(ft["geometry"]["coordinates"][0], ft["geometry"]["coordinates"][1])) for ft in ranked]
+        dedup_tree = STRtree(pts_xy)
+        suppressed = [False] * len(ranked)
+        deduped = []
+        for idx, ft in enumerate(ranked):
+            if suppressed[idx]:
+                continue
+            deduped.append(ft)
+            cat_i = ft["properties"].get("cat")
+            for cand in dedup_tree.query(pts_xy[idx].buffer(15.0)):
+                j = int(cand)
+                if j <= idx or suppressed[j]:
+                    continue
+                if ranked[j]["properties"].get("cat") == cat_i and pts_xy[idx].distance(pts_xy[j]) <= 15.0:
+                    suppressed[j] = True
+        mly_out_feats = deduped
+        mly_stats["dedup_nearby_15m"] = mly_before_dedup - len(mly_out_feats)
+
+    print(f"  Mapillary raw={len(mly_feats_in)}, kept={len(mly_out_feats)} (deduped={mly_before_dedup - len(mly_out_feats)}), stats={dict(mly_stats)}", flush=True)
 
     # === [5/8] Resolve Ciclovía curb side & finalize vereda rules + GCBA<->OSM<->Mapillary audit ===
     print("=== [5/8] Resolving ciclovía sides and cross-referencing GCBA/OSM/Mapillary ===", flush=True)

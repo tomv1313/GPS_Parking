@@ -281,6 +281,44 @@ void main() {
       expect(ver.contextAlerts.first, contains('Escuela cercana con cartel'));
       expect(ver.contextAlerts[1], contains('convivencia'));
       expect(ver.contextAlerts[2], contains('Feria Barrial FIAB'));
+
+      // Multi-layer overlap resolution returns all distinct features in priority order
+      final allOverlap = resolveAllSelectedFeatures(
+        tapLngLat: tap,
+        hits: const [
+          RenderedFeature(
+            id: 1,
+            layerId: 'veredas-solid',
+            properties: {'id': 'v1', 'calle': 'AGUERO', 'rule': 5},
+          ),
+          RenderedFeature(
+            id: 2,
+            layerId: 'paradas-zonas-line',
+            properties: {
+              'calle': 'AGUERO',
+              'altura': '1650',
+              'barrio': 'Recoleta',
+              'lineas': '12, 39',
+            },
+          ),
+          RenderedFeature(
+            id: 3,
+            layerId: 'mapillary-signs-circle',
+            properties: {
+              'id': 'mly1',
+              'cat': 'no_parking',
+              'calle': 'AGUERO',
+              'yr': 2025,
+            },
+          ),
+        ],
+      );
+      expect(allOverlap.length, 3);
+      expect(allOverlap[0], isA<SelectedMapillarySign>());
+      expect(allOverlap[1], isA<SelectedBusZone>());
+      expect(allOverlap[2], isA<SelectedVereda>());
+      expect(cabaParkingMinZoom, 10.0);
+      expect(cabaParkingMaxZoom, 15.0);
     });
 
     test('buildOfflineFallbackStyleJson produces valid MapLibre v8 JSON', () {
@@ -358,7 +396,7 @@ void main() {
       LayerVisibility? observedLayers;
       LngLat? observedUserLocation;
       LngLat? flewTo;
-      ValueChanged<SelectedFeature?>? triggerSelect;
+      ValueChanged<List<SelectedFeature>>? triggerSelectAll;
 
       final fakeFix = const GpsFix(
         lat: -34.6037,
@@ -393,6 +431,7 @@ void main() {
               required selectedFeature,
               required userLocation,
               required onSelectFeature,
+              required onSelectFeatures,
               required onViewportChanged,
               required onMapReady,
               required onOfflineFallbackChanged,
@@ -400,7 +439,7 @@ void main() {
               observedDarkMode = darkMode;
               observedLayers = layers;
               observedUserLocation = userLocation;
-              triggerSelect = onSelectFeature;
+              triggerSelectAll = onSelectFeatures;
               onMapReady(
                 ParkingMapHandle((lng, lat, {double zoom = 16.0}) async {
                   flewTo = LngLat(lng, lat);
@@ -434,8 +473,18 @@ void main() {
       expect(observedUserLocation, const LngLat(-58.3816, -34.6037));
       expect(flewTo, const LngLat(-58.3816, -34.6037));
 
-      // Simulate tapping a metered vereda on the map
-      triggerSelect?.call(
+      // Simulate tapping an overlapping Bus Stop + Metered Vereda on the map
+      triggerSelectAll?.call([
+        SelectedBusZone(
+          const LngLat(-58.4027, -34.5917),
+          BusZoneProps.fromMap({
+            'calle': 'AGUERO',
+            'altura': '1650',
+            'barrio': 'Recoleta',
+            'lineas': '12, 39',
+            'verif': 'mly_osm',
+          }),
+        ),
         SelectedVereda(
           const LngLat(-58.4027, -34.5917),
           VeredaProps.fromMap({
@@ -446,14 +495,39 @@ void main() {
             'barrio': 'Recoleta',
             'rule': 5,
           }),
-          contextAlerts: const ['Escuela cercana (±10 m en horario escolar · verificá Sube y Baja)'],
+          contextAlerts: const [
+            'Escuela cercana (±10 m en horario escolar · verificá Sube y Baja)',
+            'Banco cercano (±10 m Lun–Vie 10–15 h · sin detención)',
+            'Feria Barrial FIAB cercana (Mar 08:00-14:00)',
+          ],
         ),
-      );
+      ]);
+      await tester.pumpAndSettle();
+
+      // Shows highest-priority overlapping item first (Bus Zone) and switcher pills
+      expect(find.text('Parada de colectivo (±10 m)'), findsOneWidget);
+      expect(find.text('Vereda'), findsOneWidget);
+
+      // Switch to overlapping Vereda via switcher chip
+      await tester.tap(find.text('Vereda'));
       await tester.pumpAndSettle();
 
       expect(find.text('AGUERO'), findsOneWidget);
       expect(find.text('Blinkay: Agüero 1652'), findsOneWidget);
-      expect(find.textContaining('Escuela cercana'), findsOneWidget);
+      // 3rd alert is hidden in compact mode until expanded
+      expect(find.textContaining('Feria Barrial FIAB'), findsNothing);
+
+      // Maximize popup -> all 3 alerts & extra metadata become visible
+      await tester.tap(find.byTooltip('Ampliar'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Feria Barrial FIAB'), findsOneWidget);
+      expect(find.textContaining('Regla base:'), findsOneWidget);
+      expect(find.byTooltip('Contraer'), findsOneWidget);
+
+      // Minimize back
+      await tester.tap(find.byTooltip('Contraer'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Ampliar'), findsOneWidget);
 
       // Close card
       await tester.tap(find.byTooltip('Cerrar'));
