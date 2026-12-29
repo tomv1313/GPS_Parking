@@ -771,10 +771,14 @@ final RegExp _reAltSingle = RegExp(r'(\d+)');
 final List<(RegExp, String)> _blinkayAccentRules = [
   for (final entry in const <String, String>{
     'AGUERO': 'Agüero',
+    'AGUSTIN': 'Agustín',
     'ALVAREZ': 'Álvarez',
     'AMENABAR': 'Amenábar',
+    'AMERICA': 'América',
+    'ANDRES': 'Andrés',
     'ANGEL': 'Ángel',
     'ARAOZ': 'Aráoz',
+    'ASUNCION': 'Asunción',
     'AZCUENAGA': 'Azcuénaga',
     'BALBIN': 'Balbín',
     'BARTOLOME': 'Bartolomé',
@@ -783,53 +787,281 @@ final List<(RegExp, String)> _blinkayAccentRules = [
     'BOLIVAR': 'Bolívar',
     'BOYACA': 'Boyacá',
     'CERVINO': 'Cerviño',
+    'CESAR': 'César',
     'COLON': 'Colón',
+    'CONCEPCION': 'Concepción',
     'CONSTITUCION': 'Constitución',
     'CORDOBA': 'Córdoba',
+    'CRISTOBAL': 'Cristóbal',
     'DEAN': 'Deán',
     'DIAZ': 'Díaz',
+    'EJERCITO': 'Ejército',
     'ENTRE RIOS': 'Entre Ríos',
+    'FELIX': 'Félix',
+    'FERNANDEZ': 'Fernández',
+    'GARCIA': 'García',
     'GASCON': 'Gascón',
     'GOMEZ': 'Gómez',
+    'GONZALEZ': 'González',
     'GUEMES': 'Güemes',
+    'GUTIERREZ': 'Gutiérrez',
+    'HECTOR': 'Héctor',
+    'HERNANDEZ': 'Hernández',
+    'HEROES': 'Héroes',
     'HIPOLITO': 'Hipólito',
+    'JARDIN': 'Jardín',
+    'JIMENEZ': 'Jiménez',
+    'JOAQUIN': 'Joaquín',
     'JOSE': 'José',
     'JUAREZ': 'Juárez',
+    'JULIAN': 'Julián',
     'LOPEZ': 'López',
     'MAIPU': 'Maipú',
     'MARIA': 'María',
     'MARMOL': 'Mármol',
     'MARTIN': 'Martín',
+    'MARTINEZ': 'Martínez',
+    'MATIAS': 'Matías',
     'MELIAN': 'Melián',
+    'MENDEZ': 'Méndez',
     'MEXICO': 'México',
     'MUNIZ': 'Muñiz',
+    'NESTOR': 'Néstor',
     'NICOLAS': 'Nicolás',
+    'NUNEZ': 'Núñez',
     'OLAZABAL': 'Olazábal',
+    'ORTUZAR': 'Ortúzar',
     'PARANA': 'Paraná',
     'PENA': 'Peña',
+    'PEREZ': 'Pérez',
     'PERON': 'Perón',
     'PERU': 'Perú',
     'POTOSI': 'Potosí',
     'PUEYRREDON': 'Pueyrredón',
+    'RAMIREZ': 'Ramírez',
     'RAMON': 'Ramón',
     'RAUL': 'Raúl',
+    'REPUBLICA': 'República',
     'RODRIGUEZ': 'Rodríguez',
+    'RUBEN': 'Rubén',
     'SAENZ': 'Sáenz',
     'SAENZ PENA': 'Sáenz Peña',
+    'SAN CRISTOBAL': 'San Cristóbal',
     'SAN MARTIN': 'San Martín',
     'SAN NICOLAS': 'San Nicolás',
     'SANCHEZ': 'Sánchez',
     'SANTA FE': 'Santa Fe',
     'SARANDI': 'Sarandí',
+    'SEBASTIAN': 'Sebastián',
+    'SIMON': 'Simón',
     'SOLIS': 'Solís',
+    'SUAREZ': 'Suárez',
     'SUPERI': 'Superí',
     'TACUARI': 'Tacuarí',
+    'TOMAS': 'Tomás',
     'TUCUMAN': 'Tucumán',
+    'VALENTIN': 'Valentín',
+    'VAZQUEZ': 'Vázquez',
     'VELEZ': 'Vélez',
+    'VICTOR': 'Víctor',
     'YAPEYU': 'Yapeyú',
   }.entries)
     (RegExp('\\b${entry.key}\\b', caseSensitive: false), entry.value),
 ];
+
+final List<(RegExp, String)> _titlePrefixRules = [
+  (RegExp(r'^TTE\.?\s*GRAL\.?$', caseSensitive: false), 'Tte. Gral.'),
+  (RegExp(r'^DR\.?$', caseSensitive: false), 'Dr.'),
+  (RegExp(r'^DRA\.?$', caseSensitive: false), 'Dra.'),
+  (RegExp(r'^GRAL\.?$', caseSensitive: false), 'Gral.'),
+  (RegExp(r'^TTE\.?$', caseSensitive: false), 'Tte.'),
+  (RegExp(r'^TCNEL\.?$', caseSensitive: false), 'Tcnel.'),
+  (RegExp(r'^CNEL\.?$', caseSensitive: false), 'Cnel.'),
+  (RegExp(r'^ING\.?$', caseSensitive: false), 'Ing.'),
+  (RegExp(r'^PRES\.?$', caseSensitive: false), 'Pres.'),
+  (RegExp(r'^PTE\.?$', caseSensitive: false), 'Pres.'),
+  (RegExp(r'^ALMTE\.?$', caseSensitive: false), 'Almte.'),
+  (RegExp(r'^ALTE\.?$', caseSensitive: false), 'Almte.'),
+  (RegExp(r'^BRIG\.?$', caseSensitive: false), 'Brig.'),
+  (RegExp(r'^CAP\.?$', caseSensitive: false), 'Cap.'),
+  (RegExp(r'^CMTE\.?$', caseSensitive: false), 'Cmte.'),
+  (RegExp(r'^COM\.?$', caseSensitive: false), 'Com.'),
+  (RegExp(r'^GDOR\.?$', caseSensitive: false), 'Gdor.'),
+  (RegExp(r'^INT\.?$', caseSensitive: false), 'Int.'),
+  (RegExp(r'^MONS\.?$', caseSensitive: false), 'Mons.'),
+  (RegExp(r'^PBRO\.?$', caseSensitive: false), 'Pbro.'),
+  (RegExp(r'^PROF\.?$', caseSensitive: false), 'Prof.'),
+  (RegExp(r'^SGTO\.?$', caseSensitive: false), 'Sgto.'),
+  (RegExp(r'^MY\.?$', caseSensitive: false), 'My.'),
+  (RegExp(r'^FRAY$', caseSensitive: false), 'Fray'),
+  (RegExp(r'^SOLD\.?$', caseSensitive: false), 'Sold.'),
+];
+
+final RegExp _reTrailingTitle = RegExp(
+  r'\s+(TTE\.?\s*GRAL\.?|DR\.?|DRA\.?|GRAL\.?|TTE\.?|TCNEL\.?|CNEL\.?|ING\.?|PRES\.?|PTE\.?|ALMTE\.?|ALTE\.?|BRIG\.?|CAP\.?|CMTE\.?|GDOR\.?|INT\.?|MONS\.?|PBRO\.?|PROF\.?|SGTO\.?)$',
+  caseSensitive: false,
+);
+final RegExp _reRoadEnd = RegExp(
+  r'\b(AVDA\.?|AV\.?|AVENIDA|BV\.?|BOULEVARD|PJE\.?|PASAJE)$',
+  caseSensitive: false,
+);
+final RegExp _reRoadStart = RegExp(
+  r'^(AVDA\.?|AV\.?|AVENIDA|BV\.?|BOULEVARD|PJE\.?|PASAJE)\s+',
+  caseSensitive: false,
+);
+final RegExp _reTrailingNum = RegExp(r'^(.+?)\s+(\d{1,5}(?:\s*[-–]\s*\d{1,5})?)$');
+final RegExp _reNumPrecededByPrep = RegExp(
+  r'\b(?:DE|DEL|N°|Nº|NRO\.?)$',
+  caseSensitive: false,
+);
+const Set<String> _lowerConnectors = {
+  'de',
+  'del',
+  'la',
+  'las',
+  'los',
+  'y',
+  'e',
+  'al',
+  'a',
+  'en',
+};
+
+String _canonicalRoadPrefix(String token) {
+  final up = token.toUpperCase().replaceAll(RegExp(r'\.$'), '');
+  if (up == 'AV' || up == 'AVDA' || up == 'AVENIDA') return 'Av.';
+  if (up == 'BV' || up == 'BOULEVARD') return 'Bv.';
+  if (up == 'PJE' || up == 'PASAJE') return 'Pje.';
+  return token;
+}
+
+String? _matchExactTitle(String token) {
+  final clean = token.trim();
+  for (final (re, label) in _titlePrefixRules) {
+    if (re.hasMatch(clean)) return label;
+  }
+  return null;
+}
+
+String _applySpanishTitleCase(String raw) {
+  var nice = raw.toLowerCase().replaceAllMapped(
+        _reTitleCase,
+        (m) => '${m.group(1)!}${m.group(2)!.toUpperCase()}',
+      );
+  for (final (re, replacement) in _blinkayAccentRules) {
+    nice = nice.replaceAll(re, replacement);
+  }
+  final words = nice.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  for (var i = 1; i < words.length; i++) {
+    final low = words[i].toLowerCase();
+    if (_lowerConnectors.contains(low)) {
+      words[i] = low;
+    }
+  }
+  return words.join(' ');
+}
+
+/// Formats an inverted GCBA street name into natural Spanish reading order:
+/// e.g. `"Anchorena, Tomas Manuel De, Dr."` -> `"Dr. Tomás Manuel de Anchorena"`,
+/// `"Gomez, Valentin"` -> `"Valentín Gómez"`,
+/// `"JUSTO, JUAN B. AV."` -> `"Av. Juan B. Justo"`.
+String formatCabaStreetName(String rawStreet) {
+  var s = rawStreet.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (s.isEmpty) return '';
+
+  var roadPrefix = '';
+  final mRoadStart = _reRoadStart.firstMatch(s);
+  if (mRoadStart != null) {
+    roadPrefix = _canonicalRoadPrefix(mRoadStart.group(1)!);
+    s = s.substring(mRoadStart.end).trim();
+  }
+  final mRoadEnd = _reRoadEnd.firstMatch(s);
+  if (mRoadEnd != null) {
+    if (roadPrefix.isEmpty) {
+      roadPrefix = _canonicalRoadPrefix(mRoadEnd.group(1)!);
+    }
+    s = s
+        .substring(0, mRoadEnd.start)
+        .replaceAll(RegExp(r',\s*$'), '')
+        .trim();
+  }
+
+  var titlePrefix = '';
+  if (s.contains(',')) {
+    final parts =
+        s.split(',').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+    while (parts.length >= 2) {
+      final maybeTitle = _matchExactTitle(parts.last);
+      if (maybeTitle != null) {
+        titlePrefix =
+            titlePrefix.isNotEmpty ? '$maybeTitle $titlePrefix' : maybeTitle;
+        parts.removeLast();
+      } else {
+        break;
+      }
+    }
+    if (parts.length >= 2) {
+      var given = parts.sublist(1).join(' ').trim();
+      final mTrail = _reTrailingTitle.firstMatch(given);
+      if (mTrail != null) {
+        final matched = _matchExactTitle(mTrail.group(1)!);
+        if (matched != null) {
+          titlePrefix =
+              titlePrefix.isNotEmpty ? '$titlePrefix $matched' : matched;
+          given = given.substring(0, mTrail.start).trim();
+        }
+      }
+      s = '$given ${parts.first}'.trim();
+    } else if (parts.length == 1) {
+      s = parts.first;
+    }
+  } else {
+    final mTrail = _reTrailingTitle.firstMatch(s);
+    if (mTrail != null) {
+      final matched = _matchExactTitle(mTrail.group(1)!);
+      if (matched != null) {
+        titlePrefix = matched;
+        s = s.substring(0, mTrail.start).trim();
+      }
+    }
+  }
+
+  final niceCore = _applySpanishTitleCase(s);
+  return [roadPrefix, titlePrefix, niceCore]
+      .where((p) => p.isNotEmpty)
+      .join(' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// Formats a full CABA address (combined like `"Anchorena, Tomas Manuel De, Dr. 441"`
+/// or split into street + [rawAltura]) into natural Spanish order
+/// (`"Dr. Tomás Manuel de Anchorena 441"`).
+String formatCabaAddress(String rawAddress, [String rawAltura = '']) {
+  final cleanAddr = rawAddress.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final cleanAlt = rawAltura.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (cleanAddr.isEmpty && cleanAlt.isEmpty) return '';
+
+  if (cleanAlt.isNotEmpty) {
+    final street = formatCabaStreetName(cleanAddr);
+    return [street, cleanAlt].where((p) => p.isNotEmpty).join(' ').trim();
+  }
+
+  final mNum = _reTrailingNum.firstMatch(cleanAddr);
+  if (mNum != null && !_reNumPrecededByPrep.hasMatch(mNum.group(1)!.trim())) {
+    final street = formatCabaStreetName(mNum.group(1)!);
+    return '$street ${mNum.group(2)!}'.trim();
+  }
+  return formatCabaStreetName(cleanAddr);
+}
+
+/// Formats CABA barrio names with proper Spanish accents & connectors.
+String formatCabaBarrio(String rawBarrio) {
+  final clean = rawBarrio.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (clean.isEmpty) return '';
+  if (clean.toLowerCase() == 'agronomia') return 'Agronomía';
+  return _applySpanishTitleCase(clean);
+}
 
 /// Normalize GCBA callejero street ("JUSTO, JUAN B. AV.", "1301 - 1399")
 /// to Blinkay search format ("Av. Juan B. Justo 1351").

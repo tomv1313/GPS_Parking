@@ -151,13 +151,17 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           conv: props.conv,
         );
         final accent = _parseHexColor(ev.color);
+        final niceStreet = props.calle.isNotEmpty
+            ? formatCabaStreetName(props.calle)
+            : 'Vereda CABA';
+        final niceBarrio = formatCabaBarrio(props.barrio);
         final ladoLabel = props.lado == 'I'
             ? 'Mano izq.'
             : (props.lado == 'D' ? 'Mano der.' : '');
         final subtitleParts = [
           if (props.alt.isNotEmpty) props.alt,
           if (ladoLabel.isNotEmpty) ladoLabel,
-          if (props.barrio.isNotEmpty) props.barrio,
+          if (niceBarrio.isNotEmpty) niceBarrio,
         ];
         final isMetered = props.rule == RuleCode.meteredSimple ||
             props.rule == RuleCode.meteredProgressive;
@@ -171,8 +175,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         final hiddenAlerts = contextAlerts.length - alertsToShow.length;
 
         final veredaCopyAddr = _joinNonEmpty([
-          '${props.calle} ${props.alt}'.trim(),
-          props.barrio,
+          formatCabaAddress(props.calle, props.alt),
+          niceBarrio,
         ]);
 
         return Column(
@@ -180,7 +184,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _HeaderRow(
-              title: props.calle.isNotEmpty ? props.calle : 'Vereda CABA',
+              title: niceStreet,
               subtitle: subtitleParts.join(' · '),
               copyAddressText: veredaCopyAddr,
               accent: accent,
@@ -290,8 +294,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
 
       case SelectedBusZone(:final props):
         final busAddr = _joinNonEmpty([
-          '${props.calle} ${props.altura}'.trim(),
-          props.barrio,
+          formatCabaAddress(props.calle, props.altura),
+          formatCabaBarrio(props.barrio),
         ]);
         return _SimpleCardBody(
           title: 'Parada de colectivo (±10 m)',
@@ -314,7 +318,10 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedGarage(:final props):
-        final garageAddr = _joinNonEmpty([props.dir, props.barrio]);
+        final garageAddr = _joinNonEmpty([
+          formatCabaAddress(props.dir),
+          formatCabaBarrio(props.barrio),
+        ]);
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Garaje comercial',
           subtitle: garageAddr,
@@ -340,9 +347,14 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedCajon(:final props):
-        final cajonAddr = _joinNonEmpty([props.calle, props.barrio]);
+        final rawCajonAddr =
+            props.label.trim().isNotEmpty ? props.label : props.calle;
+        final cajonAddr = _joinNonEmpty([
+          formatCabaAddress(rawCajonAddr),
+          formatCabaBarrio(props.barrio),
+        ]);
         return _SimpleCardBody(
-          title: props.label.isNotEmpty ? props.label : 'Cajón especial',
+          title: _cajonCardTitle(props.kind),
           subtitle: cajonAddr,
           copyAddressText: cajonAddr,
           detail: props.horario.isNotEmpty
@@ -361,7 +373,10 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedEntorno(:final props):
-        final entornoAddr = _joinNonEmpty([props.dir, props.barrio]);
+        final entornoAddr = _joinNonEmpty([
+          formatCabaAddress(props.dir),
+          formatCabaBarrio(props.barrio),
+        ]);
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Entorno sensible',
           subtitle: entornoAddr,
@@ -390,7 +405,10 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
 
       case SelectedExtraUrbano(:final props):
         final isFeria = props.kind == ExtraUrbanoKind.feria;
-        final extraAddr = _joinNonEmpty([props.dir, props.barrio]);
+        final extraAddr = _joinNonEmpty([
+          formatCabaAddress(props.dir),
+          formatCabaBarrio(props.barrio),
+        ]);
         final feriaSched = isFeria
             ? formatFeriaWeeklySchedule(
                 dow: props.dow,
@@ -404,7 +422,9 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             ? formatFeriaWeeklyDay(props.dow, props.dia)
             : (props.dia ?? '');
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty ? props.nombre : 'Extra urbano',
+          title: props.nombre.isNotEmpty
+              ? props.nombre
+              : _extraUrbanoKindLabel(props.kind),
           subtitle: extraAddr,
           copyAddressText: extraAddr.isNotEmpty ? extraAddr : props.nombre,
           detail: feriaSched.isNotEmpty
@@ -428,8 +448,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
 
       case SelectedMapillarySign(:final props):
         final mlyAddr = _joinNonEmpty([
-          '${props.calle} ${props.altura}'.trim(),
-          props.barrio,
+          formatCabaAddress(props.calle, props.altura),
+          formatCabaBarrio(props.barrio),
         ]);
         return _SimpleCardBody(
           title: 'Cartel en calle · ${_mapillaryCatLabel(props.cat)}',
@@ -496,8 +516,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
 
       case SelectedReport(:final report):
         final repAddr = _joinNonEmpty([
-          '${report.street} ${report.altura}'.trim(),
-          report.barrio,
+          formatCabaAddress(report.street, report.altura),
+          formatCabaBarrio(report.barrio),
         ]);
         return _SimpleCardBody(
           title: report.category.label,
@@ -785,6 +805,14 @@ String _entornoKindLabel(EntornoKind kind) {
     EntornoKind.subte => 'Boca de Subte',
     EntornoKind.banco => 'Entidad bancaria (±10 m)',
     EntornoKind.embajada => 'Embajada / Consulado',
+  };
+}
+
+String _cajonCardTitle(CajonKind kind) {
+  return switch (kind) {
+    CajonKind.cargaDescarga => 'Cajón Azul (Carga y Descarga)',
+    CajonKind.paradaTaxi => 'Parada de Taxis',
+    CajonKind.cajonMotos => 'Cajón Exclusivo Motos',
   };
 }
 

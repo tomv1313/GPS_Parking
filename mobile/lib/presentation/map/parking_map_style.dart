@@ -494,6 +494,20 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
     {
+      'id': 'selected-via-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'vias_restringidas',
+      'minzoom': 13,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.5, 16, 12.5],
+      },
+    },
+    {
       'id': 'vias-restringidas-line',
       'type': 'line',
       'source': cabaParkingSourceId,
@@ -515,7 +529,21 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
-    // 3. Veredas (Mapillary alert glow + solid + dashed + selection highlight)
+    // 3. Veredas (selection casing + Mapillary alert glow + solid + dashed)
+    {
+      'id': 'vereda-selected-glow',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.0, 15, 11.0, 17, 14.0],
+      },
+    },
     {
       'id': 'veredas-alert-casing',
       'type': 'line',
@@ -611,37 +639,21 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         ],
       },
     },
-    {
-      'id': 'vereda-selected-glow',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'veredas',
-      'minzoom': 13,
-      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.6,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13, 3.0, 15, 5.2, 17, 7.6],
-      },
-    },
-    {
-      'id': 'vereda-selected-line',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'veredas',
-      'minzoom': 13,
-      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.22,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.2, 17, 5.0],
-      },
-    },
-
     // 4. Bus stop 20m curb prohibition bays
+    {
+      'id': 'selected-bus-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'paradas_colectivo_zonas',
+      'minzoom': 14,
+      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 12.0, 17, 17.0],
+      },
+    },
     {
       'id': 'paradas-zonas-halo',
       'type': 'line',
@@ -691,6 +703,20 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
     },
 
     // 4b. Pasos ferroviarios a nivel ±50m curb prohibition zones
+    {
+      'id': 'selected-paso-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'pasos_nivel_zonas',
+      'minzoom': 13.5,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 12.0, 17, 17.5],
+      },
+    },
     {
       'id': 'pasos-nivel-zonas-halo',
       'type': 'line',
@@ -943,6 +969,20 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
 
     // 6c. Extras urbanos (Ferias FIAB como línea de cuadra + Decks gastronómicos + Ecobici)
     {
+      'id': 'selected-feria-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 13.8,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 12.0, 16.5, 17.0],
+      },
+    },
+    {
       'id': 'ferias-line-halo',
       'type': 'line',
       'source': cabaParkingSourceId,
@@ -1188,68 +1228,8 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
-    // 9. High-contrast selection outline / ring for the active popup element
-    //    (dark border on light basemap, white border on dark basemap; configurable)
-    {
-      'id': 'selected-bus-outline',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'paradas_colectivo_zonas',
-      'minzoom': 14,
-      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 6.2, 17, 10.6],
-      },
-    },
-    {
-      'id': 'selected-paso-outline',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'pasos_nivel_zonas',
-      'minzoom': 13.5,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13.5, 6.2, 17, 11.0],
-      },
-    },
-    {
-      'id': 'selected-feria-outline',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'extras_urbanos',
-      'minzoom': 14,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 7.2, 17, 11.8],
-      },
-    },
-    {
-      'id': 'selected-via-outline',
-      'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'vias_restringidas',
-      'minzoom': 12,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.6,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 12, 3.2, 16, 7.4],
-      },
-    },
+    // 9. High-contrast selection outline / rings for zona & point elements
+    //    (linear casings sit directly beneath their target line layers above)
     {
       'id': 'selected-zona-outline',
       'type': 'line',
@@ -1260,8 +1240,8 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
         'line-color': selBorder,
-        'line-opacity': 0.95,
-        'line-width': 3.2,
+        'line-opacity': 0.96,
+        'line-width': 4.2,
       },
     },
     {
@@ -1720,21 +1700,34 @@ void applyRegimeStyleUpdates({
 }
 
 Expression<bool> buildVeredaSelectionFilter(SelectedFeature? selected) {
-  if (selected is SelectedVereda && selected.props.id.isNotEmpty) {
-    return Expression<bool>.raw([
-      '==',
-      [
-        'to-string',
-        ['get', 'id'],
-      ],
-      selected.props.id,
-    ]);
+  if (selected is SelectedVereda) {
+    final p = selected.props;
+    if (p.id.isNotEmpty) {
+      return Expression<bool>.raw([
+        '==',
+        [
+          'to-string',
+          ['get', 'id'],
+        ],
+        p.id,
+      ]);
+    }
+    if (p.calle.isNotEmpty) {
+      return Expression<bool>.raw([
+        'all',
+        ['==', ['to-string', ['get', 'calle']], p.calle],
+        if (p.alt.isNotEmpty) ['==', ['to-string', ['get', 'alt']], p.alt],
+        if (p.lado.isNotEmpty) ['==', ['to-string', ['get', 'lado']], p.lado],
+        if (p.barrio.isNotEmpty)
+          ['==', ['to-string', ['get', 'barrio']], p.barrio],
+      ]);
+    }
   }
   return Expression<bool>.raw([
     '==',
     [
       'to-string',
-      ['get', 'id'],
+      ['get', 'calle'],
     ],
     '__none__',
   ]);
@@ -1771,7 +1764,6 @@ void applySelectionHighlight({
 
   final verFilter = buildVeredaSelectionFilter(active);
   style.layers.get<LineStyleLayer>('vereda-selected-glow')?.filter = verFilter;
-  style.layers.get<LineStyleLayer>('vereda-selected-line')?.filter = verFilter;
 
   style.layers.get<LineStyleLayer>('selected-bus-outline')?.filter =
       active is SelectedBusZone
@@ -1866,9 +1858,25 @@ void applySelectionHighlight({
           : _neverMatchFilter('nombre');
 
   style.layers.get<CircleStyleLayer>('selected-mly-ring')?.filter =
-      (active is SelectedMapillarySign && active.props.id.isNotEmpty)
-          ? _eqStr('id', active.props.id)
-          : _neverMatchFilter('id');
+      active is SelectedMapillarySign
+          ? (active.props.id.isNotEmpty
+              ? _eqStr('id', active.props.id)
+              : Expression<bool>.raw([
+                  'all',
+                  ['==', ['get', 'cat'], active.props.cat.value],
+                  if (active.props.calle.isNotEmpty)
+                    ['==', ['to-string', ['get', 'calle']], active.props.calle],
+                  if (active.props.altura.isNotEmpty)
+                    [
+                      '==',
+                      ['to-string', ['get', 'altura']],
+                      active.props.altura,
+                    ],
+                  if (active.props.yr > 0) ['==', ['get', 'yr'], active.props.yr],
+                  ['==', ['get', 'dir'], active.props.dir],
+                  ['==', ['get', 'ang'], active.props.ang],
+                ]))
+          : _neverMatchFilter('cat');
 }
 
 GeoJsonData buildPointFeatureCollection(LngLat? point) {

@@ -708,11 +708,26 @@ export const ParkingMap = memo(function ParkingMap({
     };
 
     const verFilter: maplibregl.FilterSpecification =
-      active?.type === 'vereda' && active.props.id
-        ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
-        : never('id');
+      active?.type === 'vereda'
+        ? active.props.id
+          ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
+          : active.props.calle
+            ? ([
+                'all',
+                ['==', ['to-string', ['get', 'calle']], String(active.props.calle)],
+                ...(active.props.alt
+                  ? [['==', ['to-string', ['get', 'alt']], String(active.props.alt)]]
+                  : []),
+                ...(active.props.lado
+                  ? [['==', ['to-string', ['get', 'lado']], String(active.props.lado)]]
+                  : []),
+                ...(active.props.barrio
+                  ? [['==', ['to-string', ['get', 'barrio']], String(active.props.barrio)]]
+                  : []),
+              ] as unknown as maplibregl.FilterSpecification)
+            : never('calle')
+        : never('calle');
     setFilterSafe('vereda-selected-glow', verFilter);
-    setFilterSafe('vereda-selected-line', verFilter);
 
     setFilterSafe(
       'selected-bus-outline',
@@ -832,9 +847,23 @@ export const ParkingMap = memo(function ParkingMap({
 
     setFilterSafe(
       'selected-mly-ring',
-      active?.type === 'mapillary' && active.props.id
-        ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
-        : never('id'),
+      active?.type === 'mapillary'
+        ? active.props.id
+          ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
+          : ([
+              'all',
+              ['==', ['get', 'cat'], String(active.props.cat || '')],
+              ...(active.props.calle
+                ? [['==', ['to-string', ['get', 'calle']], String(active.props.calle)]]
+                : []),
+              ...(active.props.altura
+                ? [['==', ['to-string', ['get', 'altura']], String(active.props.altura)]]
+                : []),
+              ...(active.props.yr ? [['==', ['get', 'yr'], Number(active.props.yr)]] : []),
+              ['==', ['get', 'dir'], Number(active.props.dir ?? 0)],
+              ['==', ['get', 'ang'], Number(active.props.ang ?? 0)],
+            ] as unknown as maplibregl.FilterSpecification)
+        : never('cat'),
     );
 
     const ptSrc = map.getSource('selected-point') as maplibregl.GeoJSONSource | undefined;
@@ -1356,98 +1385,94 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 10b. High-contrast selection outline / ring for active popup element
-    //      (dark border on light basemap, white border on dark basemap; configurable)
+    // 10b. High-contrast selection casings (placed beneath each linear layer so
+    //      the dark/white border wraps both sides & rounded ends without hiding inner color)
     const selBorder = propsRef.current.darkMode ? '#ffffff' : '#0f172a';
-    map.addLayer({
-      id: 'vereda-selected-glow',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'veredas',
-      minzoom: 13,
-      filter: ['==', ['to-string', ['get', 'id']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.6,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13, 3.0, 15, 5.2, 17, 7.6],
+    map.addLayer(
+      {
+        id: 'vereda-selected-glow',
+        type: 'line',
+        source: 'caba_parking',
+        'source-layer': 'veredas',
+        minzoom: 13,
+        filter: ['==', ['to-string', ['get', 'calle']], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.0, 15, 11.0, 17, 14.0],
+        },
       },
-    });
-    map.addLayer({
-      id: 'vereda-selected-line',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'veredas',
-      minzoom: 13,
-      filter: ['==', ['to-string', ['get', 'id']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.22,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.2, 17, 5.0],
+      'veredas-alert-casing',
+    );
+    map.addLayer(
+      {
+        id: 'selected-bus-outline',
+        type: 'line',
+        source: 'caba_parking',
+        'source-layer': 'paradas_colectivo_zonas',
+        minzoom: 14,
+        filter: ['==', ['to-string', ['get', 'calle']], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 14, 12.0, 17, 17.0],
+        },
       },
-    });
-    map.addLayer({
-      id: 'selected-bus-outline',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'paradas_colectivo_zonas',
-      minzoom: 14,
-      filter: ['==', ['to-string', ['get', 'calle']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 6.2, 17, 10.6],
+      'paradas-zonas-halo',
+    );
+    map.addLayer(
+      {
+        id: 'selected-paso-outline',
+        type: 'line',
+        source: 'caba_parking',
+        'source-layer': 'pasos_nivel_zonas',
+        minzoom: 13.5,
+        filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 12.0, 17, 17.5],
+        },
       },
-    });
-    map.addLayer({
-      id: 'selected-paso-outline',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'pasos_nivel_zonas',
-      minzoom: 13.5,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13.5, 6.2, 17, 11.0],
+      'pasos-nivel-zonas-halo',
+    );
+    map.addLayer(
+      {
+        id: 'selected-feria-outline',
+        type: 'line',
+        source: 'caba_parking',
+        'source-layer': 'extras_urbanos',
+        minzoom: 13.8,
+        filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 12.0, 16.5, 17.0],
+        },
       },
-    });
-    map.addLayer({
-      id: 'selected-feria-outline',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'extras_urbanos',
-      minzoom: 14,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.8,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 7.2, 17, 11.8],
+      'ferias-line-halo',
+    );
+    map.addLayer(
+      {
+        id: 'selected-via-outline',
+        type: 'line',
+        source: 'caba_parking',
+        'source-layer': 'vias_restringidas',
+        minzoom: 13,
+        filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.5, 16, 12.5],
+        },
       },
-    });
-    map.addLayer({
-      id: 'selected-via-outline',
-      type: 'line',
-      source: 'caba_parking',
-      'source-layer': 'vias_restringidas',
-      minzoom: 12,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': selBorder,
-        'line-opacity': 0.96,
-        'line-width': 2.6,
-        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 12, 3.2, 16, 7.4],
-      },
-    });
+      'vias-restringidas-line',
+    );
     map.addLayer({
       id: 'selected-zona-outline',
       type: 'line',
@@ -1458,8 +1483,8 @@ export const ParkingMap = memo(function ParkingMap({
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': selBorder,
-        'line-opacity': 0.95,
-        'line-width': 3.2,
+        'line-opacity': 0.96,
+        'line-width': 4.2,
       },
     });
     map.addLayer({

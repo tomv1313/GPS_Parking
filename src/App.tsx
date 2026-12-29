@@ -53,6 +53,8 @@ import {
   fmtArtHM,
   fmtArtShort,
   fmtDuration,
+  formatCabaAddress,
+  formatCabaBarrio,
   formatFeriaWeeklyDay,
   formatFeriaWeeklySchedule,
   normalizeStreetForBlinkay,
@@ -2119,7 +2121,7 @@ export function App() {
                 <StreetInspectBar
                   lat={activeSession.lat}
                   lng={activeSession.lng}
-                  address={`${activeSession.street} ${activeSession.altura}`.trim()}
+                  address={formatCabaAddress(activeSession.street, activeSession.altura)}
                   caption="Ver dónde dejaste el auto:"
                   onCopied={handleCopiedField}
                 />
@@ -2170,10 +2172,10 @@ export function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
-                          {p.calle} {p.alt}
+                          {formatCabaAddress(p.calle, p.alt) || 'Vereda CABA'}
                         </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          Vereda {p.lado === 'I' ? 'Izquierda' : 'Derecha'} · {p.barrio || 'CABA'}
+                          Vereda {p.lado === 'I' ? 'Izquierda' : 'Derecha'} · {formatCabaBarrio(p.barrio) || 'CABA'}
                         </div>
                       </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
@@ -2327,7 +2329,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={`${p.calle} ${p.alt}${p.barrio ? ` · ${p.barrio}` : ''}`.trim()}
+                      address={[formatCabaAddress(p.calle, p.alt), formatCabaBarrio(p.barrio)].filter(Boolean).join(' · ')}
                       showMapillaryAttribution={p.mnp > 0 || p.mcic > 0}
                       onCopied={handleCopiedField}
                     />
@@ -2346,6 +2348,12 @@ export function App() {
                 if (mlyYr > 0) sourcesList.push(`Mapillary (${mlyYr})`);
                 if (osmYr > 0) sourcesList.push(`OSM (${osmYr})`);
                 else if (bp.src === 'osm') sourcesList.push('OSM');
+                const busFormattedAddr = [
+                  formatCabaAddress(bp.calle, bp.altura),
+                  formatCabaBarrio(bp.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -2360,9 +2368,7 @@ export function App() {
                     </div>
                     <div className="kv-row">
                       <span>Ubicación</span>
-                      <strong>
-                        {bp.calle} {bp.altura}
-                      </strong>
+                      <strong>{busFormattedAddr || '—'}</strong>
                     </div>
                     <div className="kv-row">
                       <span>Líneas</span>
@@ -2378,7 +2384,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={`${bp.calle} ${bp.altura}${bp.barrio ? ` · ${bp.barrio}` : ''}`.trim()}
+                      address={busFormattedAddr}
                       caption="Corroborar parada en imágenes:"
                       showMapillaryAttribution
                       onCopied={handleCopiedField}
@@ -2387,85 +2393,111 @@ export function App() {
                 );
               })()
             ) : selected.type === 'garage' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>{selected.props.nombre}</strong>
-                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
-                    <X size={13} />
-                  </button>
-                </div>
-                <div className="badge info">Estacionamiento Pago (Off-street)</div>
-                <div className="kv-row">
-                  <span>Dirección</span>
-                  <strong>{selected.props.dir || '—'}</strong>
-                </div>
-                <div className="kv-row">
-                  <span>Tipo</span>
-                  <strong>{selected.props.tipo}</strong>
-                </div>
-                {selected.props.horas && (
-                  <div className="kv-row">
-                    <span>Horario</span>
-                    <strong>{selected.props.horas}</strong>
+              (() => {
+                const garageFormattedAddr = [
+                  formatCabaAddress(selected.props.dir),
+                  formatCabaBarrio(selected.props.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>{selected.props.nombre}</strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="badge info">Estacionamiento Pago (Off-street)</div>
+                    <div className="kv-row">
+                      <span>Dirección</span>
+                      <strong>{garageFormattedAddr || '—'}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Tipo</span>
+                      <strong>{selected.props.tipo}</strong>
+                    </div>
+                    {selected.props.horas && (
+                      <div className="kv-row">
+                        <span>Horario</span>
+                        <strong>{selected.props.horas}</strong>
+                      </div>
+                    )}
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={garageFormattedAddr || selected.props.nombre}
+                      caption="Ver acceso del garage:"
+                      onCopied={handleCopiedField}
+                    />
                   </div>
-                )}
-                <StreetInspectBar
-                  lat={selected.lngLat[1]}
-                  lng={selected.lngLat[0]}
-                  address={`${selected.props.dir || selected.props.nombre}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
-                  caption="Ver acceso del garage:"
-                  onCopied={handleCopiedField}
-                />
-              </div>
+                );
+              })()
             ) : selected.type === 'cajon' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>
-                    {selected.props.kind === 'carga_descarga'
-                      ? 'Cajón Azul (Carga y Descarga)'
-                      : selected.props.kind === 'parada_taxi'
-                        ? 'Parada de Taxis'
-                        : 'Cajón Exclusivo Motos'}
-                  </strong>
-                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
-                    <X size={13} />
-                  </button>
-                </div>
-                {selected.props.kind === 'carga_descarga' ? (
-                  <div
-                    className={`badge ${
-                      cajWindow.nowActive ? 'danger' : cajWindow.crossesIntoActive ? 'warn' : 'temp'
-                    }`}
-                  >
-                    {cajWindow.nowActive
-                      ? 'RESERVADO CARGA AHORA'
-                      : cajWindow.crossesIntoActive && cajWindow.firstOnMs
-                        ? `⚠ LIBRE AHORA · RESERVADO DESDE ${fmtArtShort(cajWindow.firstOnMs, liveNowMs)}`
-                        : `⏱ LIBRE TEMPORAL (hasta ${cajWindow.nextOnMs ? fmtArtShort(cajWindow.nextOnMs, liveNowMs) : '08:00'})`}
+              (() => {
+                const cajonFormattedAddr = [
+                  formatCabaAddress(selected.props.label || selected.props.calle),
+                  formatCabaBarrio(selected.props.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>
+                        {selected.props.kind === 'carga_descarga'
+                          ? 'Cajón Azul (Carga y Descarga)'
+                          : selected.props.kind === 'parada_taxi'
+                            ? 'Parada de Taxis'
+                            : 'Cajón Exclusivo Motos'}
+                      </strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    {selected.props.kind === 'carga_descarga' ? (
+                      <div
+                        className={`badge ${
+                          cajWindow.nowActive ? 'danger' : cajWindow.crossesIntoActive ? 'warn' : 'temp'
+                        }`}
+                      >
+                        {cajWindow.nowActive
+                          ? 'RESERVADO CARGA AHORA'
+                          : cajWindow.crossesIntoActive && cajWindow.firstOnMs
+                            ? `⚠ LIBRE AHORA · RESERVADO DESDE ${fmtArtShort(cajWindow.firstOnMs, liveNowMs)}`
+                            : `⏱ LIBRE TEMPORAL (hasta ${cajWindow.nextOnMs ? fmtArtShort(cajWindow.nextOnMs, liveNowMs) : '08:00'})`}
+                      </div>
+                    ) : (
+                      <div className="badge danger">RESERVADO 24 h</div>
+                    )}
+                    <div className="kv-row">
+                      <span>Ubicación</span>
+                      <strong>{cajonFormattedAddr || '—'}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Horario</span>
+                      <strong>{selected.props.horario}</strong>
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={cajonFormattedAddr}
+                      caption="Ver demarcación en la calle:"
+                      onCopied={handleCopiedField}
+                    />
                   </div>
-                ) : (
-                  <div className="badge danger">RESERVADO 24 h</div>
-                )}
-                <div className="kv-row">
-                  <span>Ubicación</span>
-                  <strong>{selected.props.label}</strong>
-                </div>
-                <div className="kv-row">
-                  <span>Horario</span>
-                  <strong>{selected.props.horario}</strong>
-                </div>
-                <StreetInspectBar
-                  lat={selected.lngLat[1]}
-                  lng={selected.lngLat[0]}
-                  address={`${selected.props.calle || selected.props.label}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
-                  caption="Ver demarcación en la calle:"
-                  onCopied={handleCopiedField}
-                />
-              </div>
+                );
+              })()
             ) : selected.type === 'entorno' ? (
               (() => {
                 const ep = selected.props;
                 const meta = ENTORNO_META[ep.kind] || ENTORNO_META.escuela;
+                const entornoFormattedAddr = [
+                  formatCabaAddress(ep.dir),
+                  formatCabaBarrio(ep.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
                 const win =
                   ep.sched === 'school'
                     ? schoolWindow
@@ -2516,13 +2548,10 @@ export function App() {
                         <span className="badge warn">Cartel prohibido en Mapillary (posible Sube y Baja)</span>
                       )}
                     </div>
-                    {ep.dir && (
+                    {entornoFormattedAddr && (
                       <div className="kv-row">
                         <span>Ubicación</span>
-                        <strong>
-                          {ep.dir}
-                          {ep.barrio ? ` · ${ep.barrio}` : ''}
-                        </strong>
+                        <strong>{entornoFormattedAddr}</strong>
                       </div>
                     )}
                     {ep.sub && (
@@ -2543,7 +2572,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={`${ep.dir || ep.nombre}${ep.barrio ? ` · ${ep.barrio}` : ''}`.trim()}
+                      address={entornoFormattedAddr || ep.nombre}
                       caption="Verificar señalización en el lugar:"
                       showMapillaryAttribution={ep.kind === 'escuela' && Number(ep.mly) === 1}
                       onCopied={handleCopiedField}
@@ -2662,6 +2691,12 @@ export function App() {
               (() => {
                 const xp = selected.props;
                 const isFeria = xp.kind === 'feria';
+                const extraFormattedAddr = [
+                  formatCabaAddress(xp.dir),
+                  formatCabaBarrio(xp.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
                 const feriaDow = typeof xp.dow === 'number' ? xp.dow : Number(xp.dow ?? -1);
                 const feriaH0 = typeof xp.h0 === 'number' ? xp.h0 : Number(xp.h0 ?? 480);
                 const feriaH1 = typeof xp.h1 === 'number' ? xp.h1 : Number(xp.h1 ?? 840);
@@ -2714,13 +2749,10 @@ export function App() {
                         {xp.kind === 'deck' ? 'CALZADA OCUPADA POR DECK' : 'DÁRSENA ECOBICI EN CALZADA'}
                       </div>
                     )}
-                    {xp.dir && (
+                    {extraFormattedAddr && (
                       <div className="kv-row">
                         <span>Ubicación</span>
-                        <strong>
-                          {xp.dir}
-                          {xp.barrio ? ` · ${xp.barrio}` : ''}
-                        </strong>
+                        <strong>{extraFormattedAddr}</strong>
                       </div>
                     )}
                     <div className="kv-row">
@@ -2741,41 +2773,49 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={`${xp.dir || xp.nombre}${xp.barrio ? ` · ${xp.barrio}` : ''}`.trim()}
+                      address={extraFormattedAddr || xp.nombre}
                       onCopied={handleCopiedField}
                     />
                   </div>
                 );
               })()
             ) : selected.type === 'mapillary' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>{MLY_LABELS[selected.props.cat] || 'Cartel detectado'}</strong>
-                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
-                    <X size={13} />
-                  </button>
-                </div>
-                <div className="kv-row">
-                  <span>Cuadra asociada</span>
-                  <strong>
-                    {selected.props.calle} {selected.props.altura}
-                  </strong>
-                </div>
-                <div className="kv-row">
-                  <span>Año · Rumbo · Desvío</span>
-                  <strong>
-                    {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
-                  </strong>
-                </div>
-                <StreetInspectBar
-                  lat={selected.lngLat[1]}
-                  lng={selected.lngLat[0]}
-                  address={`${selected.props.calle} ${selected.props.altura}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
-                  caption="Inspeccionar cartel en imágenes:"
-                  showMapillaryAttribution
-                  onCopied={handleCopiedField}
-                />
-              </div>
+              (() => {
+                const mlyFormattedAddr = [
+                  formatCabaAddress(selected.props.calle, selected.props.altura),
+                  formatCabaBarrio(selected.props.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>{MLY_LABELS[selected.props.cat] || 'Cartel detectado'}</strong>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="kv-row">
+                      <span>Cuadra asociada</span>
+                      <strong>{mlyFormattedAddr || '—'}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Año · Rumbo · Desvío</span>
+                      <strong>
+                        {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
+                      </strong>
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={mlyFormattedAddr}
+                      caption="Inspeccionar cartel en imágenes:"
+                      showMapillaryAttribution
+                      onCopied={handleCopiedField}
+                    />
+                  </div>
+                );
+              })()
             ) : selected.type === 'report' ? (
               (() => {
                 const r = selected.report;
@@ -2795,7 +2835,9 @@ export function App() {
                     <div className="kv-row">
                       <span>Ubicación</span>
                       <strong>
-                        {r.street} {r.altura} {r.barrio ? `(${r.barrio})` : ''}
+                        {[formatCabaAddress(r.street, r.altura), formatCabaBarrio(r.barrio)]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </strong>
                     </div>
                     <div className="kv-row">
@@ -2886,7 +2928,9 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={`${r.street} ${r.altura}${r.barrio ? ` · ${r.barrio}` : ''}`.trim()}
+                      address={[formatCabaAddress(r.street, r.altura), formatCabaBarrio(r.barrio)]
+                        .filter(Boolean)
+                        .join(' · ')}
                       onCopied={handleCopiedField}
                     />
                   </div>

@@ -277,4 +277,37 @@ test('formatFeriaWeeklySchedule outputs "Todos los <día>" only for constant wee
   assert.equal(prefs.highlightSelectedElement, false);
 });
 
+test('formatCabaAddress and formatCabaBarrio humanize inverted GCBA street names and preserve house numbers', async () => {
+  const { formatCabaAddress, formatCabaBarrio, formatCabaStreetName } = await import('../src/core/parkingRules.ts');
+
+  assert.equal(
+    formatCabaAddress('Anchorena, Tomas Manuel De, Dr. 441'),
+    'Dr. Tomás Manuel de Anchorena 441',
+  );
+  assert.equal(
+    formatCabaAddress('ANCHORENA, TOMAS MANUEL DE, DR. 439'),
+    'Dr. Tomás Manuel de Anchorena 439',
+  );
+  assert.equal(
+    formatCabaAddress('Gomez, Valentin 3163'),
+    'Valentín Gómez 3163',
+  );
+  assert.equal(
+    formatCabaAddress('JUSTO, JUAN B. AV. 1350'),
+    'Av. Juan B. Justo 1350',
+  );
+  assert.equal(
+    formatCabaAddress('AGUERO', '1602 - 1700'),
+    'Agüero 1602 - 1700',
+  );
+  assert.equal(
+    formatCabaStreetName('11 DE SEPTIEMBRE DE 1888'),
+    '11 de Septiembre de 1888',
+  );
+  assert.equal(formatCabaBarrio('VILLA ORTUZAR'), 'Villa Ortúzar');
+  assert.equal(formatCabaBarrio('SAN CRISTOBAL'), 'San Cristóbal');
+  assert.equal(formatCabaBarrio('NUNEZ'), 'Núñez');
+});
+
+
 

@@ -593,7 +593,7 @@ void main() {
       await tester.tap(find.text('Vereda'));
       await tester.pumpAndSettle();
 
-      expect(find.text('AGUERO'), findsOneWidget);
+      expect(find.text('Agüero'), findsOneWidget);
       expect(find.text('Blinkay: Agüero 1652'), findsOneWidget);
       // 3rd alert is hidden in compact mode until expanded
       expect(find.textContaining('Feria Barrial FIAB'), findsNothing);
@@ -615,21 +615,50 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Blinkay: Agüero 1652'), findsNothing);
 
-      // Entorno card translates raw sched='school' to readable Spanish label
+      // Cajón card uses unified element title and preserves full formatted address with house number
+      triggerSelectAll?.call([
+        SelectedCajon(
+          const LngLat(-58.4091, -34.6052),
+          CajonProps.fromMap({
+            'kind': 'carga_descarga',
+            'label': 'ANCHORENA, TOMAS MANUEL DE, DR. 439',
+            'calle': 'ANCHORENA, TOMAS MANUEL DE, DR.',
+            'barrio': 'BALVANERA',
+            'horario': 'Lun–Vie 08:00–20:00 h',
+          }),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Cajón Azul (Carga y Descarga)'), findsOneWidget);
+      expect(
+        find.text('Dr. Tomás Manuel de Anchorena 439 · Balvanera'),
+        findsOneWidget,
+      );
+
+      // Close card
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+
+      // Entorno card translates raw sched='school' and humanizes inverted GCBA street name
       triggerSelectAll?.call([
         SelectedEntorno(
           const LngLat(-58.4027, -34.5917),
           EntornoProps.fromMap({
             'kind': 'escuela',
             'nombre': 'Escuela N° 1',
-            'dir': 'AGUERO 1620',
-            'barrio': 'Recoleta',
+            'dir': 'Anchorena, Tomas Manuel De, Dr. 441',
+            'barrio': 'Balvanera',
             'sched': 'school',
             'rad': 10,
           }),
         ),
       ]);
       await tester.pumpAndSettle();
+      expect(find.text('Escuela N° 1'), findsOneWidget);
+      expect(
+        find.text('Dr. Tomás Manuel de Anchorena 441 · Balvanera'),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Ampliar'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Horario escolar hábil'), findsOneWidget);
@@ -643,9 +672,35 @@ void main() {
       expect(find.text('Referencias del mapa'), findsOneWidget);
       expect(find.text('Resaltar elemento seleccionado'), findsOneWidget);
 
-      // Selection border colors & FIAB weekly formatter checks
+      // Selection border colors, linear vereda filter fallback without id, and formatters
       expect(selectionBorderHex(false), '#0f172a');
       expect(selectionBorderHex(true), '#ffffff');
+      final noIdFilterJson = buildVeredaSelectionFilter(
+        SelectedVereda(
+          const LngLat(-58.4027, -34.5917),
+          VeredaProps.fromMap({
+            'calle': 'GOMEZ, VALENTIN',
+            'alt': '3101 - 3199',
+            'lado': 'I',
+            'barrio': 'BALVANERA',
+            'rule': 5,
+          }),
+        ),
+      ).toJson() as List<Object?>;
+      expect(noIdFilterJson.first, 'all');
+      expect(noIdFilterJson.length, greaterThanOrEqualTo(4));
+      expect(
+        formatCabaAddress('Gomez, Valentin 3163'),
+        'Valentín Gómez 3163',
+      );
+      expect(
+        formatCabaAddress('JUSTO, JUAN B. AV. 1350'),
+        'Av. Juan B. Justo 1350',
+      );
+      expect(
+        formatCabaStreetName('11 DE SEPTIEMBRE DE 1888'),
+        '11 de Septiembre de 1888',
+      );
       expect(
         formatFeriaWeeklySchedule(dow: 2, h0: 480, h1: 840, dia: 'Martes'),
         'Todos los martes · 08:00–14:00 h',
