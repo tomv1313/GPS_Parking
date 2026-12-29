@@ -43,3 +43,10 @@ Cada vez que se realicen cambios que afecten la app Android en `mobile/` (`mobil
   ```
 - Si cambia la versión en `mobile/pubspec.yaml`, renombrar o subir con el nombre `GPS_Parking_v<version>_arm64-v8a.apk` dentro de la misma carpeta `1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ` y actualizar el ID aquí y en el skill `gps-parking-git-workflow`.
 - Si `gdrive` no está conectado en el entorno actual, avisar al usuario claramente.
+
+## 4. Sincronización obligatoria de idiomas (ES / EN / PT)
+
+- Todo texto visible para el usuario nuevo o modificado en Web (`src/`) o APK Android (`mobile/`) debe mantenerse **sincronizado en todos los idiomas soportados (`es`, `en` y `pt`)** en el mismo commit.
+- Prohibido usar ternarios binarios `en ? ... : es` que hagan caer portugués en español: usar siempre catálogos i18n centralizados o un `switch` exhaustivo por idioma.
+- Mantener en verde los tests automáticos de paridad de traducciones.
+
