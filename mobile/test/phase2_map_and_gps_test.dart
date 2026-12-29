@@ -614,6 +614,46 @@ void main() {
       await tester.tap(find.byTooltip('Cerrar'));
       await tester.pumpAndSettle();
       expect(find.text('Blinkay: Agüero 1652'), findsNothing);
+
+      // Entorno card translates raw sched='school' to readable Spanish label
+      triggerSelectAll?.call([
+        SelectedEntorno(
+          const LngLat(-58.4027, -34.5917),
+          EntornoProps.fromMap({
+            'kind': 'escuela',
+            'nombre': 'Escuela N° 1',
+            'dir': 'AGUERO 1620',
+            'barrio': 'Recoleta',
+            'sched': 'school',
+            'rad': 10,
+          }),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ampliar'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Horario escolar hábil'), findsOneWidget);
+      expect(find.text('school'), findsNothing);
+
+      // Close card and open Legend sheet via top-right Legend button
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ver leyenda y opciones'));
+      await tester.pumpAndSettle();
+      expect(find.text('Referencias del mapa'), findsOneWidget);
+      expect(find.text('Resaltar elemento seleccionado'), findsOneWidget);
+
+      // Selection border colors & FIAB weekly formatter checks
+      expect(selectionBorderHex(false), '#0f172a');
+      expect(selectionBorderHex(true), '#ffffff');
+      expect(
+        formatFeriaWeeklySchedule(dow: 2, h0: 480, h1: 840, dia: 'Martes'),
+        'Todos los martes · 08:00–14:00 h',
+      );
+      expect(
+        formatFeriaWeeklySchedule(dow: -1, horario: 'Evento mensual'),
+        'Evento mensual',
+      );
     });
   });
 }

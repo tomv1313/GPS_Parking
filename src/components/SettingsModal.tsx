@@ -33,6 +33,7 @@ export interface ParkingSettingsState {
   uiScale: UiScale;
   highContrast: boolean;
   colorblindFriendly: boolean;
+  highlightSelectedElement: boolean;
   reducedMotion: boolean;
   hapticAlerts: boolean;
   soundAlerts: boolean;
@@ -331,6 +332,20 @@ export function SettingsModal({
                   type="checkbox"
                   checked={settings.colorblindFriendly}
                   onChange={(e) => onChange({ colorblindFriendly: e.target.checked })}
+                />
+              </label>
+
+              <label className="toggle-row">
+                <div>
+                  <strong>Resaltar elemento seleccionado en el mapa</strong>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    Dibuja un reborde oscuro (tema claro) o blanco (tema oscuro) alrededor del elemento mostrado en la ficha
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.highlightSelectedElement}
+                  onChange={(e) => onChange({ highlightSelectedElement: e.target.checked })}
                 />
               </label>
 

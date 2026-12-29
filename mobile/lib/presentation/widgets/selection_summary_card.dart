@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/parking_rules.dart';
@@ -169,6 +170,11 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             : contextAlerts.take(2).toList(growable: false);
         final hiddenAlerts = contextAlerts.length - alertsToShow.length;
 
+        final veredaCopyAddr = _joinNonEmpty([
+          '${props.calle} ${props.alt}'.trim(),
+          props.barrio,
+        ]);
+
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,6 +182,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             _HeaderRow(
               title: props.calle.isNotEmpty ? props.calle : 'Vereda CABA',
               subtitle: subtitleParts.join(' · '),
+              copyAddressText: veredaCopyAddr,
               accent: accent,
               expanded: _expanded,
               onToggleExpand: _toggleExpanded,
@@ -207,10 +214,18 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             ),
             if (blinkayAddr.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
-                'Blinkay: $blinkayAddr',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onLongPress: () =>
+                    _copyWithFeedback(context, blinkayAddr, 'Dirección Blinkay'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    'Blinkay: $blinkayAddr',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -240,7 +255,6 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   value:
                       'Se detectó cartel de prohibición en calle que puede diferir de la base GCBA. Verificá en el lugar.',
                 ),
-              _CoordsFooter(lngLat: feature.lngLat),
             ],
             if (alertsToShow.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -270,16 +284,19 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   ),
                 ),
             ],
+            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedBusZone(:final props):
+        final busAddr = _joinNonEmpty([
+          '${props.calle} ${props.altura}'.trim(),
+          props.barrio,
+        ]);
         return _SimpleCardBody(
           title: 'Parada de colectivo (±10 m)',
-          subtitle: _joinNonEmpty([
-            '${props.calle} ${props.altura}'.trim(),
-            props.barrio,
-          ]),
+          subtitle: busAddr,
+          copyAddressText: busAddr,
           detail: props.lineas.isNotEmpty
               ? 'Líneas: ${props.lineas} — Prohibido estacionar 24 h (Art. 7.1.9).'
               : 'Prohibido estacionar 24 h en el cajón de parada (Art. 7.1.9).',
@@ -287,19 +304,21 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
             if (props.verif != null && props.verif!.isNotEmpty)
               _MetaLine(label: 'Verificación', value: _busVerifLabel(props.verif!)),
             if (props.src != null && props.src!.isNotEmpty)
               _MetaLine(label: 'Fuente', value: props.src!),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedGarage(:final props):
+        final garageAddr = _joinNonEmpty([props.dir, props.barrio]);
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Garaje comercial',
-          subtitle: _joinNonEmpty([props.dir, props.barrio]),
+          subtitle: garageAddr,
+          copyAddressText: garageAddr.isNotEmpty ? garageAddr : props.nombre,
           detail: _joinNonEmpty([
             props.tipo,
             if (props.horas.isNotEmpty) 'Horario: ${props.horas}',
@@ -309,6 +328,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
             if (props.pisos > 0)
               _MetaLine(label: 'Pisos', value: '${props.pisos}'),
@@ -316,14 +336,15 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               _MetaLine(label: 'Tarifa', value: props.fee),
             if (props.src.isNotEmpty)
               _MetaLine(label: 'Fuente', value: props.src),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedCajon(:final props):
+        final cajonAddr = _joinNonEmpty([props.calle, props.barrio]);
         return _SimpleCardBody(
           title: props.label.isNotEmpty ? props.label : 'Cajón especial',
-          subtitle: _joinNonEmpty([props.calle, props.barrio]),
+          subtitle: cajonAddr,
+          copyAddressText: cajonAddr,
           detail: props.horario.isNotEmpty
               ? props.horario
               : 'Espacio reservado / carga y descarga.',
@@ -331,18 +352,20 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
-            _MetaLine(label: 'Tipo', value: props.kind.value),
+            _MetaLine(label: 'Tipo', value: _cajonKindLabel(props.kind)),
             if (props.src.isNotEmpty)
               _MetaLine(label: 'Fuente', value: props.src),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedEntorno(:final props):
+        final entornoAddr = _joinNonEmpty([props.dir, props.barrio]);
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Entorno sensible',
-          subtitle: _joinNonEmpty([props.dir, props.barrio]),
+          subtitle: entornoAddr,
+          copyAddressText: entornoAddr.isNotEmpty ? entornoAddr : props.nombre,
           detail: props.sub.isNotEmpty
               ? props.sub
               : 'Restricción especial en radio de ${props.rad.round()} m.',
@@ -350,54 +373,75 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
-            _MetaLine(label: 'Categoría', value: props.kind.value),
+            _MetaLine(label: 'Categoría', value: _entornoKindLabel(props.kind)),
             if (props.sched.isNotEmpty)
-              _MetaLine(label: 'Régimen horario', value: props.sched),
+              _MetaLine(
+                label: 'Régimen horario',
+                value: _schedLabel(props.sched),
+              ),
             if (props.rad > 0)
               _MetaLine(label: 'Radio', value: '${props.rad.round()} m'),
             if (props.src != null && props.src!.isNotEmpty)
               _MetaLine(label: 'Fuente', value: props.src!),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedExtraUrbano(:final props):
+        final isFeria = props.kind == ExtraUrbanoKind.feria;
+        final extraAddr = _joinNonEmpty([props.dir, props.barrio]);
+        final feriaSched = isFeria
+            ? formatFeriaWeeklySchedule(
+                dow: props.dow,
+                h0: props.h0,
+                h1: props.h1,
+                dia: props.dia,
+                horario: props.horario,
+              )
+            : props.horario;
+        final feriaDayLabel = isFeria
+            ? formatFeriaWeeklyDay(props.dow, props.dia)
+            : (props.dia ?? '');
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Extra urbano',
-          subtitle: _joinNonEmpty([props.dir, props.barrio]),
-          detail: props.horario.isNotEmpty
-              ? props.horario
+          subtitle: extraAddr,
+          copyAddressText: extraAddr.isNotEmpty ? extraAddr : props.nombre,
+          detail: feriaSched.isNotEmpty
+              ? feriaSched
               : 'Feria barrial / deck gastronómico / Ecobici.',
           accent: const Color(0xFFB45309),
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
-            _MetaLine(label: 'Tipo', value: props.kind.value),
-            if (props.dia != null && props.dia!.isNotEmpty)
-              _MetaLine(label: 'Día', value: props.dia!),
+            _MetaLine(label: 'Tipo', value: _extraUrbanoKindLabel(props.kind)),
+            if (feriaDayLabel.isNotEmpty)
+              _MetaLine(label: 'Frecuencia', value: feriaDayLabel),
             if (props.cap != null && props.cap!.isNotEmpty)
               _MetaLine(label: 'Capacidad', value: props.cap!),
             if (props.src != null && props.src!.isNotEmpty)
               _MetaLine(label: 'Fuente', value: props.src!),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
       case SelectedMapillarySign(:final props):
+        final mlyAddr = _joinNonEmpty([
+          '${props.calle} ${props.altura}'.trim(),
+          props.barrio,
+        ]);
         return _SimpleCardBody(
           title: 'Cartel en calle · ${_mapillaryCatLabel(props.cat)}',
-          subtitle: _joinNonEmpty([
-            '${props.calle} ${props.altura}'.trim(),
-            props.barrio,
-          ]),
+          subtitle: mlyAddr,
+          copyAddressText: mlyAddr,
           detail:
               'Relevamiento automático${props.yr > 0 ? ' (${props.yr})' : ''} · Fuente: Mapillary (CC BY-SA 4.0). Verificá la señal física al estacionar.',
           accent: const Color(0xFFF97316),
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
             if (props.yr > 0) _MetaLine(label: 'Última detección', value: '${props.yr}'),
             if (props.ang >= 0)
@@ -407,7 +451,6 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               ),
             if (props.lado.isNotEmpty)
               _MetaLine(label: 'Mano', value: props.lado),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
@@ -415,6 +458,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Vía restringida',
           subtitle: props.ley,
+          copyAddressText: props.nombre,
           detail: props.horario.isNotEmpty
               ? props.horario
               : 'Prohibición especial de estacionamiento.',
@@ -422,11 +466,14 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
-            _MetaLine(label: 'Tipo', value: props.kind.value),
+            _MetaLine(
+              label: 'Tipo',
+              value: _viaRestringidaKindLabel(props.kind),
+            ),
             if (props.sched.isNotEmpty)
-              _MetaLine(label: 'Régimen', value: props.sched),
-            _CoordsFooter(lngLat: feature.lngLat),
+              _MetaLine(label: 'Régimen', value: _schedLabel(props.sched)),
           ],
         );
 
@@ -434,25 +481,28 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         return _SimpleCardBody(
           title: props.nombre.isNotEmpty ? props.nombre : 'Zona restringida',
           subtitle: props.ley,
+          copyAddressText: props.nombre,
           detail: props.horario,
           accent: const Color(0xFFE11D48),
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
             if (props.sched.isNotEmpty)
-              _MetaLine(label: 'Régimen', value: props.sched),
-            _CoordsFooter(lngLat: feature.lngLat),
+              _MetaLine(label: 'Régimen', value: _schedLabel(props.sched)),
           ],
         );
 
       case SelectedReport(:final report):
+        final repAddr = _joinNonEmpty([
+          '${report.street} ${report.altura}'.trim(),
+          report.barrio,
+        ]);
         return _SimpleCardBody(
           title: report.category.label,
-          subtitle: _joinNonEmpty([
-            '${report.street} ${report.altura}'.trim(),
-            report.barrio,
-          ]),
+          subtitle: repAddr,
+          copyAddressText: repAddr,
           detail: report.note.isNotEmpty
               ? report.note
               : 'Reporte comunitario (${report.authorName}).',
@@ -460,20 +510,37 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
+          lngLat: feature.lngLat,
           extraMeta: [
             if (report.authorName.isNotEmpty)
               _MetaLine(label: 'Autor', value: report.authorName),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
     }
   }
 }
 
+void _copyWithFeedback(BuildContext context, String text, String label) {
+  final clean = text.trim();
+  if (clean.isEmpty) return;
+  Clipboard.setData(ClipboardData(text: clean));
+  HapticFeedback.mediumImpact();
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      content: Text('$label copiada: $clean'),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 2),
+    ),
+  );
+}
+
 class _HeaderRow extends StatelessWidget {
   const _HeaderRow({
     required this.title,
     required this.subtitle,
+    required this.copyAddressText,
     required this.accent,
     required this.expanded,
     required this.onToggleExpand,
@@ -482,6 +549,7 @@ class _HeaderRow extends StatelessWidget {
 
   final String title;
   final String subtitle;
+  final String copyAddressText;
   final Color accent;
   final bool expanded;
   final VoidCallback onToggleExpand;
@@ -490,6 +558,7 @@ class _HeaderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final toCopy = copyAddressText.trim().isNotEmpty ? copyAddressText.trim() : title;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -503,6 +572,9 @@ class _HeaderRow extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: onToggleExpand,
+            onLongPress: toCopy.isEmpty
+                ? null
+                : () => _copyWithFeedback(context, toCopy, 'Dirección'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -553,21 +625,25 @@ class _SimpleCardBody extends StatelessWidget {
   const _SimpleCardBody({
     required this.title,
     required this.subtitle,
+    required this.copyAddressText,
     required this.detail,
     required this.accent,
     required this.expanded,
     required this.onToggleExpand,
     required this.onClose,
+    required this.lngLat,
     this.extraMeta = const [],
   });
 
   final String title;
   final String subtitle;
+  final String copyAddressText;
   final String detail;
   final Color accent;
   final bool expanded;
   final VoidCallback onToggleExpand;
   final VoidCallback onClose;
+  final LngLat lngLat;
   final List<Widget> extraMeta;
 
   @override
@@ -580,6 +656,7 @@ class _SimpleCardBody extends StatelessWidget {
         _HeaderRow(
           title: title,
           subtitle: subtitle,
+          copyAddressText: copyAddressText,
           accent: accent,
           expanded: expanded,
           onToggleExpand: onToggleExpand,
@@ -593,6 +670,7 @@ class _SimpleCardBody extends StatelessWidget {
           const SizedBox(height: 8),
           ...extraMeta,
         ],
+        _CoordsFooter(lngLat: lngLat),
       ],
     );
   }
@@ -634,12 +712,35 @@ class _CoordsFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final coordsText =
+        '${lngLat.lat.toStringAsFixed(5)}, ${lngLat.lng.toStringAsFixed(5)}';
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: Text(
-        'Ubicación: ${lngLat.lat.toStringAsFixed(5)}, ${lngLat.lng.toStringAsFixed(5)}',
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onLongPress: () => _copyWithFeedback(context, coordsText, 'Ubicación'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.content_copy_rounded,
+                size: 12,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  'Ubicación: $coordsText · Mantené para copiar',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -658,6 +759,56 @@ String _shortLayerTag(SelectedFeature feat) {
     SelectedViaRestringida() => 'Vía restr.',
     SelectedZonaRestringida() => 'Zona restr.',
     SelectedReport() => 'Comunidad',
+  };
+}
+
+String _schedLabel(String sched) {
+  return switch (sched.trim().toLowerCase()) {
+    'school' => 'Horario escolar hábil (Lun–Vie 07:00–19:00 h · Art. 7.1.9)',
+    'banco' => 'Horario bancario hábil (Lun–Vie 10:00–15:00 h)',
+    'embajada' => 'Horario de atención hábil (Lun–Vie 09:00–17:00 h)',
+    '24h' => 'Prohibido 24 h (todos los días)',
+    '24h_ns' => 'Prohibido estacionar y detenerse 24 h',
+    '24h_nc' => 'Prohibido 24 h (sin necesidad de cartel)',
+    'ave' => 'Días hábiles 07:00–21:00 h',
+    'centro' => 'Días hábiles 11:00–16:00 h (Ley 5.786 · REBAC suspendido)',
+    _ => sched,
+  };
+}
+
+String _entornoKindLabel(EntornoKind kind) {
+  return switch (kind) {
+    EntornoKind.escuela => 'Establecimiento educativo (±10 m / Sube y Baja)',
+    EntornoKind.salud => 'Centro de salud / Hospital (±10 m)',
+    EntornoKind.emergencia => 'Comisaría / Bomberos',
+    EntornoKind.pasoNivel => 'Paso ferroviario a nivel (±50 m)',
+    EntornoKind.subte => 'Boca de Subte',
+    EntornoKind.banco => 'Entidad bancaria (±10 m)',
+    EntornoKind.embajada => 'Embajada / Consulado',
+  };
+}
+
+String _cajonKindLabel(CajonKind kind) {
+  return switch (kind) {
+    CajonKind.cargaDescarga => 'Carga y descarga',
+    CajonKind.paradaTaxi => 'Parada de taxi',
+    CajonKind.cajonMotos => 'Cajón exclusivo motos',
+  };
+}
+
+String _extraUrbanoKindLabel(ExtraUrbanoKind kind) {
+  return switch (kind) {
+    ExtraUrbanoKind.feria => 'Feria Barrial FIAB',
+    ExtraUrbanoKind.deck => 'Deck gastronómico en calzada',
+    ExtraUrbanoKind.ecobici => 'Estación Ecobici en calzada',
+  };
+}
+
+String _viaRestringidaKindLabel(ViaRestringidaKind kind) {
+  return switch (kind) {
+    ViaRestringidaKind.convivencia => 'Calle de convivencia / peatonal',
+    ViaRestringidaKind.carrilExclusivo => 'Carril exclusivo',
+    ViaRestringidaKind.puenteTunel => 'Puente / túnel / bajo nivel',
   };
 }
 

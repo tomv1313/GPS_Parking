@@ -9,6 +9,7 @@ import '../services/location_service.dart';
 import 'map/parking_map_style.dart';
 import 'providers/parking_providers.dart';
 import 'widgets/layer_chips_bar.dart';
+import 'widgets/parking_legend_sheet.dart';
 import 'widgets/parking_map_widget.dart';
 import 'widgets/selection_summary_card.dart';
 
@@ -43,7 +44,8 @@ class ParkingHomeScreen extends ConsumerStatefulWidget {
   ConsumerState<ParkingHomeScreen> createState() => _ParkingHomeScreenState();
 }
 
-class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
+class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
+    with WidgetsBindingObserver {
   PreferencesRepository? _prefsRepo;
   ParkingMapHandle? _mapHandle;
   StreamSubscription<GpsFix>? _locationSub;
@@ -61,6 +63,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
   List<SelectedFeature> _tappedFeatures = const [];
   int _selectedFeatureIndex = 0;
   bool _selectionCardExpanded = false;
+  bool _highlightSelected = true;
   LngLat? _userLocation;
   bool _locating = false;
 
@@ -73,19 +76,53 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bootstrap();
-    _clockTickTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (!mounted) return;
-      final clock = ref.read(officialClockServiceProvider);
-      setState(() => _nowMs = clock.getOfficialNowMs());
-    });
+    _scheduleNextMinuteTick();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clockTickTimer?.cancel();
     _locationSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final clock = ref.read(officialClockServiceProvider);
+      if (mounted) {
+        setState(() => _nowMs = clock.getOfficialNowMs());
+      }
+      _scheduleNextMinuteTick();
+      unawaited(
+        clock.syncOfficialClockIfStale(minIntervalMs: 10 * 60000).then((_) {
+          if (mounted) {
+            setState(() => _nowMs = clock.getOfficialNowMs());
+          }
+        }),
+      );
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _clockTickTimer?.cancel();
+      _clockTickTimer = null;
+    }
+  }
+
+  void _scheduleNextMinuteTick() {
+    _clockTickTimer?.cancel();
+    final clock = ref.read(officialClockServiceProvider);
+    final now = clock.getOfficialNowMs();
+    final remainder = now % 60000;
+    final delayMs = (60000 - remainder + 150).clamp(1000, 61000);
+    _clockTickTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted) return;
+      final refreshed = ref.read(officialClockServiceProvider).getOfficialNowMs();
+      setState(() => _nowMs = refreshed);
+      _scheduleNextMinuteTick();
+    });
   }
 
   Future<void> _bootstrap() async {
@@ -119,6 +156,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
         _holidays = holidayMap;
         _initialView = stored.mapView ?? defaultCabaView;
         _stayHours = stored.stayHours ?? 2;
+        _highlightSelected = stored.highlightSelectedElement ?? true;
         _nowMs = clock.getOfficialNowMs();
       });
 
@@ -266,6 +304,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
       layers: _layers,
       regimeSnapshot: regime,
       selectedFeature: _selectedFeature,
+      highlightSelectedElement: _highlightSelected,
       userLocation: _userLocation,
       onSelectFeature: (_) {},
       onSelectFeatures: _handleSelectFeatures,
@@ -273,6 +312,45 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
       onMapReady: (handle) => _mapHandle = handle,
       onOfflineFallbackChanged: (offline) {
         if (mounted) setState(() => _offlineBasemapFallback = offline);
+      },
+    );
+  }
+
+  void _handleToggleHighlightSelected(bool next) {
+    setState(() => _highlightSelected = next);
+    unawaited(
+      _prefsRepo?.savePatch(
+        StoredPreferences(highlightSelectedElement: next),
+      ),
+    );
+  }
+
+  void _openLegendSheet(bool darkMode, ParkingRegimeSnapshot regime) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor:
+          darkMode ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return ParkingLegendSheet(
+              layers: _layers,
+              regimeSnapshot: regime,
+              nowMs: _nowMs,
+              darkMode: darkMode,
+              highlightSelected: _highlightSelected,
+              onHighlightSelectedChanged: (next) {
+                _handleToggleHighlightSelected(next);
+                setSheetState(() {});
+              },
+            );
+          },
+        );
       },
     );
   }
@@ -358,6 +436,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
                           isDark: darkMode,
                         ),
                         const Spacer(),
+                        _RoundMapButton(
+                          icon: Icons.legend_toggle_rounded,
+                          tooltip: 'Ver leyenda y opciones',
+                          isDark: darkMode,
+                          onPressed: () => _openLegendSheet(darkMode, regime),
+                        ),
+                        const SizedBox(width: 6),
                         _RoundMapButton(
                           icon: darkMode
                               ? Icons.light_mode_rounded

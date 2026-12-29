@@ -30,6 +30,7 @@ export interface StoredPreferences {
   uiScale?: UiScale;
   highContrast?: boolean;
   colorblindFriendly?: boolean;
+  highlightSelectedElement?: boolean;
   reducedMotion?: boolean;
   hapticAlerts?: boolean;
   soundAlerts?: boolean;
@@ -115,6 +116,9 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   }
   if (typeof p.highContrast === 'boolean') out.highContrast = p.highContrast;
   if (typeof p.colorblindFriendly === 'boolean') out.colorblindFriendly = p.colorblindFriendly;
+  if (typeof p.highlightSelectedElement === 'boolean') {
+    out.highlightSelectedElement = p.highlightSelectedElement;
+  }
   if (typeof p.reducedMotion === 'boolean') out.reducedMotion = p.reducedMotion;
   if (typeof p.hapticAlerts === 'boolean') out.hapticAlerts = p.hapticAlerts;
   if (typeof p.soundAlerts === 'boolean') out.soundAlerts = p.soundAlerts;

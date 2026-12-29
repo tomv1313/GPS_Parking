@@ -60,6 +60,7 @@ class OfficialClockService {
     final initMono = _monotonicNowMs();
     final initWall = _wallClockNowMs();
     _anchorMonotonicMs = initMono;
+    _anchorWallMs = initWall;
     _anchorEpochMs = initWall;
     _status = ClockStatus(
       source: ClockSource.device,
@@ -74,6 +75,7 @@ class OfficialClockService {
   static const int gpsResyncMinIntervalMs = 5 * 60000;
   static const int gpsSkewChangeThresholdMs = 15000;
   static const int minValidEpochMs = 1700000000000;
+  static const int sleepDriftToleranceMs = 2000;
 
   final String apiBaseUrl;
   final http.Client _httpClient;
@@ -83,14 +85,32 @@ class OfficialClockService {
   final Duration requestTimeout;
 
   late int _anchorMonotonicMs;
+  late int _anchorWallMs;
   late int _anchorEpochMs;
   late ClockStatus _status;
 
   ClockStatus get status => _status;
 
   int getOfficialNowMs() {
-    final elapsed = math.max(0, _monotonicNowMs() - _anchorMonotonicMs);
-    return _anchorEpochMs + elapsed;
+    final nowWall = _wallClockNowMs();
+    if (_status.source == ClockSource.device) {
+      return nowWall;
+    }
+    final nowMono = _monotonicNowMs();
+    final monoElapsed = math.max(0, nowMono - _anchorMonotonicMs);
+    final wallElapsed = math.max(0, nowWall - _anchorWallMs);
+    // On Android/iOS, Dart's Stopwatch (CLOCK_MONOTONIC) pauses during deep
+    // sleep / screen lock while RTC wall time keeps advancing. When wall time
+    // outpaces monotonic time, advance using wallElapsed (preserving skewMs)
+    // and re-anchor so the displayed clock never freezes after waking up.
+    if (wallElapsed > monoElapsed + sleepDriftToleranceMs) {
+      final recoveredEpoch = _anchorEpochMs + wallElapsed;
+      _anchorMonotonicMs = nowMono;
+      _anchorWallMs = nowWall;
+      _anchorEpochMs = recoveredEpoch;
+      return recoveredEpoch;
+    }
+    return _anchorEpochMs + monoElapsed;
   }
 
   ClockStatus applyExternalSync(int epochMs, ClockSource source) {
@@ -98,10 +118,12 @@ class OfficialClockService {
       return _status;
     }
     final nowMono = _monotonicNowMs();
-    final skewMs = epochMs - _wallClockNowMs();
+    final nowWall = _wallClockNowMs();
+    final skewMs = epochMs - nowWall;
     final hasSignificantSkew = skewMs.abs() > skewThresholdMs;
 
     _anchorMonotonicMs = nowMono;
+    _anchorWallMs = nowWall;
     _anchorEpochMs = epochMs;
 
     // Keep internal anchor fresh, and preserve object identity if user-visible

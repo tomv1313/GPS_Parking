@@ -37,6 +37,7 @@ class ParkingMapWidget extends StatefulWidget {
     this.activeSession,
     this.reports = const [],
     this.colorblindFriendly = false,
+    this.highlightSelectedElement = true,
     this.onViewportChanged,
     this.onMapReady,
     this.onOfflineFallbackChanged,
@@ -52,6 +53,7 @@ class ParkingMapWidget extends StatefulWidget {
   final ParkingSession? activeSession;
   final List<SignReport> reports;
   final bool colorblindFriendly;
+  final bool highlightSelectedElement;
   final ValueChanged<SelectedFeature?> onSelectFeature;
   final ValueChanged<List<SelectedFeature>>? onSelectFeatures;
   final ValueChanged<MapViewport>? onViewportChanged;
@@ -118,7 +120,8 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       _syncLayerVisibility(_style!, forceAll: false);
     }
 
-    if (oldWidget.selectedFeature != widget.selectedFeature) {
+    if (oldWidget.selectedFeature != widget.selectedFeature ||
+        oldWidget.highlightSelectedElement != widget.highlightSelectedElement) {
       _syncSelectionOverlay(_style!);
     }
 
@@ -201,6 +204,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
 
     final specs = buildParkingLayerJsonSpecs(
       includeTextLabels: !_usingOfflineFallback,
+      darkMode: widget.darkMode,
     );
     for (final spec in specs) {
       final id = spec['id'] as String;
@@ -238,18 +242,22 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
   }
 
   void _applySelectionFilter(StyleController style) {
-    final filter = buildVeredaSelectionFilter(widget.selectedFeature);
-    final glow = style.layers.get<LineStyleLayer>('vereda-selected-glow');
-    final line = style.layers.get<LineStyleLayer>('vereda-selected-line');
-    glow?.filter = filter;
-    line?.filter = filter;
+    applySelectionHighlight(
+      style: style,
+      selected: widget.selectedFeature,
+      enabled: widget.highlightSelectedElement,
+    );
   }
 
   Future<void> _syncSelectionPoint(StyleController style) async {
     if (style.sources[selectedPointSourceId] == null) return;
+    final feat = widget.selectedFeature;
+    final showPointFallback = widget.highlightSelectedElement &&
+        feat != null &&
+        feat is SelectedReport;
     await style.sources.updateGeoJsonData(
       selectedPointSourceId,
-      buildPointFeatureCollection(widget.selectedFeature?.lngLat),
+      buildPointFeatureCollection(showPointFallback ? feat.lngLat : null),
     );
   }
 

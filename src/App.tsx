@@ -53,6 +53,8 @@ import {
   fmtArtHM,
   fmtArtShort,
   fmtDuration,
+  formatFeriaWeeklyDay,
+  formatFeriaWeeklySchedule,
   normalizeStreetForBlinkay,
   toArtParts,
 } from './core/parkingRules';
@@ -334,6 +336,7 @@ export function App() {
     uiScale: initialPrefs.uiScale ?? 'normal',
     highContrast: initialPrefs.highContrast ?? false,
     colorblindFriendly: initialPrefs.colorblindFriendly ?? false,
+    highlightSelectedElement: initialPrefs.highlightSelectedElement ?? true,
     reducedMotion: initialPrefs.reducedMotion ?? false,
     hapticAlerts: initialPrefs.hapticAlerts ?? true,
     soundAlerts: initialPrefs.soundAlerts ?? true,
@@ -342,6 +345,9 @@ export function App() {
   const appSettingsRef = useRef(appSettings);
   appSettingsRef.current = appSettings;
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [legendOpen, setLegendOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Reference anchors for the nearby radius filter
@@ -449,6 +455,8 @@ export function App() {
         uiScale: prefs.uiScale ?? prev.uiScale,
         highContrast: prefs.highContrast ?? prev.highContrast,
         colorblindFriendly: prefs.colorblindFriendly ?? prev.colorblindFriendly,
+        highlightSelectedElement:
+          prefs.highlightSelectedElement ?? prev.highlightSelectedElement,
         reducedMotion: prefs.reducedMotion ?? prev.reducedMotion,
         hapticAlerts: prefs.hapticAlerts ?? prev.hapticAlerts,
         soundAlerts: prefs.soundAlerts ?? prev.soundAlerts,
@@ -908,6 +916,13 @@ export function App() {
       } else {
         done();
       }
+    },
+    [pushToast],
+  );
+
+  const handleCopiedField = useCallback(
+    (label: string, value: string) => {
+      pushToast(`📋 ${label} copiada`, value, 'ok');
     },
     [pushToast],
   );
@@ -1665,6 +1680,8 @@ export function App() {
             reportPickMode={Boolean(user && reportPickMode)}
             nearbyCenter={nearbyCenter}
             nearbyRadiusMeters={nearbyRadiusMeters}
+            selectedFeature={selected}
+            highlightSelectedElement={appSettings.highlightSelectedElement}
             colorblindFriendly={appSettings.colorblindFriendly}
             reducedMotion={appSettings.reducedMotion}
             onSelectFeature={handleMapSelectFeature}
@@ -1830,7 +1847,7 @@ export function App() {
             </div>
           </div>
 
-          {/* Floating Dynamic Legend */}
+          {/* Floating Dynamic Legend (collapsible via compact Leyenda button) */}
           {(layers.veredas ||
             layers.busZones ||
             layers.cajones ||
@@ -1844,142 +1861,162 @@ export function App() {
             appSettings.nearbyEnabled ||
             layers.community) && (
             <div className="glass-box map-legend">
-              {layers.veredas && layers.onlyMapillaryAlerts && (
-                <span>
-                  <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
-                </span>
-              )}
-              {layers.veredas && !layers.onlyMapillaryAlerts && (
+              <button
+                type="button"
+                className="btn chip"
+                onClick={() => setLegendOpen((v) => !v)}
+                aria-expanded={legendOpen}
+                title={legendOpen ? 'Ocultar referencias' : 'Mostrar referencias del mapa'}
+                style={{ padding: '2px 7px', fontSize: 10.5 }}
+              >
+                {legendOpen ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+                Leyenda
+              </button>
+              {legendOpen && (
                 <>
-                  <span>
-                    <i
-                      className="swatch"
-                      style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
-                    />{' '}
-                    Libre 24 h
-                  </span>
-                  {(!aveWindow.nowActive || !medWindow.nowActive) && (
+                  {layers.veredas && layers.onlyMapillaryAlerts && (
                     <span>
-                      <i
-                        className="swatch dashed"
-                        style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
-                      />{' '}
-                      Libre temporal
+                      <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
                     </span>
                   )}
-                  {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
-                    <span>
-                      <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
-                      {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
-                    </span>
-                  ) : aveWindow.nowActive ? (
-                    <span>
-                      <i
-                        className="swatch"
-                        style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
-                      />{' '}
-                      Av. 7–21 h
-                    </span>
-                  ) : null}
-                  {medWindow.nowActive ? (
+                  {layers.veredas && !layers.onlyMapillaryAlerts && (
                     <>
-                      <span>
-                        <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
-                      </span>
                       <span>
                         <i
                           className="swatch"
-                          style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
+                          style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
                         />{' '}
-                        Progresiva
+                        Libre 24 h
+                      </span>
+                      {(!aveWindow.nowActive || !medWindow.nowActive) && (
+                        <span>
+                          <i
+                            className="swatch dashed"
+                            style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
+                          />{' '}
+                          Libre temporal
+                        </span>
+                      )}
+                      {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
+                        <span>
+                          <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Av.{' '}
+                          {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
+                        </span>
+                      ) : aveWindow.nowActive ? (
+                        <span>
+                          <i
+                            className="swatch"
+                            style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
+                          />{' '}
+                          Av. 7–21 h
+                        </span>
+                      ) : null}
+                      {medWindow.nowActive ? (
+                        <>
+                          <span>
+                            <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
+                          </span>
+                          <span>
+                            <i
+                              className="swatch"
+                              style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
+                            />{' '}
+                            Progresiva
+                          </span>
+                        </>
+                      ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+                        <span>
+                          <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
+                          {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
+                        </span>
+                      ) : null}
+                      <span>
+                        <i
+                          className="swatch"
+                          style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
+                        />{' '}
+                        Prohibido 24 h
                       </span>
                     </>
-                  ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
+                  )}
+                  {layers.busZones && (
                     <span>
-                      <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
-                      {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
+                      <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
                     </span>
-                  ) : null}
-                  <span>
-                    <i
-                      className="swatch"
-                      style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
-                    />{' '}
-                    Prohibido 24 h
-                  </span>
+                  )}
+                  {layers.ciclovias && (
+                    <span>
+                      <i className="swatch dashed" style={{ color: '#06b6d4' }} /> Ciclovía
+                    </span>
+                  )}
+                  {layers.metrobus && (
+                    <span>
+                      <i className="swatch" style={{ background: '#f43f5e' }} /> Metrobus
+                    </span>
+                  )}
+                  {layers.cajones && (
+                    <span>
+                      <i
+                        className="swatch dot"
+                        style={{
+                          background: cajWindow.nowActive
+                            ? '#4f46e5'
+                            : cajWindow.crossesIntoActive
+                              ? '#f97316'
+                              : appSettings.colorblindFriendly
+                                ? '#56b4e9'
+                                : '#84cc16',
+                        }}
+                      />{' '}
+                      Cajón/Taxi
+                    </span>
+                  )}
+                  {layers.entornos && (
+                    <span>
+                      <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
+                    </span>
+                  )}
+                  {layers.zonasRestringidas && (
+                    <span>
+                      <i
+                        className="swatch dashed"
+                        style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
+                      />{' '}
+                      Centro/Peat.
+                    </span>
+                  )}
+                  {layers.extrasUrbanos && (
+                    <>
+                      <span>
+                        <i className="swatch dashed" style={{ color: '#e11d48' }} /> Ferias FIAB
+                      </span>
+                      <span>
+                        <i className="swatch dot" style={{ background: '#b45309' }} /> Decks/Bici
+                      </span>
+                    </>
+                  )}
+                  {layers.garages && (
+                    <span>
+                      <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
+                    </span>
+                  )}
+                  {layers.mapillary && (
+                    <span>
+                      <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
+                    </span>
+                  )}
+                  {appSettings.nearbyEnabled && (
+                    <span>
+                      <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
+                      {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
+                    </span>
+                  )}
+                  {layers.community && (
+                    <span>
+                      <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
+                    </span>
+                  )}
                 </>
-              )}
-              {layers.busZones && (
-                <span>
-                  <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
-                </span>
-              )}
-              {layers.ciclovias && (
-                <span>
-                  <i className="swatch dashed" style={{ color: '#06b6d4' }} /> Ciclovía
-                </span>
-              )}
-              {layers.metrobus && (
-                <span>
-                  <i className="swatch" style={{ background: '#f43f5e' }} /> Metrobus
-                </span>
-              )}
-              {layers.cajones && (
-                <span>
-                  <i
-                    className="swatch dot"
-                    style={{
-                      background: cajWindow.nowActive
-                        ? '#4f46e5'
-                        : cajWindow.crossesIntoActive
-                          ? '#f97316'
-                          : appSettings.colorblindFriendly
-                            ? '#56b4e9'
-                            : '#84cc16',
-                    }}
-                  />{' '}
-                  Cajón/Taxi
-                </span>
-              )}
-              {layers.entornos && (
-                <span>
-                  <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
-                </span>
-              )}
-              {layers.zonasRestringidas && (
-                <span>
-                  <i
-                    className="swatch dashed"
-                    style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
-                  />{' '}
-                  Centro/Peat.
-                </span>
-              )}
-              {layers.extrasUrbanos && (
-                <span>
-                  <i className="swatch dot" style={{ background: '#b45309' }} /> Ferias/Decks/Bici
-                </span>
-              )}
-              {layers.garages && (
-                <span>
-                  <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
-                </span>
-              )}
-              {layers.mapillary && (
-                <span>
-                  <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
-                </span>
-              )}
-              {appSettings.nearbyEnabled && (
-                <span>
-                  <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
-                  {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
-                </span>
-              )}
-              {layers.community && (
-                <span>
-                  <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
-                </span>
               )}
             </div>
           )}
@@ -2082,7 +2119,9 @@ export function App() {
                 <StreetInspectBar
                   lat={activeSession.lat}
                   lng={activeSession.lng}
+                  address={`${activeSession.street} ${activeSession.altura}`.trim()}
                   caption="Ver dónde dejaste el auto:"
+                  onCopied={handleCopiedField}
                 />
               </div>
             </div>
@@ -2288,7 +2327,9 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={`${p.calle} ${p.alt}${p.barrio ? ` · ${p.barrio}` : ''}`.trim()}
                       showMapillaryAttribution={p.mnp > 0 || p.mcic > 0}
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );
@@ -2337,8 +2378,10 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={`${bp.calle} ${bp.altura}${bp.barrio ? ` · ${bp.barrio}` : ''}`.trim()}
                       caption="Corroborar parada en imágenes:"
                       showMapillaryAttribution
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );
@@ -2369,7 +2412,9 @@ export function App() {
                 <StreetInspectBar
                   lat={selected.lngLat[1]}
                   lng={selected.lngLat[0]}
+                  address={`${selected.props.dir || selected.props.nombre}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
                   caption="Ver acceso del garage:"
+                  onCopied={handleCopiedField}
                 />
               </div>
             ) : selected.type === 'cajon' ? (
@@ -2412,7 +2457,9 @@ export function App() {
                 <StreetInspectBar
                   lat={selected.lngLat[1]}
                   lng={selected.lngLat[0]}
+                  address={`${selected.props.calle || selected.props.label}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
                   caption="Ver demarcación en la calle:"
+                  onCopied={handleCopiedField}
                 />
               </div>
             ) : selected.type === 'entorno' ? (
@@ -2496,8 +2543,10 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={`${ep.dir || ep.nombre}${ep.barrio ? ` · ${ep.barrio}` : ''}`.trim()}
                       caption="Verificar señalización en el lugar:"
                       showMapillaryAttribution={ep.kind === 'escuela' && Number(ep.mly) === 1}
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );
@@ -2553,6 +2602,8 @@ export function App() {
                 <StreetInspectBar
                   lat={selected.lngLat[1]}
                   lng={selected.lngLat[0]}
+                  address={selected.props.nombre}
+                  onCopied={handleCopiedField}
                 />
               </div>
             ) : selected.type === 'via_restringida' ? (
@@ -2600,7 +2651,9 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={vp.nombre}
                       caption="Ver dársenas y trazado actual:"
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );
@@ -2609,14 +2662,23 @@ export function App() {
               (() => {
                 const xp = selected.props;
                 const isFeria = xp.kind === 'feria';
+                const feriaDow = typeof xp.dow === 'number' ? xp.dow : Number(xp.dow ?? -1);
+                const feriaH0 = typeof xp.h0 === 'number' ? xp.h0 : Number(xp.h0 ?? 480);
+                const feriaH1 = typeof xp.h1 === 'number' ? xp.h1 : Number(xp.h1 ?? 840);
+                const feriaDayLabel = isFeria
+                  ? formatFeriaWeeklyDay(feriaDow, xp.dia)
+                  : xp.dia || '';
+                const feriaScheduleLabel = isFeria
+                  ? formatFeriaWeeklySchedule({
+                      dow: feriaDow,
+                      h0: feriaH0,
+                      h1: feriaH1,
+                      dia: xp.dia,
+                      horario: xp.horario,
+                    })
+                  : xp.horario;
                 const fWin = isFeria
-                  ? evalFeriaWindow(
-                      Number(xp.dow ?? -1),
-                      Number(xp.h0 ?? 480),
-                      Number(xp.h1 ?? 840),
-                      evalStartMs,
-                      stayHours,
-                    )
+                  ? evalFeriaWindow(feriaDow, feriaH0, feriaH1, evalStartMs, stayHours)
                   : null;
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2645,7 +2707,7 @@ export function App() {
                           ? `FERIA ACTIVA AHORA${fWin.firstOffMs ? ` (hasta ${fmtArtHM(fWin.firstOffMs)})` : ''}`
                           : fWin.crossesIntoActive && fWin.firstOnMs
                             ? `⚠ FERIA ARRANCA EN TU ESTADÍA (${fmtArtShort(fWin.firstOnMs, liveNowMs)})`
-                            : `✓ Sin feria en tu ventana (${xp.dia || ''})`}
+                            : `✓ Sin feria en tu ventana (${feriaDayLabel})`}
                       </div>
                     ) : (
                       <div className="badge warn">
@@ -2663,7 +2725,7 @@ export function App() {
                     )}
                     <div className="kv-row">
                       <span>Horario / Uso</span>
-                      <strong>{xp.horario}</strong>
+                      <strong>{feriaScheduleLabel}</strong>
                     </div>
                     {xp.cap && (
                       <div className="kv-row">
@@ -2679,6 +2741,8 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={`${xp.dir || xp.nombre}${xp.barrio ? ` · ${xp.barrio}` : ''}`.trim()}
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );
@@ -2706,8 +2770,10 @@ export function App() {
                 <StreetInspectBar
                   lat={selected.lngLat[1]}
                   lng={selected.lngLat[0]}
+                  address={`${selected.props.calle} ${selected.props.altura}${selected.props.barrio ? ` · ${selected.props.barrio}` : ''}`.trim()}
                   caption="Inspeccionar cartel en imágenes:"
                   showMapillaryAttribution
+                  onCopied={handleCopiedField}
                 />
               </div>
             ) : selected.type === 'report' ? (
@@ -2820,6 +2886,8 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
+                      address={`${r.street} ${r.altura}${r.barrio ? ` · ${r.barrio}` : ''}`.trim()}
+                      onCopied={handleCopiedField}
                     />
                   </div>
                 );

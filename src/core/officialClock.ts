@@ -20,11 +20,14 @@ export interface ClockStatus {
 const SKEW_THRESHOLD_MS = 90_000;
 const GPS_RESYNC_MIN_INTERVAL_MS = 5 * 60_000;
 const GPS_SKEW_CHANGE_THRESHOLD_MS = 15_000;
+const SLEEP_DRIFT_TOLERANCE_MS = 2_000;
+
+let anchorWallMs = Date.now();
 
 let currentStatus: Readonly<ClockStatus> = Object.freeze({
   source: 'device',
   syncedAtPerfMs: typeof performance !== 'undefined' ? performance.now() : 0,
-  syncedEpochMs: Date.now(),
+  syncedEpochMs: anchorWallMs,
   skewMs: 0,
   hasSignificantSkew: false,
 });
@@ -34,8 +37,27 @@ function perfNow(): number {
 }
 
 export function getOfficialNowMs(): number {
-  const elapsed = Math.max(0, perfNow() - currentStatus.syncedAtPerfMs);
-  return Math.round(currentStatus.syncedEpochMs + elapsed);
+  const nowWall = Date.now();
+  if (currentStatus.source === 'device') {
+    return nowWall;
+  }
+  const nowPerf = perfNow();
+  const perfElapsed = Math.max(0, nowPerf - currentStatus.syncedAtPerfMs);
+  const wallElapsed = Math.max(0, nowWall - anchorWallMs);
+  // performance.now() pauses during OS sleep / mobile tab suspension.
+  // When wall time advances past monotonic time, recover using wallElapsed
+  // (preserving measured server/GPS skewMs) and re-anchor cleanly.
+  if (wallElapsed > perfElapsed + SLEEP_DRIFT_TOLERANCE_MS) {
+    const recoveredEpoch = Math.round(currentStatus.syncedEpochMs + wallElapsed);
+    anchorWallMs = nowWall;
+    currentStatus = Object.freeze({
+      ...currentStatus,
+      syncedAtPerfMs: nowPerf,
+      syncedEpochMs: recoveredEpoch,
+    });
+    return recoveredEpoch;
+  }
+  return Math.round(currentStatus.syncedEpochMs + perfElapsed);
 }
 
 export function getClockStatus(): ClockStatus {
@@ -47,8 +69,11 @@ export function applyExternalSync(epochMs: number, source: ClockSource): ClockSt
     return currentStatus;
   }
   const nowPerf = perfNow();
-  const skewMs = epochMs - Date.now();
+  const nowWall = Date.now();
+  const skewMs = epochMs - nowWall;
   const hasSignificantSkew = Math.abs(skewMs) > SKEW_THRESHOLD_MS;
+
+  anchorWallMs = nowWall;
 
   // Keep internal anchor fresh, and preserve object identity if user-visible fields
   // didn't meaningfully change so React setState bails out without re-rendering.

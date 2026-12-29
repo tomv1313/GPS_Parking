@@ -349,6 +349,56 @@ FeriaDowStates computeFeriaDowStates(int startMs, num stayHours) {
   );
 }
 
+const List<String> _feriaWeeklyDayLabels = [
+  'Todos los domingos',
+  'Todos los lunes',
+  'Todos los martes',
+  'Todos los miércoles',
+  'Todos los jueves',
+  'Todos los viernes',
+  'Todos los sábados',
+];
+
+String _fmtMinsHm(int mins) {
+  final hh = (mins ~/ 60).toString().padLeft(2, '0');
+  final mm = (mins % 60).toString().padLeft(2, '0');
+  return '$hh:$mm';
+}
+
+/// Formats a FIAB street fair weekday. Only adds "Todos los `<día>`" when the
+/// fair has a fixed constant weekly day (`dow` 0..6); otherwise returns
+/// [fallbackDia] untouched.
+String formatFeriaWeeklyDay(int? dow, [String? fallbackDia]) {
+  if (dow != null && dow >= 0 && dow <= 6) {
+    return _feriaWeeklyDayLabels[dow];
+  }
+  return (fallbackDia ?? '').trim();
+}
+
+String formatFeriaWeeklySchedule({
+  int? dow,
+  int? h0,
+  int? h1,
+  String? dia,
+  String? horario,
+}) {
+  if (dow != null && dow >= 0 && dow <= 6) {
+    final dayLabel = _feriaWeeklyDayLabels[dow];
+    if (h0 != null && h1 != null && h0 >= 0 && h0 < h1 && h1 <= 24 * 60) {
+      return '$dayLabel · ${_fmtMinsHm(h0)}–${_fmtMinsHm(h1)} h';
+    }
+    final match = RegExp(
+      r'\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}(?:\s*h)?',
+      caseSensitive: false,
+    ).firstMatch(horario ?? '');
+    if (match != null) {
+      return '$dayLabel · ${match.group(0)!.trim()}';
+    }
+    return dayLabel;
+  }
+  return (horario?.trim().isNotEmpty == true ? horario! : (dia ?? '')).trim();
+}
+
 class RegimeWindowResult {
   const RegimeWindowResult({
     required this.nowActive,

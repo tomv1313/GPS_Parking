@@ -185,6 +185,63 @@ export function computeFeriaDowStates(
   return { activeNowDows, crossingDows };
 }
 
+const FERIA_WEEKLY_DAY_LABELS = [
+  'Todos los domingos',
+  'Todos los lunes',
+  'Todos los martes',
+  'Todos los miércoles',
+  'Todos los jueves',
+  'Todos los viernes',
+  'Todos los sábados',
+] as const;
+
+function fmtMinsHM(mins: number): string {
+  const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+  const mm = String(mins % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Formats a FIAB street fair weekday. Only adds "Todos los <día>" when the fair
+ * has a fixed constant weekly day (dow 0..6); otherwise returns the raw label untouched.
+ */
+export function formatFeriaWeeklyDay(dow?: number | null, fallbackDia?: string): string {
+  if (typeof dow === 'number' && Number.isInteger(dow) && dow >= 0 && dow <= 6) {
+    return FERIA_WEEKLY_DAY_LABELS[dow];
+  }
+  return (fallbackDia || '').trim();
+}
+
+export function formatFeriaWeeklySchedule(params: {
+  dow?: number | null;
+  h0?: number | null;
+  h1?: number | null;
+  dia?: string;
+  horario?: string;
+}): string {
+  const { dow, h0, h1, dia, horario } = params;
+  if (typeof dow === 'number' && Number.isInteger(dow) && dow >= 0 && dow <= 6) {
+    const dayLabel = FERIA_WEEKLY_DAY_LABELS[dow];
+    if (
+      typeof h0 === 'number' &&
+      typeof h1 === 'number' &&
+      Number.isFinite(h0) &&
+      Number.isFinite(h1) &&
+      h0 >= 0 &&
+      h0 < h1 &&
+      h1 <= 24 * 60
+    ) {
+      return `${dayLabel} · ${fmtMinsHM(Math.round(h0))}–${fmtMinsHM(Math.round(h1))} h`;
+    }
+    const timeMatch = (horario || '').match(/\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}(?:\s*h)?/i);
+    if (timeMatch) {
+      return `${dayLabel} · ${timeMatch[0].trim()}`;
+    }
+    return dayLabel;
+  }
+  return (horario || dia || '').trim();
+}
+
 export interface RegimeWindowResult {
   nowActive: boolean;
   activeMins: number;

@@ -88,6 +88,7 @@ class StoredPreferences {
     this.uiScale,
     this.highContrast,
     this.colorblindFriendly,
+    this.highlightSelectedElement,
     this.reducedMotion,
     this.hapticAlerts,
     this.soundAlerts,
@@ -107,6 +108,7 @@ class StoredPreferences {
   final UiScale? uiScale;
   final bool? highContrast;
   final bool? colorblindFriendly;
+  final bool? highlightSelectedElement;
   final bool? reducedMotion;
   final bool? hapticAlerts;
   final bool? soundAlerts;
@@ -137,6 +139,9 @@ class StoredPreferences {
     if (highContrast != null) out['highContrast'] = highContrast;
     if (colorblindFriendly != null) {
       out['colorblindFriendly'] = colorblindFriendly;
+    }
+    if (highlightSelectedElement != null) {
+      out['highlightSelectedElement'] = highlightSelectedElement;
     }
     if (reducedMotion != null) out['reducedMotion'] = reducedMotion;
     if (hapticAlerts != null) out['hapticAlerts'] = hapticAlerts;
@@ -265,6 +270,9 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final colorblindFriendly = raw['colorblindFriendly'] is bool
       ? raw['colorblindFriendly'] as bool
       : null;
+  final highlightSelectedElement = raw['highlightSelectedElement'] is bool
+      ? raw['highlightSelectedElement'] as bool
+      : null;
   final reducedMotion =
       raw['reducedMotion'] is bool ? raw['reducedMotion'] as bool : null;
   final hapticAlerts =
@@ -288,6 +296,7 @@ StoredPreferences sanitizePreferences(Object? raw) {
     uiScale: uiScale,
     highContrast: highContrast,
     colorblindFriendly: colorblindFriendly,
+    highlightSelectedElement: highlightSelectedElement,
     reducedMotion: reducedMotion,
     hapticAlerts: hapticAlerts,
     soundAlerts: soundAlerts,

@@ -257,3 +257,24 @@ test('buildStreetInspectLinks generates valid exact-coordinate links for Street 
   );
 });
 
+test('formatFeriaWeeklySchedule outputs "Todos los <día>" only for constant weekly days and sanitizes highlightSelectedElement', async () => {
+  const { formatFeriaWeeklyDay, formatFeriaWeeklySchedule } = await import('../src/core/parkingRules.ts');
+  const { sanitizePreferences } = await import('../src/core/preferences.ts');
+
+  assert.equal(formatFeriaWeeklyDay(2, 'Martes'), 'Todos los martes');
+  assert.equal(formatFeriaWeeklyDay(3, 'Miercoles'), 'Todos los miércoles');
+  assert.equal(formatFeriaWeeklyDay(-1, 'Fechas especiales'), 'Fechas especiales');
+  assert.equal(
+    formatFeriaWeeklySchedule({ dow: 2, h0: 480, h1: 840, dia: 'Martes', horario: 'Martes 08:00–14:00 h' }),
+    'Todos los martes · 08:00–14:00 h',
+  );
+  assert.equal(
+    formatFeriaWeeklySchedule({ dow: -1, horario: '1er domingo del mes 10:00–18:00 h' }),
+    '1er domingo del mes 10:00–18:00 h',
+  );
+
+  const prefs = sanitizePreferences({ highlightSelectedElement: false });
+  assert.equal(prefs.highlightSelectedElement, false);
+});
+
+

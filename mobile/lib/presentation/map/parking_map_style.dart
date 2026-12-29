@@ -160,6 +160,7 @@ class DynamicMapPalette {
   const DynamicMapPalette({
     required this.free24Color,
     required this.free45Color,
+    required this.freeTempColor,
     required this.prohib24Color,
     required this.aveColor,
     required this.aveDashed,
@@ -181,6 +182,7 @@ class DynamicMapPalette {
 
   final String free24Color;
   final String free45Color;
+  final String freeTempColor;
   final String prohib24Color;
   final String aveColor;
   final bool aveDashed;
@@ -307,6 +309,7 @@ DynamicMapPalette computeDynamicColors(
   return DynamicMapPalette(
     free24Color: free24Color,
     free45Color: free45Color,
+    freeTempColor: tempFreeColor,
     prohib24Color: prohib24Color,
     aveColor: aveColor,
     aveDashed: aveDashed,
@@ -378,11 +381,17 @@ String buildOfflineFallbackStyleJson({required bool darkMode}) {
   });
 }
 
+/// High-contrast outline color for the selected map element:
+/// dark slate on light basemaps, pure white on dark basemaps.
+String selectionBorderHex(bool darkMode) => darkMode ? '#ffffff' : '#0f172a';
+
 /// Builds all style layer JSON definitions for the 13 PMTiles source-layers
 /// plus overlay layers (selection highlight, community reports, parked car, GPS).
 List<Map<String, Object?>> buildParkingLayerJsonSpecs({
   bool includeTextLabels = true,
+  bool darkMode = false,
 }) {
+  final selBorder = selectionBorderHex(darkMode);
   return [
     // 1. Metered zones polygon (overview z10..z14.5 fading out into veredas)
     {
@@ -609,11 +618,12 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'source-layer': 'veredas',
       'minzoom': 13,
       'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
-      'layout': {'line-cap': 'round'},
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
-        'line-color': '#38bdf8',
-        'line-opacity': 0.5,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8, 17, 14],
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 2.6,
+        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13, 3.0, 15, 5.2, 17, 7.6],
       },
     },
     {
@@ -623,11 +633,11 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'source-layer': 'veredas',
       'minzoom': 13,
       'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
-      'layout': {'line-cap': 'round'},
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
-        'line-color': '#ffffff',
-        'line-opacity': 0.95,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.5, 17, 5],
+        'line-color': selBorder,
+        'line-opacity': 0.22,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.2, 17, 5.0],
       },
     },
 
@@ -1178,16 +1188,167 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
-    // 9. Tapped / Selected point visual marker
+    // 9. High-contrast selection outline / ring for the active popup element
+    //    (dark border on light basemap, white border on dark basemap; configurable)
+    {
+      'id': 'selected-bus-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'paradas_colectivo_zonas',
+      'minzoom': 14,
+      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 2.8,
+        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 6.2, 17, 10.6],
+      },
+    },
+    {
+      'id': 'selected-paso-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'pasos_nivel_zonas',
+      'minzoom': 13.5,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 2.8,
+        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 13.5, 6.2, 17, 11.0],
+      },
+    },
+    {
+      'id': 'selected-feria-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 14,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 2.8,
+        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 14, 7.2, 17, 11.8],
+      },
+    },
+    {
+      'id': 'selected-via-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'vias_restringidas',
+      'minzoom': 12,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 2.6,
+        'line-gap-width': ['interpolate', ['linear'], ['zoom'], 12, 3.2, 16, 7.4],
+      },
+    },
+    {
+      'id': 'selected-zona-outline',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'zonas_restringidas',
+      'minzoom': 10.5,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.95,
+        'line-width': 3.2,
+      },
+    },
+    {
+      'id': 'selected-entorno-ring',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'entornos_restriccion',
+      'minzoom': 14,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 8.8, 17, 13.5],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.2,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    },
+    {
+      'id': 'selected-garage-ring',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'garajes',
+      'minzoom': 13.5,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.5, 8.5, 17, 13.0],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.2,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    },
+    {
+      'id': 'selected-cajon-ring',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'cajones_especiales',
+      'minzoom': 14.2,
+      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.2, 7.5, 17, 11.5],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.0,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    },
+    {
+      'id': 'selected-extra-point-ring',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 14.5,
+      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 8.5, 17, 12.8],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.2,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    },
+    {
+      'id': 'selected-mly-ring',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'mapillary_signs',
+      'minzoom': 14.5,
+      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 7.8, 17, 11.5],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.0,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    },
     {
       'id': 'selected-point-halo',
       'type': 'circle',
       'source': selectedPointSourceId,
       'paint': {
-        'circle-radius': 15,
-        'circle-color': 'rgba(14, 165, 233, 0.28)',
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#0ea5e9',
+        'circle-radius': 13,
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.2,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
       },
     },
     {
@@ -1195,10 +1356,10 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'type': 'circle',
       'source': selectedPointSourceId,
       'paint': {
-        'circle-radius': 5.5,
+        'circle-radius': 4.5,
         'circle-color': '#0ea5e9',
-        'circle-stroke-width': 2.5,
-        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.0,
+        'circle-stroke-color': selBorder,
       },
     },
 
@@ -1579,6 +1740,137 @@ Expression<bool> buildVeredaSelectionFilter(SelectedFeature? selected) {
   ]);
 }
 
+Expression<bool> _neverMatchFilter([String field = 'nombre']) =>
+    Expression<bool>.raw([
+      '==',
+      [
+        'to-string',
+        ['get', field],
+      ],
+      '__none__',
+    ]);
+
+Expression<bool> _eqStr(String field, String value) => Expression<bool>.raw([
+      '==',
+      [
+        'to-string',
+        ['get', field],
+      ],
+      value,
+    ]);
+
+/// Updates all selection highlight outline/ring layers for the currently
+/// active [SelectedFeature]. When [enabled] is false or [selected] is null,
+/// clears all highlight filters cleanly.
+void applySelectionHighlight({
+  required StyleController style,
+  required SelectedFeature? selected,
+  required bool enabled,
+}) {
+  final active = enabled ? selected : null;
+
+  final verFilter = buildVeredaSelectionFilter(active);
+  style.layers.get<LineStyleLayer>('vereda-selected-glow')?.filter = verFilter;
+  style.layers.get<LineStyleLayer>('vereda-selected-line')?.filter = verFilter;
+
+  style.layers.get<LineStyleLayer>('selected-bus-outline')?.filter =
+      active is SelectedBusZone
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['to-string', ['get', 'calle']], active.props.calle],
+              ['==', ['to-string', ['get', 'altura']], active.props.altura],
+              if (active.props.lineas.isNotEmpty)
+                ['==', ['to-string', ['get', 'lineas']], active.props.lineas],
+            ])
+          : _neverMatchFilter('calle');
+
+  style.layers.get<LineStyleLayer>('selected-paso-outline')?.filter =
+      (active is SelectedEntorno && active.props.kind == EntornoKind.pasoNivel)
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+              if (active.props.dir.isNotEmpty)
+                ['==', ['to-string', ['get', 'calle']], active.props.dir],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<LineStyleLayer>('selected-feria-outline')?.filter =
+      (active is SelectedExtraUrbano &&
+              active.props.kind == ExtraUrbanoKind.feria)
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['geometry-type'], 'LineString'],
+              ['==', ['get', 'kind'], 'feria'],
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+              if (active.props.dir.isNotEmpty)
+                ['==', ['to-string', ['get', 'dir']], active.props.dir],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<LineStyleLayer>('selected-via-outline')?.filter =
+      active is SelectedViaRestringida
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['get', 'kind'], active.props.kind.value],
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<LineStyleLayer>('selected-zona-outline')?.filter =
+      active is SelectedZonaRestringida
+          ? _eqStr('nombre', active.props.nombre)
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<CircleStyleLayer>('selected-entorno-ring')?.filter =
+      active is SelectedEntorno
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['get', 'kind'], active.props.kind.value],
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+              if (active.props.dir.isNotEmpty)
+                ['==', ['to-string', ['get', 'dir']], active.props.dir],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<CircleStyleLayer>('selected-garage-ring')?.filter =
+      active is SelectedGarage
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+              if (active.props.dir.isNotEmpty)
+                ['==', ['to-string', ['get', 'dir']], active.props.dir],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<CircleStyleLayer>('selected-cajon-ring')?.filter =
+      active is SelectedCajon
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['get', 'kind'], active.props.kind.value],
+              ['==', ['to-string', ['get', 'calle']], active.props.calle],
+              if (active.props.label.isNotEmpty)
+                ['==', ['to-string', ['get', 'label']], active.props.label],
+            ])
+          : _neverMatchFilter('calle');
+
+  style.layers.get<CircleStyleLayer>('selected-extra-point-ring')?.filter =
+      active is SelectedExtraUrbano
+          ? Expression<bool>.raw([
+              'all',
+              ['==', ['geometry-type'], 'Point'],
+              ['==', ['get', 'kind'], active.props.kind.value],
+              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
+              if (active.props.dir.isNotEmpty)
+                ['==', ['to-string', ['get', 'dir']], active.props.dir],
+            ])
+          : _neverMatchFilter('nombre');
+
+  style.layers.get<CircleStyleLayer>('selected-mly-ring')?.filter =
+      (active is SelectedMapillarySign && active.props.id.isNotEmpty)
+          ? _eqStr('id', active.props.id)
+          : _neverMatchFilter('id');
+}
+
 GeoJsonData buildPointFeatureCollection(LngLat? point) {
   return GeoJsonData.json({
     'type': 'FeatureCollection',
@@ -1812,8 +2104,18 @@ List<String> extractVeredaContextAlerts({
     } else if (clid == 'extras-urbanos-circle' || clid == 'ferias-line') {
       final kind = (cp['kind'] ?? '').toString();
       if (kind == 'feria') {
-        final horario = (cp['horario'] ?? cp['dia'] ?? '').toString();
-        alerts.add('Feria Barrial FIAB en esta cuadra ($horario)');
+        final sched = formatFeriaWeeklySchedule(
+          dow: (cp['dow'] as num?)?.toInt(),
+          h0: (cp['h0'] as num?)?.toInt(),
+          h1: (cp['h1'] as num?)?.toInt(),
+          dia: cp['dia']?.toString(),
+          horario: cp['horario']?.toString(),
+        );
+        alerts.add(
+          sched.isNotEmpty
+              ? 'Feria Barrial FIAB en esta cuadra ($sched)'
+              : 'Feria Barrial FIAB en esta cuadra',
+        );
       } else if (kind == 'deck') {
         alerts.add('Deck gastronómico otorgado en esta cuadra');
       } else if (kind == 'ecobici') {

@@ -17,13 +17,20 @@ Al agregar o actualizar un ítem:
 4. **Persistir en el proyecto:** guardar la copia actualizada en `/home/antigravity/Futuras modificaciones y Roadmap Pro — Ecosistema Baquía.md` y re-adjuntarla con `attach_project_resource` (`type: "user/file"`, `display_name: "Futuras modificaciones y Roadmap Pro — Ecosistema Baquía.md"`) para que persista entre conversaciones.
 5. No crear archivos paralelos de roadmap o pendientes dentro de este repositorio salvo pedido expreso del usuario.
 
-## 2. Verificación, Git y seguridad
+## 2. Paridad obligatoria entre Web y APK Android (regla del repositorio)
+
+Todos los cambios de funcionamiento, reglas de negocio, capas del mapa, estilos, popups/fichas, preferencias y datos en **`GPS_Parking`** deben mantenerse **sincronizados entre la versión Web (`src/`) y la app Android nativa (`mobile/`)**:
+
+- Cualquier mejora funcional, corrección de datos/capas o ajuste de UX que aplique a ambas plataformas debe implementarse en **ambas** en el mismo ciclo de cambios.
+- Si una funcionalidad corresponde explícitamente a una fase posterior de `Plan Flutter Android — GPS_Parking.md` (por ejemplo, pantalla completa de Ajustes en Fase 3 o Firebase/Comunidad en Fase 4), dejarla registrada en esa fase del plan para no perder paridad al ejecutarla.
+
+## 3. Verificación, Git y seguridad
 
 - Antes de commitear cambios de código, verificar `node --check server.js`, `npm test`, `npm run build` y `npm run lint:rules` (más `flutter analyze` y `flutter test` en `mobile/` si hubo cambios móviles) sin errores. Si se modifica `firestore.rules`, auditar antes con `firebase-rules-auditor` (puntaje >= 4).
 - Tras verificar cambios en este repositorio, hacer `git commit` y `git push` automáticamente a `origin` salvo indicación en contrario.
 - Nunca commitear archivos sensibles (`.env*`, `mobile/android/key.properties`, `*.jks`, `*.keystore`, `MAPILLARY_ACCESS_TOKEN`, `ADMIN_API_KEY` o credenciales) y mantener atribución visible de Mapillary (`CC BY-SA 4.0`, ToS § 11).
 
-## 3. Compilación y subida automática del APK a Google Drive (obligatorio)
+## 4. Compilación y subida automática del APK a Google Drive (obligatorio)
 
 Cada vez que se realicen cambios que afecten la app Android en `mobile/` (`mobile/lib/`, `mobile/android/`, `mobile/pubspec.yaml`, `mobile/assets/`, etc.), tras verificar tests y hacer push, compilar y actualizar automáticamente el APK release `arm64-v8a` en la carpeta compartida de Google Drive (salvo indicación contraria del usuario):
 

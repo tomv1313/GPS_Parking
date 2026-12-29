@@ -155,6 +155,36 @@ void main() {
       await clock.syncOfficialClockIfStale(minIntervalMs: 60000);
       expect(calls, 2);
     });
+
+    test('getOfficialNowMs recovers elapsed sleep time when monotonic Stopwatch pauses during screen lock', () async {
+      var mono = 1000;
+      var wall = 1798500000000;
+
+      // Device mode: always tracks RTC wall clock directly during sleep
+      final deviceClock = OfficialClockService(
+        apiBaseUrl: '',
+        monotonicNowMs: () => mono,
+        wallClockNowMs: () => wall,
+      );
+      wall += 8 * 60000; // 8 minutes passed while screen locked, mono stayed frozen
+      expect(deviceClock.getOfficialNowMs(), wall);
+
+      // Server-synced mode with +30s skew: recovers sleep gap while preserving skew
+      wall = 1798500000000;
+      mono = 5000;
+      final syncedClock = OfficialClockService(
+        apiBaseUrl: '',
+        monotonicNowMs: () => mono,
+        wallClockNowMs: () => wall,
+      );
+      syncedClock.applyExternalSync(wall + 30000, ClockSource.server);
+      expect(syncedClock.getOfficialNowMs(), wall + 30000);
+
+      // Phone sleeps for 8 minutes: wall advances +8m, monotonic pauses (+500ms)
+      wall += 8 * 60000;
+      mono += 500;
+      expect(syncedClock.getOfficialNowMs(), wall + 30000);
+    });
   });
 
   group('PreferencesRepository & sanitizePreferences', () {
