@@ -131,10 +131,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
         }),
       );
 
-      // If foreground location permission was already granted previously,
-      // start listening quietly to show the blue dot and feed offline GPS time.
+      // If foreground location permission was already granted previously and
+      // location is enabled, start listening quietly to show the blue dot.
       final locationSvc = ref.read(locationServiceProvider);
-      if (await locationSvc.hasPermission()) {
+      if (await locationSvc.hasPermission() &&
+          await locationSvc.isLocationEnabled()) {
         _startLocationStream();
       }
     } catch (err) {
@@ -169,6 +170,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen> {
     try {
       final res = await locationSvc.getCurrentLocation(
         requestPermissionIfNeeded: true,
+        promptEnableIfDisabled: true,
       );
       if (!mounted) return;
 

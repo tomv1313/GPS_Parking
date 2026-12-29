@@ -53,6 +53,7 @@ const List<String> interactiveLayerIds = [
   'community-reports-circle',
   'entornos-circle',
   'extras-urbanos-circle',
+  'ferias-line',
   'mapillary-signs-circle',
   'garajes-circle',
   'cajones-circle',
@@ -69,6 +70,7 @@ const List<String> contextCheckLayerIds = [
   'entornos-circle',
   'pasos-nivel-zonas-line',
   'extras-urbanos-circle',
+  'ferias-line',
   'vias-restringidas-line',
   'zonas-restringidas-fill',
 ];
@@ -345,6 +347,9 @@ Map<String, bool> buildLayerVisibilityMap(LayerVisibility ly) {
     'pasos-nivel-zonas-line': ly.entornos,
     'entornos-circle': ly.entornos,
     'entornos-label': ly.entornos,
+    'ferias-line-halo': ly.extrasUrbanos,
+    'ferias-line': ly.extrasUrbanos,
+    'ferias-label': ly.extrasUrbanos,
     'extras-urbanos-circle': ly.extrasUrbanos,
     'extras-urbanos-label': ly.extrasUrbanos,
     'garajes-circle': ly.garages,
@@ -926,13 +931,117 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         },
       },
 
-    // 6c. Extras urbanos (Ferias FIAB, Decks gastronómicos, Ecobici)
+    // 6c. Extras urbanos (Ferias FIAB como línea de cuadra + Decks gastronómicos + Ecobici)
+    {
+      'id': 'ferias-line-halo',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 13.8,
+      'filter': [
+        'all',
+        ['==', ['get', 'kind'], 'feria'],
+        ['==', ['geometry-type'], 'LineString'],
+      ],
+      'layout': {'line-cap': 'round'},
+      'paint': {
+        'line-color': '#fef08a',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.8,
+          5,
+          16.5,
+          10,
+        ],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.8,
+          0.3,
+          14.4,
+          0.85,
+        ],
+      },
+    },
+    {
+      'id': 'ferias-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 13.8,
+      'filter': [
+        'all',
+        ['==', ['get', 'kind'], 'feria'],
+        ['==', ['geometry-type'], 'LineString'],
+      ],
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': '#e11d48',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.8,
+          2.8,
+          16.5,
+          6,
+        ],
+        'line-dasharray': [2.2, 1.4],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.8,
+          0.4,
+          14.4,
+          0.96,
+        ],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'ferias-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'extras_urbanos',
+        'minzoom': 15.0,
+        'filter': [
+          'all',
+          ['==', ['get', 'kind'], 'feria'],
+          ['==', ['geometry-type'], 'LineString'],
+        ],
+        'layout': {
+          'symbol-placement': 'line-center',
+          'text-field': 'FERIA',
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 9.5,
+          'text-allow-overlap': false,
+        },
+        'paint': {
+          'text-color': '#ffffff',
+          'text-halo-color': '#0f172a',
+          'text-halo-width': 1.5,
+          'text-opacity': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            15.0,
+            0.4,
+            15.5,
+            1,
+          ],
+        },
+      },
     {
       'id': 'extras-urbanos-circle',
       'type': 'circle',
       'source': cabaParkingSourceId,
       'source-layer': 'extras_urbanos',
       'minzoom': 14.3,
+      'filter': ['==', ['geometry-type'], 'Point'],
       'paint': {
         'circle-radius': [
           'interpolate',
@@ -973,6 +1082,7 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         'source': cabaParkingSourceId,
         'source-layer': 'extras_urbanos',
         'minzoom': 15.2,
+        'filter': ['==', ['geometry-type'], 'Point'],
         'layout': {
           'text-field': [
             'match',
@@ -1338,12 +1448,47 @@ void applyRegimeStyleUpdates({
     ]);
   }
 
+  final allActiveFeriaDows = [
+    ...regime.feriaActiveDows,
+    ...regime.feriaCrossingDows,
+  ];
+  final feriaColorExpr = <Object?>[
+    'case',
+    [
+      'in',
+      ['get', 'dow'],
+      ['literal', regime.feriaActiveDows],
+    ],
+    '#e11d48',
+    [
+      'in',
+      ['get', 'dow'],
+      ['literal', regime.feriaCrossingDows],
+    ],
+    '#f97316',
+    '#64748b',
+  ];
+
+  final feriasHalo = style.layers.get<LineStyleLayer>('ferias-line-halo');
+  if (feriasHalo != null) {
+    feriasHalo.color = Expression<Color>.raw([
+      'case',
+      [
+        'in',
+        ['get', 'dow'],
+        ['literal', allActiveFeriaDows],
+      ],
+      '#fef08a',
+      '#e2e8f0',
+    ]);
+  }
+  final feriasLine = style.layers.get<LineStyleLayer>('ferias-line');
+  if (feriasLine != null) {
+    feriasLine.color = Expression<Color>.raw(feriaColorExpr);
+  }
+
   final extras = style.layers.get<CircleStyleLayer>('extras-urbanos-circle');
   if (extras != null) {
-    final allActiveFeriaDows = [
-      ...regime.feriaActiveDows,
-      ...regime.feriaCrossingDows,
-    ];
     extras.color = Expression<Color>.raw([
       'case',
       [
@@ -1351,22 +1496,7 @@ void applyRegimeStyleUpdates({
         ['get', 'kind'],
         'feria',
       ],
-      [
-        'case',
-        [
-          'in',
-          ['get', 'dow'],
-          ['literal', regime.feriaActiveDows],
-        ],
-        '#e11d48',
-        [
-          'in',
-          ['get', 'dow'],
-          ['literal', regime.feriaCrossingDows],
-        ],
-        '#f97316',
-        '#64748b',
-      ],
+      feriaColorExpr,
       [
         '==',
         ['get', 'kind'],
@@ -1562,6 +1692,7 @@ SelectedFeature? _resolveSingleHit({
         ),
       );
     case 'extras-urbanos-circle':
+    case 'ferias-line':
       return SelectedExtraUrbano(tapLngLat, ExtraUrbanoProps.fromMap(props));
     case 'mapillary-signs-circle':
       return SelectedMapillarySign(
@@ -1678,11 +1809,11 @@ List<String> extractVeredaContextAlerts({
       } else if (kind == 'embajada') {
         alerts.add('Embajada/Consulado cercano (reserva en horario de atención)');
       }
-    } else if (clid == 'extras-urbanos-circle') {
+    } else if (clid == 'extras-urbanos-circle' || clid == 'ferias-line') {
       final kind = (cp['kind'] ?? '').toString();
       if (kind == 'feria') {
         final horario = (cp['horario'] ?? cp['dia'] ?? '').toString();
-        alerts.add('Feria Barrial FIAB cercana ($horario)');
+        alerts.add('Feria Barrial FIAB en esta cuadra ($horario)');
       } else if (kind == 'deck') {
         alerts.add('Deck gastronómico otorgado en esta cuadra');
       } else if (kind == 'ecobici') {

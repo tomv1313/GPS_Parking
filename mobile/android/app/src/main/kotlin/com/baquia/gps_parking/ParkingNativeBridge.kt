@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -12,8 +14,14 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -35,6 +43,7 @@ class ParkingNativeBridge(
         const val METHOD_CHANNEL = "com.baquia.gps_parking/native"
         const val LOCATION_STREAM_CHANNEL = "com.baquia.gps_parking/location_stream"
         const val REQ_LOCATION_PERMISSION = 4102
+        const val REQ_ENABLE_LOCATION = 4103
         private const val FRESH_FIX_MAX_AGE_MS = 20_000L
         private const val SINGLE_FIX_TIMEOUT_MS = 10_000L
         private const val STREAM_MIN_TIME_MS = 3_000L
@@ -48,6 +57,7 @@ class ParkingNativeBridge(
         activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingEnableLocationResult: MethodChannel.Result? = null
     private var locationEventSink: EventChannel.EventSink? = null
     private var streamListener: LocationListener? = null
     private var activeSingleFixSignal: CancellationSignal? = null
@@ -63,6 +73,7 @@ class ParkingNativeBridge(
             "hasLocationPermission" -> result.success(hasLocationPermission())
             "requestLocationPermission" -> requestLocationPermission(result)
             "isLocationEnabled" -> result.success(isLocationEnabled())
+            "requestEnableLocation" -> requestEnableLocation(result)
             "getCurrentLocation" -> fetchCurrentLocation(result)
             else -> result.notImplemented()
         }
@@ -108,6 +119,72 @@ class ParkingNativeBridge(
         return true
     }
 
+    private fun requestEnableLocation(result: MethodChannel.Result) {
+        if (isLocationEnabled()) {
+            result.success(true)
+            return
+        }
+        pendingEnableLocationResult?.success(false)
+        pendingEnableLocationResult = result
+
+        val locationRequest = LocationRequest.Builder(
+            Priority.PRIORITY_HIGH_ACCURACY,
+            STREAM_MIN_TIME_MS,
+        ).build()
+        val settingsRequest = LocationSettingsRequest.Builder()
+            .addLocationRequest(locationRequest)
+            .setAlwaysShow(true)
+            .build()
+
+        try {
+            val client = LocationServices.getSettingsClient(activity)
+            client.checkLocationSettings(settingsRequest)
+                .addOnSuccessListener(activity) {
+                    val enabled = isLocationEnabled()
+                    pendingEnableLocationResult?.success(enabled)
+                    pendingEnableLocationResult = null
+                    if (enabled) ensureLocationStreamRunning()
+                }
+                .addOnFailureListener(activity) { ex ->
+                    if (ex is ResolvableApiException) {
+                        try {
+                            ex.startResolutionForResult(activity, REQ_ENABLE_LOCATION)
+                        } catch (_: IntentSender.SendIntentException) {
+                            openLocationSettingsFallback()
+                        } catch (_: Throwable) {
+                            openLocationSettingsFallback()
+                        }
+                    } else {
+                        openLocationSettingsFallback()
+                    }
+                }
+        } catch (_: Throwable) {
+            openLocationSettingsFallback()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openLocationSettingsFallback() {
+        try {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            activity.startActivityForResult(intent, REQ_ENABLE_LOCATION)
+        } catch (_: Throwable) {
+            pendingEnableLocationResult?.success(isLocationEnabled())
+            pendingEnableLocationResult = null
+        }
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode != REQ_ENABLE_LOCATION) return false
+        val enabled = resultCode == Activity.RESULT_OK || isLocationEnabled()
+        pendingEnableLocationResult?.success(enabled)
+        pendingEnableLocationResult = null
+        if (enabled) {
+            ensureLocationStreamRunning()
+        }
+        return true
+    }
+
     private fun isLocationEnabled(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             locationManager.isLocationEnabled
@@ -150,7 +227,7 @@ class ParkingNativeBridge(
     }
 
     @SuppressLint("MissingPermission")
-    private fun fetchCurrentLocation(result: MethodChannel.Result) {
+    private fun fetchCurrentLocation(result: MethodChannel.Result, retryAttempt: Int = 0) {
         if (!hasLocationPermission()) {
             result.error("PERMISSION_DENIED", "Permiso de ubicación no otorgado", null)
             return
@@ -169,6 +246,10 @@ class ParkingNativeBridge(
 
         val providers = preferredProviders()
         if (providers.isEmpty()) {
+            if (retryAttempt < 2) {
+                mainHandler.postDelayed({ fetchCurrentLocation(result, retryAttempt + 1) }, 300L)
+                return
+            }
             result.success(last?.let { locationToMap(it) })
             return
         }
@@ -230,7 +311,13 @@ class ParkingNativeBridge(
     @SuppressLint("MissingPermission")
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         locationEventSink = events
-        if (events == null || !hasLocationPermission() || !isLocationEnabled()) return
+        ensureLocationStreamRunning()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun ensureLocationStreamRunning() {
+        val events = locationEventSink ?: return
+        if (streamListener != null || !hasLocationPermission() || !isLocationEnabled()) return
 
         bestLastKnownLocation()?.let { last ->
             events.success(locationToMap(last))
@@ -272,6 +359,7 @@ class ParkingNativeBridge(
         activeSingleFixListener?.let { runCatching { locationManager.removeUpdates(it) } }
         activeSingleFixListener = null
         pendingPermissionResult = null
+        pendingEnableLocationResult = null
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
     }

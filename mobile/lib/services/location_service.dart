@@ -117,8 +117,19 @@ class LocationService {
     }
   }
 
+  Future<bool> requestEnableLocation() async {
+    try {
+      final res =
+          await _methodChannel.invokeMethod<bool>('requestEnableLocation');
+      return res ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<LocationResult> getCurrentLocation({
     bool requestPermissionIfNeeded = true,
+    bool promptEnableIfDisabled = true,
   }) async {
     var permitted = await hasPermission();
     if (!permitted && requestPermissionIfNeeded) {
@@ -128,6 +139,17 @@ class LocationService {
       return const LocationResult(
         status: LocationRequestStatus.permissionDenied,
         message: 'Se necesita permiso de ubicación para centrar el mapa.',
+      );
+    }
+
+    var enabled = await isLocationEnabled();
+    if (!enabled && promptEnableIfDisabled) {
+      enabled = await requestEnableLocation();
+    }
+    if (!enabled) {
+      return const LocationResult(
+        status: LocationRequestStatus.locationDisabled,
+        message: 'Activá la ubicación/GPS para centrar el mapa.',
       );
     }
 
@@ -156,7 +178,7 @@ class LocationService {
       if (e.code == 'LOCATION_DISABLED') {
         return LocationResult(
           status: LocationRequestStatus.locationDisabled,
-          message: e.message ?? 'Activá la ubicación/GPS del dispositivo.',
+          message: e.message ?? 'Activá la ubicación/GPS para centrar el mapa.',
         );
       }
       return LocationResult(

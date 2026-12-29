@@ -77,6 +77,7 @@ const INTERACTIVE_LAYERS = [
   'community-reports-circle',
   'entornos-circle',
   'extras-urbanos-circle',
+  'ferias-line',
   'mapillary-signs-circle',
   'garajes-circle',
   'cajones-circle',
@@ -92,6 +93,7 @@ const CONTEXT_CHECK_LAYERS = [
   'entornos-circle',
   'pasos-nivel-zonas-line',
   'extras-urbanos-circle',
+  'ferias-line',
   'vias-restringidas-line',
   'zonas-restringidas-fill',
 ];
@@ -106,8 +108,6 @@ const RADIUS_ONLY_LAYERS = [
   'garajes-label',
   'entornos-circle',
   'entornos-label',
-  'extras-urbanos-circle',
-  'extras-urbanos-label',
   'ciclovias-line',
   'metrobus-line',
   'vias-restringidas-line',
@@ -518,19 +518,44 @@ export const ParkingMap = memo(function ParkingMap({
       ]);
     }
 
-    // Extras urbanos: Ferias FIAB resaltadas dinámicamente si coinciden con tu día/estadía
+    // Extras urbanos: Ferias FIAB como líneas por cuadra + puntos (decks, Ecobici y 1 predio cerrado)
+    const feriaLineBase: maplibregl.FilterSpecification = [
+      'all',
+      ['==', ['get', 'kind'], 'feria'],
+      ['==', ['geometry-type'], 'LineString'],
+    ];
+    const extrasPointBase: maplibregl.FilterSpecification = ['==', ['geometry-type'], 'Point'];
+    const feriaLineColor: maplibregl.ExpressionSpecification = [
+      'case',
+      ['in', ['get', 'dow'], ['literal', feriaActiveDows]],
+      '#e11d48',
+      ['in', ['get', 'dow'], ['literal', feriaCrossingDows]],
+      '#f97316',
+      '#64748b',
+    ];
+    const feriaHaloColor: maplibregl.ExpressionSpecification = [
+      'case',
+      ['in', ['get', 'dow'], ['literal', [...feriaActiveDows, ...feriaCrossingDows]]],
+      '#fef08a',
+      '#e2e8f0',
+    ];
+    if (map.getLayer('ferias-line-halo')) {
+      map.setFilter('ferias-line-halo', composeFilter(feriaLineBase, distFilter));
+      map.setPaintProperty('ferias-line-halo', 'line-color', feriaHaloColor);
+    }
+    if (map.getLayer('ferias-line')) {
+      map.setFilter('ferias-line', composeFilter(feriaLineBase, distFilter));
+      map.setPaintProperty('ferias-line', 'line-color', feriaLineColor);
+    }
+    if (map.getLayer('ferias-label')) {
+      map.setFilter('ferias-label', composeFilter(feriaLineBase, distFilter));
+    }
     if (map.getLayer('extras-urbanos-circle')) {
+      map.setFilter('extras-urbanos-circle', composeFilter(extrasPointBase, distFilter));
       map.setPaintProperty('extras-urbanos-circle', 'circle-color', [
         'case',
         ['==', ['get', 'kind'], 'feria'],
-        [
-          'case',
-          ['in', ['get', 'dow'], ['literal', feriaActiveDows]],
-          '#e11d48',
-          ['in', ['get', 'dow'], ['literal', feriaCrossingDows]],
-          '#f97316',
-          '#64748b',
-        ],
+        feriaLineColor,
         ['==', ['get', 'kind'], 'deck'],
         '#b45309',
         '#ea580c',
@@ -547,6 +572,9 @@ export const ParkingMap = memo(function ParkingMap({
         '#fef08a',
         '#ffffff',
       ]);
+    }
+    if (map.getLayer('extras-urbanos-label')) {
+      map.setFilter('extras-urbanos-label', composeFilter(extrasPointBase, distFilter));
     }
 
     if (map.getLayer('mapillary-signs-circle')) {
@@ -586,6 +614,9 @@ export const ParkingMap = memo(function ParkingMap({
       ['pasos-nivel-zonas-line', ly.entornos],
       ['entornos-circle', ly.entornos],
       ['entornos-label', ly.entornos],
+      ['ferias-line-halo', ly.extrasUrbanos],
+      ['ferias-line', ly.extrasUrbanos],
+      ['ferias-label', ly.extrasUrbanos],
       ['extras-urbanos-circle', ly.extrasUrbanos],
       ['extras-urbanos-label', ly.extrasUrbanos],
       ['garajes-circle', ly.garages],
@@ -961,13 +992,64 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 6c. Extras urbanos (Ferias barriales FIAB, Decks gastronómicos, Ecobici en calzada)
+    // 6c. Extras urbanos (Ferias barriales FIAB como línea de cuadra + Decks gastronómicos + Ecobici)
+    map.addLayer({
+      id: 'ferias-line-halo',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'extras_urbanos',
+      minzoom: 13.8,
+      filter: ['all', ['==', ['get', 'kind'], 'feria'], ['==', ['geometry-type'], 'LineString']],
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': '#fef08a',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 5, 16.5, 10],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0.3, 14.4, 0.85],
+      },
+    });
+    map.addLayer({
+      id: 'ferias-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'extras_urbanos',
+      minzoom: 13.8,
+      filter: ['all', ['==', ['get', 'kind'], 'feria'], ['==', ['geometry-type'], 'LineString']],
+      layout: { 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#e11d48',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 2.8, 16.5, 6],
+        'line-dasharray': [2.2, 1.4],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0.4, 14.4, 0.96],
+      },
+    });
+    map.addLayer({
+      id: 'ferias-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'extras_urbanos',
+      minzoom: 15,
+      filter: ['all', ['==', ['get', 'kind'], 'feria'], ['==', ['geometry-type'], 'LineString']],
+      layout: {
+        'symbol-placement': 'line-center',
+        'text-field': 'FERIA',
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 9.5,
+        'text-allow-overlap': false,
+      },
+      paint: {
+        'text-color': '#ffffff',
+        'text-halo-color': '#0f172a',
+        'text-halo-width': 1.5,
+        'text-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.4, 15.5, 1],
+      },
+    });
     map.addLayer({
       id: 'extras-urbanos-circle',
       type: 'circle',
       source: 'caba_parking',
       'source-layer': 'extras_urbanos',
       minzoom: 14.3,
+      filter: ['==', ['geometry-type'], 'Point'],
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.3, 4.5, 16.5, 8],
         'circle-color': '#b45309',
@@ -983,6 +1065,7 @@ export const ParkingMap = memo(function ParkingMap({
       source: 'caba_parking',
       'source-layer': 'extras_urbanos',
       minzoom: 15.2,
+      filter: ['==', ['geometry-type'], 'Point'],
       layout: {
         'text-field': [
           'match',
@@ -1252,7 +1335,7 @@ export const ParkingMap = memo(function ParkingMap({
           },
           lngLat,
         });
-      } else if (lid === 'extras-urbanos-circle') {
+      } else if (lid === 'extras-urbanos-circle' || lid === 'ferias-line') {
         selCb({ type: 'extra_urbano', props: top.properties as unknown as ExtraUrbanoProps, lngLat });
       } else if (lid === 'mapillary-signs-circle') {
         selCb({ type: 'mapillary', props: top.properties as unknown as MapillarySignProps, lngLat });
@@ -1301,8 +1384,8 @@ export const ParkingMap = memo(function ParkingMap({
             else if (cp.kind === 'subte') alertSet.add('Boca de Subte cercana (prohibido frente a boca 24 h sin cartel)');
             else if (cp.kind === 'banco') alertSet.add('Banco cercano (±10 m Lun–Vie 10–15 h · sin detención)');
             else if (cp.kind === 'embajada') alertSet.add('Embajada/Consulado cercano (reserva en horario de atención)');
-          } else if (clid === 'extras-urbanos-circle') {
-            if (cp.kind === 'feria') alertSet.add(`Feria Barrial FIAB cercana (${String(cp.horario || cp.dia || '')})`);
+          } else if (clid === 'extras-urbanos-circle' || clid === 'ferias-line') {
+            if (cp.kind === 'feria') alertSet.add(`Feria Barrial FIAB en esta cuadra (${String(cp.horario || cp.dia || '')})`);
             else if (cp.kind === 'deck') alertSet.add('Deck gastronómico otorgado en esta cuadra');
             else if (cp.kind === 'ecobici') alertSet.add('Estación Ecobici sobre calzada en esta cuadra');
           }

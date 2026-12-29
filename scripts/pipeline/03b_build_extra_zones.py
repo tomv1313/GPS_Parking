@@ -936,8 +936,14 @@ def main():
     print("=== [4/4] Building extras_urbanos (FIAB ferias, decks otorgados, Ecobici calzada) ===", flush=True)
     extras_feats = []
 
-    # 4a. Ferias Itinerantes de Abastecimiento Barrial (FIAB)
+    # 4a. Ferias Itinerantes de Abastecimiento Barrial (FIAB) — snapped to street-block LineStrings
     fer_gj = json.load(open(os.path.join(BA_EXTRA, "ferias-mercados.geojson"), encoding="utf-8"))
+    cal_tree_feria = STRtree([c[0] for c in cal_lines_all]) if cal_lines_all else None
+    feria_stop = {"AV", "AVENIDA", "CALLE", "DR", "GRAL", "TTE", "CNEL", "ING", "PTE", "DE", "DEL", "LA", "LAS", "LO", "LOS", "Y", "E", "ENTRE", "PLAZA", "PARQUE", "PJE", "PASAJE", "BOULEVARD", "BV", "INT", "SAN", "SANTA"}
+
+    def _feria_tokens(s: str) -> set[str]:
+        return {t for t in norm_street(s).split() if len(t) >= 3 and not t.isdigit() and t not in feria_stop}
+
     for f in fer_gj["features"]:
         g = f.get("geometry")
         if not g or g.get("type") != "Point":
@@ -950,13 +956,53 @@ def main():
         dia_raw = fix_mojibake(str(p.get("dia") or ""))
         dow = parse_feria_day(dia_raw)
         h0, h1, hor_clean = parse_feria_hours(str(p.get("horario") or ""))
+        dir_raw = fix_mojibake(str(p.get("ubicacion") or p.get("calle") or ""))[:90]
+
+        out_geom = {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]}
+        if cal_tree_feria is not None:
+            head = re.split(r"\bentre\b|\s-\s|\by\b", dir_raw, flags=re.IGNORECASE)[0]
+            head_toks = _feria_tokens(head)
+            num_m = re.search(r"\b(\d{2,5})\b", head)
+            target_num = int(num_m.group(1)) if num_m else None
+            best_ls = None
+            best_score = -1e9
+            for idx in cal_tree_feria.query(pt_xy.buffer(65.0)):
+                ls, cp, _ = cal_lines_all[int(idx)]
+                d = pt_xy.distance(ls)
+                if d > 65.0:
+                    continue
+                c_name = fix_mojibake(str(cp.get("nomoficial") or cp.get("nom_mapa") or ""))
+                overlap = len(head_toks & _feria_tokens(c_name))
+                score = -d + (120.0 + overlap * 25.0 if overlap > 0 else 0.0)
+                if target_num is not None:
+                    alt_i = cp.get("alt_ini_i") or cp.get("alt_ini_d")
+                    alt_f = cp.get("alt_fin_i") or cp.get("alt_fin_d")
+                    try:
+                        if alt_i is not None and alt_f is not None and int(alt_i) - 50 <= target_num <= int(alt_f) + 50:
+                            score += 60.0
+                    except (TypeError, ValueError):
+                        pass
+                if score > best_score:
+                    best_score = score
+                    best_ls = ls
+            if best_ls is not None and best_ls.length >= 15.0:
+                seg = best_ls
+                if seg.length > 160.0:
+                    proj = seg.project(pt_xy)
+                    sub = substring(seg, max(0.0, proj - 60.0), min(seg.length, proj + 60.0))
+                    if isinstance(sub, LineString) and len(sub.coords) >= 2:
+                        seg = sub
+                coords_ll = [[round(c_lon, 5), round(c_lat, 5)] for c_lon, c_lat in (to_ll(x, y) for x, y in seg.coords)]
+                if len(coords_ll) >= 2:
+                    out_geom = {"type": "LineString", "coordinates": coords_ll}
+
         extras_feats.append({
             "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": [round(lon, 5), round(lat, 5)]},
+            "geometry": out_geom,
             "properties": {
                 "kind": "feria",
                 "nombre": fix_mojibake(str(p.get("nombre") or "Feria Barrial FIAB")),
-                "dir": fix_mojibake(str(p.get("ubicacion") or p.get("calle") or ""))[:90],
+                "dir": dir_raw,
                 "barrio": fix_mojibake(str(p.get("barrio") or "")) or lookup_barrio(pt_xy),
                 "dia": dia_raw.title(),
                 "dow": dow,

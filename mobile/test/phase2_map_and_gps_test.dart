@@ -47,6 +47,7 @@ class _FakeLocationService extends LocationService {
   @override
   Future<LocationResult> getCurrentLocation({
     bool requestPermissionIfNeeded = true,
+    bool promptEnableIfDisabled = true,
   }) async {
     return _result;
   }
@@ -209,6 +210,9 @@ void main() {
       expect(vis['garajes-label'], isTrue);
       expect(vis['mapillary-signs-circle'], isTrue);
       expect(vis['entornos-circle'], isFalse);
+      expect(vis['ferias-line-halo'], isFalse);
+      expect(vis['ferias-line'], isFalse);
+      expect(vis['ferias-label'], isFalse);
     });
 
     test('resolveSelectedFeature honors interactive layer priority and collects vereda context alerts', () {
@@ -238,7 +242,7 @@ void main() {
       expect(pickedBus, isA<SelectedBusZone>());
       expect((pickedBus as SelectedBusZone).props.lineas, '12, 39');
 
-      // Vereda hit collects contextual alerts and suppresses duplicate convivencia when conv > 0
+      // Vereda hit collects contextual alerts (including ferias-line) and suppresses duplicate convivencia when conv > 0
       final pickedVereda = resolveSelectedFeature(
         tapLngLat: tap,
         hits: const [
@@ -269,7 +273,7 @@ void main() {
           ),
           RenderedFeature(
             id: 22,
-            layerId: 'extras-urbanos-circle',
+            layerId: 'ferias-line',
             properties: {'kind': 'feria', 'horario': 'Mar 08:00-14:00'},
           ),
         ],
@@ -281,6 +285,25 @@ void main() {
       expect(ver.contextAlerts.first, contains('Escuela cercana con cartel'));
       expect(ver.contextAlerts[1], contains('convivencia'));
       expect(ver.contextAlerts[2], contains('Feria Barrial FIAB'));
+
+      // Direct tap on ferias-line resolves to SelectedExtraUrbano(kind: 'feria')
+      final pickedFeria = resolveSelectedFeature(
+        tapLngLat: tap,
+        hits: const [
+          RenderedFeature(
+            id: 30,
+            layerId: 'ferias-line',
+            properties: {
+              'kind': 'feria',
+              'nombre': 'FIAB 10',
+              'direccion': 'AGUERO 1600',
+              'horario': 'Mar 08:00-14:00',
+            },
+          ),
+        ],
+      );
+      expect(pickedFeria, isA<SelectedExtraUrbano>());
+      expect((pickedFeria as SelectedExtraUrbano).props.kind, ExtraUrbanoKind.feria);
 
       // Multi-layer overlap resolution returns all distinct features in priority order
       final allOverlap = resolveAllSelectedFeatures(
@@ -350,6 +373,8 @@ void main() {
             return false;
           case 'requestLocationPermission':
             return true;
+          case 'isLocationEnabled':
+            return true;
           case 'getCurrentLocation':
             return <String, Object?>{
               'lat': -34.5917,
@@ -376,6 +401,62 @@ void main() {
       expect(res.fix?.lng, -58.4027);
       expect(clock.status.source, ClockSource.gps);
       expect(clock.getOfficialNowMs(), gpsEpoch);
+    });
+
+    test('getCurrentLocation prompts to enable device location and immediately acquires fix when accepted', () async {
+      const gpsEpoch = 1798506000000;
+      var promptedEnable = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'hasLocationPermission':
+            return true;
+          case 'isLocationEnabled':
+            return false;
+          case 'requestEnableLocation':
+            promptedEnable = true;
+            return true;
+          case 'getCurrentLocation':
+            return <String, Object?>{
+              'lat': -34.6037,
+              'lng': -58.3816,
+              'accuracyMeters': 10.0,
+              'timestampMs': gpsEpoch,
+              'provider': 'fused',
+            };
+          default:
+            return null;
+        }
+      });
+
+      final svc = LocationService();
+      final res = await svc.getCurrentLocation();
+      expect(promptedEnable, isTrue);
+      expect(res.status, LocationRequestStatus.success);
+      expect(res.fix?.lat, -34.6037);
+    });
+
+    test('getCurrentLocation returns locationDisabled when user declines activation prompt', () async {
+      var promptedEnable = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'hasLocationPermission':
+            return true;
+          case 'isLocationEnabled':
+            return false;
+          case 'requestEnableLocation':
+            promptedEnable = true;
+            return false;
+          default:
+            return null;
+        }
+      });
+
+      final svc = LocationService();
+      final res = await svc.getCurrentLocation();
+      expect(promptedEnable, isTrue);
+      expect(res.status, LocationRequestStatus.locationDisabled);
     });
 
     test('getCurrentLocation reports permissionDenied cleanly', () async {
