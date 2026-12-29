@@ -1,0 +1,1630 @@
+/// MapLibre style definitions, dynamic regime color calculations, all 13
+/// PMTiles source-layer specs, visibility mapping, and tap feature resolution
+/// for Baquía Estacionar, ported with full parity from `src/components/ParkingMap.tsx`.
+library;
+
+import 'dart:convert';
+import 'dart:ui' show Color;
+
+import 'package:maplibre/maplibre.dart';
+
+import '../../domain/parking_rules.dart';
+
+const String styleUrlLight = 'https://tiles.openfreemap.org/styles/positron';
+const String styleUrlDark = 'https://tiles.openfreemap.org/styles/dark';
+
+const String cabaParkingSourceId = 'caba_parking';
+const String communityReportsSourceId = 'community-reports';
+const String parkedCarSourceId = 'parked-car';
+const String selectedPointSourceId = 'selected-point';
+const String userGpsSourceId = 'user-gps';
+
+/// Bounding box around CABA + Gran Buenos Aires margin matching web `maxBounds`.
+const GeoBox cabaMaxBounds = GeoBox(
+  west: -58.72,
+  south: -34.84,
+  east: -58.18,
+  north: -34.40,
+);
+
+/// All 13 `source-layer` names inside `caba_estacionamiento.pmtiles`.
+const List<String> allPmtilesSourceLayers = [
+  'zonas_tarifadas',
+  'zonas_restringidas',
+  'metrobus',
+  'ciclovias',
+  'vias_restringidas',
+  'veredas',
+  'paradas_colectivo_zonas',
+  'pasos_nivel_zonas',
+  'cajones_especiales',
+  'garajes',
+  'entornos_restriccion',
+  'extras_urbanos',
+  'mapillary_signs',
+];
+
+/// Priority-ordered interactive style layers for tap detection (highest first).
+const List<String> interactiveLayerIds = [
+  'community-reports-circle',
+  'entornos-circle',
+  'extras-urbanos-circle',
+  'mapillary-signs-circle',
+  'garajes-circle',
+  'cajones-circle',
+  'paradas-zonas-line',
+  'pasos-nivel-zonas-line',
+  'veredas-solid',
+  'veredas-dashed',
+  'vias-restringidas-line',
+  'zonas-restringidas-fill',
+];
+
+/// Layers queried in a wider box around a tapped vereda to collect nearby alerts.
+const List<String> contextCheckLayerIds = [
+  'entornos-circle',
+  'pasos-nivel-zonas-line',
+  'extras-urbanos-circle',
+  'vias-restringidas-line',
+  'zonas-restringidas-fill',
+];
+
+class ParkingRegimeSnapshot {
+  const ParkingRegimeSnapshot({
+    required this.startMs,
+    required this.stayHours,
+    required this.aveWindow,
+    required this.medWindow,
+    required this.cajWindow,
+    required this.centroWindow,
+    required this.schoolWindow,
+    required this.bancoWindow,
+    required this.embajadaWindow,
+    required this.feriaActiveDows,
+    required this.feriaCrossingDows,
+  });
+
+  factory ParkingRegimeSnapshot.evaluate({
+    required int startMs,
+    required num stayHours,
+    required Map<String, String> holidays,
+  }) {
+    final feriaStates = computeFeriaDowStates(startMs, stayHours);
+    return ParkingRegimeSnapshot(
+      startMs: startMs,
+      stayHours: stayHours,
+      aveWindow: evalRegimeWindow(RegimeType.ave, startMs, stayHours, holidays),
+      medWindow: evalRegimeWindow(RegimeType.med, startMs, stayHours, holidays),
+      cajWindow: evalRegimeWindow(RegimeType.caj, startMs, stayHours, holidays),
+      centroWindow:
+          evalRegimeWindow(RegimeType.centro, startMs, stayHours, holidays),
+      schoolWindow:
+          evalRegimeWindow(RegimeType.school, startMs, stayHours, holidays),
+      bancoWindow:
+          evalRegimeWindow(RegimeType.banco, startMs, stayHours, holidays),
+      embajadaWindow:
+          evalRegimeWindow(RegimeType.embajada, startMs, stayHours, holidays),
+      feriaActiveDows: feriaStates.activeNowDows,
+      feriaCrossingDows: feriaStates.crossingDows,
+    );
+  }
+
+  final int startMs;
+  final num stayHours;
+  final RegimeWindowResult aveWindow;
+  final RegimeWindowResult medWindow;
+  final RegimeWindowResult cajWindow;
+  final RegimeWindowResult centroWindow;
+  final RegimeWindowResult schoolWindow;
+  final RegimeWindowResult bancoWindow;
+  final RegimeWindowResult embajadaWindow;
+  final List<int> feriaActiveDows;
+  final List<int> feriaCrossingDows;
+
+  /// Compact key representing all visual regime flags so style updates only run
+  /// when at least one regime state actually changed.
+  String styleKey({
+    required bool onlyMapillaryAlerts,
+    required bool colorblindFriendly,
+  }) {
+    return [
+      aveWindow.nowActive,
+      aveWindow.crossesIntoActive,
+      medWindow.nowActive,
+      medWindow.crossesIntoActive,
+      cajWindow.nowActive,
+      cajWindow.crossesIntoActive,
+      centroWindow.nowActive,
+      centroWindow.crossesIntoActive,
+      schoolWindow.nowActive,
+      schoolWindow.crossesIntoActive,
+      bancoWindow.nowActive,
+      bancoWindow.crossesIntoActive,
+      embajadaWindow.nowActive,
+      embajadaWindow.crossesIntoActive,
+      feriaActiveDows.join(','),
+      feriaCrossingDows.join(','),
+      onlyMapillaryAlerts,
+      colorblindFriendly,
+    ].join('|');
+  }
+}
+
+class DynamicMapPalette {
+  const DynamicMapPalette({
+    required this.free24Color,
+    required this.free45Color,
+    required this.prohib24Color,
+    required this.aveColor,
+    required this.aveDashed,
+    required this.medSimpleColor,
+    required this.medProgColor,
+    required this.medDashed,
+    required this.cajAzulColor,
+    required this.cajAzulStroke,
+    required this.zoneFillSimple,
+    required this.zoneFillProg,
+    required this.zoneLineSimple,
+    required this.zoneLineProg,
+    required this.centroFill,
+    required this.centroLine,
+    required this.schoolColor,
+    required this.bancoColor,
+    required this.embajadaColor,
+  });
+
+  final String free24Color;
+  final String free45Color;
+  final String prohib24Color;
+  final String aveColor;
+  final bool aveDashed;
+  final String medSimpleColor;
+  final String medProgColor;
+  final bool medDashed;
+  final String cajAzulColor;
+  final String cajAzulStroke;
+  final String zoneFillSimple;
+  final String zoneFillProg;
+  final String zoneLineSimple;
+  final String zoneLineProg;
+  final String centroFill;
+  final String centroLine;
+  final String schoolColor;
+  final String bancoColor;
+  final String embajadaColor;
+
+  List<int> get solidRules => [
+        0,
+        2,
+        4,
+        if (!aveDashed) ...[1, 3],
+        if (!medDashed) ...[5, 6],
+      ];
+
+  List<int> get dashedRules => [
+        if (aveDashed) ...[1, 3],
+        if (medDashed) ...[5, 6],
+      ];
+}
+
+DynamicMapPalette computeDynamicColors(
+  ParkingRegimeSnapshot snap, {
+  bool colorblindFriendly = false,
+}) {
+  final free24Color = colorblindFriendly ? '#0072b2' : '#10b981';
+  final free45Color = colorblindFriendly ? '#56b4e9' : '#14b8a6';
+  final prohib24Color = colorblindFriendly ? '#d55e00' : '#ef4444';
+  final tempFreeColor = colorblindFriendly ? '#56b4e9' : '#84cc16';
+
+  final aveW = snap.aveWindow;
+  final medW = snap.medWindow;
+  final cajW = snap.cajWindow;
+  final centroW = snap.centroWindow;
+  final schoolW = snap.schoolWindow;
+  final bancoW = snap.bancoWindow;
+  final embajadaW = snap.embajadaWindow;
+
+  final aveColor = aveW.nowActive
+      ? (colorblindFriendly ? '#e69f00' : '#f59e0b')
+      : aveW.crossesIntoActive
+          ? '#f97316'
+          : tempFreeColor;
+  final aveDashed = !aveW.nowActive;
+
+  final medSimpleColor = medW.nowActive
+      ? '#3b82f6'
+      : medW.crossesIntoActive
+          ? '#0ea5e9'
+          : tempFreeColor;
+  final medProgColor = medW.nowActive
+      ? (colorblindFriendly ? '#cc79a7' : '#8b5cf6')
+      : medW.crossesIntoActive
+          ? '#c026d3'
+          : tempFreeColor;
+  final medDashed = !medW.nowActive;
+
+  final cajAzulColor = cajW.nowActive
+      ? '#4f46e5'
+      : cajW.crossesIntoActive
+          ? '#f97316'
+          : tempFreeColor;
+  final cajAzulStroke = cajW.crossesIntoActive ? prohib24Color : '#ffffff';
+
+  final zoneFillSimple = medW.nowActive
+      ? 'rgba(59, 130, 246, 0.22)'
+      : medW.crossesIntoActive
+          ? 'rgba(14, 165, 233, 0.20)'
+          : 'rgba(132, 204, 22, 0.14)';
+  final zoneFillProg = medW.nowActive
+      ? 'rgba(139, 92, 246, 0.22)'
+      : medW.crossesIntoActive
+          ? 'rgba(192, 38, 211, 0.20)'
+          : 'rgba(132, 204, 22, 0.14)';
+  final zoneLineSimple = medW.nowActive
+      ? '#2563eb'
+      : medW.crossesIntoActive
+          ? '#0284c7'
+          : '#65a30d';
+  final zoneLineProg = medW.nowActive
+      ? '#7c3aed'
+      : medW.crossesIntoActive
+          ? '#a21caf'
+          : '#65a30d';
+
+  final centroFill = centroW.nowActive
+      ? 'rgba(225, 29, 72, 0.17)'
+      : centroW.crossesIntoActive
+          ? 'rgba(249, 115, 22, 0.15)'
+          : 'rgba(100, 116, 139, 0.08)';
+  final centroLine = centroW.nowActive
+      ? '#e11d48'
+      : centroW.crossesIntoActive
+          ? '#ea580c'
+          : '#64748b';
+
+  final schoolColor = schoolW.nowActive
+      ? '#d97706'
+      : schoolW.crossesIntoActive
+          ? '#f97316'
+          : '#64748b';
+  final bancoColor = bancoW.nowActive
+      ? '#7c3aed'
+      : bancoW.crossesIntoActive
+          ? '#f97316'
+          : '#64748b';
+  final embajadaColor = embajadaW.nowActive
+      ? '#0f766e'
+      : embajadaW.crossesIntoActive
+          ? '#f97316'
+          : '#64748b';
+
+  return DynamicMapPalette(
+    free24Color: free24Color,
+    free45Color: free45Color,
+    prohib24Color: prohib24Color,
+    aveColor: aveColor,
+    aveDashed: aveDashed,
+    medSimpleColor: medSimpleColor,
+    medProgColor: medProgColor,
+    medDashed: medDashed,
+    cajAzulColor: cajAzulColor,
+    cajAzulStroke: cajAzulStroke,
+    zoneFillSimple: zoneFillSimple,
+    zoneFillProg: zoneFillProg,
+    zoneLineSimple: zoneLineSimple,
+    zoneLineProg: zoneLineProg,
+    centroFill: centroFill,
+    centroLine: centroLine,
+    schoolColor: schoolColor,
+    bancoColor: bancoColor,
+    embajadaColor: embajadaColor,
+  );
+}
+
+/// Maps every toggleable MapLibre layer ID to its visibility flag from [LayerVisibility].
+Map<String, bool> buildLayerVisibilityMap(LayerVisibility ly) {
+  return {
+    'veredas-solid': ly.veredas,
+    'veredas-dashed': ly.veredas,
+    'veredas-alert-casing': ly.veredas,
+    'zonas-tarifadas-fill': ly.veredas,
+    'zonas-tarifadas-line': ly.veredas,
+    'zonas-restringidas-fill': ly.zonasRestringidas,
+    'zonas-restringidas-line': ly.zonasRestringidas,
+    'vias-restringidas-line': ly.zonasRestringidas,
+    'cajones-circle': ly.cajones,
+    'ciclovias-line': ly.ciclovias,
+    'metrobus-line': ly.metrobus,
+    'paradas-zonas-halo': ly.busZones,
+    'paradas-zonas-line': ly.busZones,
+    'pasos-nivel-zonas-halo': ly.entornos,
+    'pasos-nivel-zonas-line': ly.entornos,
+    'entornos-circle': ly.entornos,
+    'entornos-label': ly.entornos,
+    'extras-urbanos-circle': ly.extrasUrbanos,
+    'extras-urbanos-label': ly.extrasUrbanos,
+    'garajes-circle': ly.garages,
+    'garajes-label': ly.garages,
+    'mapillary-signs-circle': ly.mapillary,
+    'community-reports-circle': ly.community,
+  };
+}
+
+/// Minimal MapLibre v8 JSON style used automatically if the online OpenFreeMap
+/// basemap cannot be reached on a cold offline launch.
+String buildOfflineFallbackStyleJson({required bool darkMode}) {
+  return jsonEncode({
+    'version': 8,
+    'name': darkMode ? 'Baquía Offline Dark' : 'Baquía Offline Light',
+    'sources': <String, Object?>{},
+    'layers': [
+      {
+        'id': 'offline-background',
+        'type': 'background',
+        'paint': {
+          'background-color': darkMode ? '#0f172a' : '#f1f5f9',
+        },
+      },
+    ],
+  });
+}
+
+/// Builds all style layer JSON definitions for the 13 PMTiles source-layers
+/// plus overlay layers (selection highlight, community reports, parked car, GPS).
+List<Map<String, Object?>> buildParkingLayerJsonSpecs({
+  bool includeTextLabels = true,
+}) {
+  return [
+    // 1. Metered zones polygon (overview z10..z14.5 fading out into veredas)
+    {
+      'id': 'zonas-tarifadas-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'zonas_tarifadas',
+      'maxzoom': 14.5,
+      'paint': {
+        'fill-color': 'rgba(139, 92, 246, 0.22)',
+        'fill-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12.8,
+          1,
+          14.4,
+          0,
+        ],
+      },
+    },
+    {
+      'id': 'zonas-tarifadas-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'zonas_tarifadas',
+      'maxzoom': 15,
+      'paint': {
+        'line-color': '#7c3aed',
+        'line-width': 2,
+        'line-dasharray': [3, 2],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          0.9,
+          14.9,
+          0.15,
+        ],
+      },
+    },
+
+    // 1b. Ley 5.786 Área Ambiental Buenos Aires Centro
+    {
+      'id': 'zonas-restringidas-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'zonas_restringidas',
+      'minzoom': 10.5,
+      'paint': {
+        'fill-color': 'rgba(225, 29, 72, 0.14)',
+        'fill-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          10.5,
+          0.9,
+          15.5,
+          0.65,
+        ],
+      },
+    },
+    {
+      'id': 'zonas-restringidas-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'zonas_restringidas',
+      'minzoom': 10.5,
+      'paint': {
+        'line-color': '#e11d48',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.8, 15, 3],
+        'line-dasharray': [4, 2.5],
+        'line-opacity': 0.88,
+      },
+    },
+
+    // 2. Metrobus, Ciclovías & Vías Restringidas
+    {
+      'id': 'metrobus-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'metrobus',
+      'paint': {
+        'line-color': '#f43f5e',
+        'line-opacity': 0.45,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 10],
+      },
+    },
+    {
+      'id': 'ciclovias-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'ciclovias',
+      'paint': {
+        'line-color': '#06b6d4',
+        'line-opacity': 0.55,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.4, 16, 5],
+        'line-dasharray': [2, 1.5],
+      },
+    },
+    {
+      'id': 'vias-restringidas-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'vias_restringidas',
+      'minzoom': 13,
+      'paint': {
+        'line-color': '#a855f7',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 16, 5.5],
+        'line-dasharray': [3, 1.8],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          0.35,
+          13.7,
+          0.85,
+        ],
+      },
+    },
+
+    // 3. Veredas (Mapillary alert glow + solid + dashed + selection highlight)
+    {
+      'id': 'veredas-alert-casing',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'filter': ['==', ['get', 'mcnf'], 2],
+      'paint': {
+        'line-color': '#f97316',
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          0.35,
+          14,
+          0.6,
+        ],
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          3.5,
+          14,
+          5,
+          17,
+          9,
+        ],
+        'line-dasharray': [2, 2],
+      },
+    },
+    {
+      'id': 'veredas-solid',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'layout': {'line-cap': 'round'},
+      'paint': {
+        'line-color': '#10b981',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          1.5,
+          15,
+          3.2,
+          17,
+          5.2,
+        ],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          0.4,
+          13.7,
+          0.92,
+        ],
+      },
+    },
+    {
+      'id': 'veredas-dashed',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': '#84cc16',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          1.6,
+          15,
+          3.4,
+          17,
+          5.4,
+        ],
+        'line-dasharray': [2.5, 1.8],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13,
+          0.45,
+          13.7,
+          0.95,
+        ],
+      },
+    },
+    {
+      'id': 'vereda-selected-glow',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
+      'layout': {'line-cap': 'round'},
+      'paint': {
+        'line-color': '#38bdf8',
+        'line-opacity': 0.5,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8, 17, 14],
+      },
+    },
+    {
+      'id': 'vereda-selected-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'veredas',
+      'minzoom': 13,
+      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
+      'layout': {'line-cap': 'round'},
+      'paint': {
+        'line-color': '#ffffff',
+        'line-opacity': 0.95,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.5, 17, 5],
+      },
+    },
+
+    // 4. Bus stop 20m curb prohibition bays
+    {
+      'id': 'paradas-zonas-halo',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'paradas_colectivo_zonas',
+      'minzoom': 14,
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': [
+          'case',
+          ['==', ['coalesce', ['get', 'verif'], 'gcba_2019'], 'gcba_2019'],
+          '#cbd5e1',
+          '#fde047',
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5.5, 17, 10],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14,
+          0.3,
+          14.5,
+          1,
+        ],
+      },
+    },
+    {
+      'id': 'paradas-zonas-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'paradas_colectivo_zonas',
+      'minzoom': 14,
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': '#be123c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14, 3.2, 17, 6.2],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14,
+          0.3,
+          14.5,
+          1,
+        ],
+      },
+    },
+
+    // 4b. Pasos ferroviarios a nivel ±50m curb prohibition zones
+    {
+      'id': 'pasos-nivel-zonas-halo',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'pasos_nivel_zonas',
+      'minzoom': 13.5,
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': '#facc15',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          5.5,
+          17,
+          10.5,
+        ],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          0.35,
+          14.2,
+          0.95,
+        ],
+      },
+    },
+    {
+      'id': 'pasos-nivel-zonas-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'pasos_nivel_zonas',
+      'minzoom': 13.5,
+      'layout': {'line-cap': 'butt'},
+      'paint': {
+        'line-color': '#b91c1c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 3, 17, 6],
+        'line-dasharray': [2, 1.5],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          0.35,
+          14.2,
+          1,
+        ],
+      },
+    },
+
+    // 5. Cajones especiales (Carga y Descarga / Taxis / Motos)
+    {
+      'id': 'cajones-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'cajones_especiales',
+      'minzoom': 14.2,
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.2,
+          3.5,
+          17,
+          6.5,
+        ],
+        'circle-color': '#4f46e5',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.2,
+          0.3,
+          14.7,
+          1,
+        ],
+        'circle-stroke-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.2,
+          0.3,
+          14.7,
+          1,
+        ],
+      },
+    },
+
+    // 6. Paid Garages
+    {
+      'id': 'garajes-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'garajes',
+      'minzoom': 13.5,
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          4.5,
+          16,
+          8.5,
+        ],
+        'circle-color': [
+          'case',
+          ['in', 'Subter', ['coalesce', ['get', 'tipo'], '']],
+          '#0f766e',
+          '#0284c7',
+        ],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          0.3,
+          14.2,
+          1,
+        ],
+        'circle-stroke-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          13.5,
+          0.3,
+          14.2,
+          1,
+        ],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'garajes-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'garajes',
+        'minzoom': 14.5,
+        'layout': {
+          'text-field': 'P',
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10,
+          'text-allow-overlap': true,
+        },
+        'paint': {
+          'text-color': '#ffffff',
+          'text-opacity': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            14.5,
+            0.3,
+            15,
+            1,
+          ],
+        },
+      },
+
+    // 6b. Entornos sensibles
+    {
+      'id': 'entornos-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'entornos_restriccion',
+      'minzoom': 14.3,
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          4.5,
+          16.5,
+          8.5,
+        ],
+        'circle-color': '#d97706',
+        'circle-stroke-width': 1.6,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          0.3,
+          14.8,
+          0.96,
+        ],
+        'circle-stroke-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          0.3,
+          14.8,
+          0.98,
+        ],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'entornos-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'entornos_restriccion',
+        'minzoom': 15.2,
+        'layout': {
+          'text-field': [
+            'match',
+            ['get', 'kind'],
+            'escuela',
+            'E',
+            'salud',
+            '+',
+            'emergencia',
+            '!',
+            'paso_nivel',
+            'X',
+            'subte',
+            'S',
+            'banco',
+            '\$',
+            'embajada',
+            'D',
+            '•',
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 9.5,
+          'text-allow-overlap': true,
+        },
+        'paint': {
+          'text-color': '#ffffff',
+          'text-opacity': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            15.2,
+            0.35,
+            15.6,
+            1,
+          ],
+        },
+      },
+
+    // 6c. Extras urbanos (Ferias FIAB, Decks gastronómicos, Ecobici)
+    {
+      'id': 'extras-urbanos-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'extras_urbanos',
+      'minzoom': 14.3,
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          4.5,
+          16.5,
+          8,
+        ],
+        'circle-color': '#b45309',
+        'circle-stroke-width': 1.6,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          0.3,
+          14.8,
+          0.96,
+        ],
+        'circle-stroke-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.3,
+          0.3,
+          14.8,
+          0.98,
+        ],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'extras-urbanos-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'extras_urbanos',
+        'minzoom': 15.2,
+        'layout': {
+          'text-field': [
+            'match',
+            ['get', 'kind'],
+            'feria',
+            'F',
+            'deck',
+            'G',
+            'ecobici',
+            'B',
+            '•',
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 9.5,
+          'text-allow-overlap': true,
+        },
+        'paint': {
+          'text-color': '#ffffff',
+          'text-opacity': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            15.2,
+            0.35,
+            15.6,
+            1,
+          ],
+        },
+      },
+
+    // 7. Mapillary v4 Signs
+    {
+      'id': 'mapillary-signs-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'mapillary_signs',
+      'minzoom': 14.5,
+      'filter': ['==', ['get', 'recent'], 1],
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.5,
+          3.8,
+          17,
+          6.5,
+        ],
+        'circle-color': [
+          'match',
+          ['get', 'cat'],
+          'no_stopping',
+          '#dc2626',
+          'ciclovia_remapped',
+          '#06b6d4',
+          'parking_info',
+          '#3b82f6',
+          '#f97316',
+        ],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.5,
+          0.3,
+          15,
+          1,
+        ],
+        'circle-stroke-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14.5,
+          0.3,
+          15,
+          1,
+        ],
+      },
+    },
+
+    // 8. Community Sign Reports (GeoJSON overlay)
+    {
+      'id': 'community-reports-circle',
+      'type': 'circle',
+      'source': communityReportsSourceId,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 15, 8.5],
+        'circle-color': '#e11d48',
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': '#fef08a',
+      },
+    },
+
+    // 9. Tapped / Selected point visual marker
+    {
+      'id': 'selected-point-halo',
+      'type': 'circle',
+      'source': selectedPointSourceId,
+      'paint': {
+        'circle-radius': 15,
+        'circle-color': 'rgba(14, 165, 233, 0.28)',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#0ea5e9',
+      },
+    },
+    {
+      'id': 'selected-point-dot',
+      'type': 'circle',
+      'source': selectedPointSourceId,
+      'paint': {
+        'circle-radius': 5.5,
+        'circle-color': '#0ea5e9',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    },
+
+    // 10. Active Parked Car marker
+    {
+      'id': 'parked-car-halo',
+      'type': 'circle',
+      'source': parkedCarSourceId,
+      'paint': {
+        'circle-radius': 16,
+        'circle-color': 'rgba(37, 99, 235, 0.25)',
+      },
+    },
+    {
+      'id': 'parked-car-dot',
+      'type': 'circle',
+      'source': parkedCarSourceId,
+      'paint': {
+        'circle-radius': 8,
+        'circle-color': '#2563eb',
+        'circle-stroke-width': 3,
+        'circle-stroke-color': '#ffffff',
+      },
+    },
+
+    // 11. Foreground User GPS marker
+    {
+      'id': 'user-gps-halo',
+      'type': 'circle',
+      'source': userGpsSourceId,
+      'paint': {
+        'circle-radius': 18,
+        'circle-color': 'rgba(37, 99, 235, 0.20)',
+      },
+    },
+    {
+      'id': 'user-gps-dot',
+      'type': 'circle',
+      'source': userGpsSourceId,
+      'paint': {
+        'circle-radius': 7,
+        'circle-color': '#2563eb',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    },
+  ];
+}
+
+/// Applies dynamic regime colors and filters to all active layers inside
+/// `style.batch(...)`.
+void applyRegimeStyleUpdates({
+  required StyleController style,
+  required ParkingRegimeSnapshot regime,
+  required LayerVisibility layers,
+  required bool colorblindFriendly,
+}) {
+  final c = computeDynamicColors(regime, colorblindFriendly: colorblindFriendly);
+
+  final colorExpr = Expression<Color>.raw([
+    'match',
+    ['get', 'rule'],
+    0,
+    c.free24Color,
+    4,
+    c.free45Color,
+    2,
+    c.prohib24Color,
+    1,
+    c.aveColor,
+    3,
+    c.aveColor,
+    5,
+    c.medSimpleColor,
+    6,
+    c.medProgColor,
+    '#94a3b8',
+  ]);
+
+  final solidRules = c.solidRules;
+  final dashedRules = c.dashedRules;
+
+  final solidFilter = layers.onlyMapillaryAlerts
+      ? Expression<bool>.raw([
+          'all',
+          [
+            'in',
+            ['get', 'rule'],
+            ['literal', solidRules],
+          ],
+          [
+            '==',
+            ['get', 'mcnf'],
+            2,
+          ],
+        ])
+      : Expression<bool>.raw([
+          'in',
+          ['get', 'rule'],
+          ['literal', solidRules],
+        ]);
+
+  final dashedFilter = layers.onlyMapillaryAlerts
+      ? Expression<bool>.raw([
+          'all',
+          [
+            'in',
+            ['get', 'rule'],
+            ['literal', dashedRules],
+          ],
+          [
+            '==',
+            ['get', 'mcnf'],
+            2,
+          ],
+        ])
+      : Expression<bool>.raw([
+          'in',
+          ['get', 'rule'],
+          ['literal', dashedRules],
+        ]);
+
+  final veredasSolid = style.layers.get<LineStyleLayer>('veredas-solid');
+  if (veredasSolid != null) {
+    veredasSolid.filter = solidFilter;
+    veredasSolid.color = colorExpr;
+  }
+
+  final veredasDashed = style.layers.get<LineStyleLayer>('veredas-dashed');
+  if (veredasDashed != null) {
+    veredasDashed.filter = dashedFilter;
+    veredasDashed.color = colorExpr;
+  }
+
+  final ztFill = style.layers.get<FillStyleLayer>('zonas-tarifadas-fill');
+  if (ztFill != null) {
+    ztFill.color = Expression<Color>.raw([
+      'match',
+      ['get', 'tarifa'],
+      'progresiva',
+      c.zoneFillProg,
+      c.zoneFillSimple,
+    ]);
+  }
+  final ztLine = style.layers.get<LineStyleLayer>('zonas-tarifadas-line');
+  if (ztLine != null) {
+    ztLine.color = Expression<Color>.raw([
+      'match',
+      ['get', 'tarifa'],
+      'progresiva',
+      c.zoneLineProg,
+      c.zoneLineSimple,
+    ]);
+  }
+
+  final zrFill = style.layers.get<FillStyleLayer>('zonas-restringidas-fill');
+  if (zrFill != null) {
+    zrFill.color = Expression<Color>.raw(['literal', c.centroFill]);
+  }
+  final zrLine = style.layers.get<LineStyleLayer>('zonas-restringidas-line');
+  if (zrLine != null) {
+    zrLine.color = Expression<Color>.raw(['literal', c.centroLine]);
+  }
+
+  final viasLine = style.layers.get<LineStyleLayer>('vias-restringidas-line');
+  if (viasLine != null) {
+    viasLine.color = Expression<Color>.raw([
+      'match',
+      ['get', 'kind'],
+      'convivencia',
+      '#a855f7',
+      'carril_exclusivo',
+      c.aveColor,
+      'puente_tunel',
+      '#991b1b',
+      '#94a3b8',
+    ]);
+  }
+
+  final cajones = style.layers.get<CircleStyleLayer>('cajones-circle');
+  if (cajones != null) {
+    cajones.color = Expression<Color>.raw([
+      'match',
+      ['get', 'kind'],
+      'carga_descarga',
+      c.cajAzulColor,
+      'parada_taxi',
+      '#eab308',
+      '#14b8a6',
+    ]);
+    cajones.strokeColor = Expression<Color>.raw([
+      'match',
+      ['get', 'kind'],
+      'carga_descarga',
+      c.cajAzulStroke,
+      '#ffffff',
+    ]);
+  }
+
+  final entornos = style.layers.get<CircleStyleLayer>('entornos-circle');
+  if (entornos != null) {
+    entornos.color = Expression<Color>.raw([
+      'match',
+      ['get', 'kind'],
+      'escuela',
+      c.schoolColor,
+      'salud',
+      '#dc2626',
+      'emergencia',
+      '#1d4ed8',
+      'paso_nivel',
+      '#b91c1c',
+      'subte',
+      '#0284c7',
+      'banco',
+      c.bancoColor,
+      'embajada',
+      c.embajadaColor,
+      '#64748b',
+    ]);
+    entornos.strokeColor = Expression<Color>.raw([
+      'case',
+      [
+        'all',
+        [
+          '==',
+          ['get', 'kind'],
+          'escuela',
+        ],
+        [
+          '==',
+          ['get', 'mly'],
+          1,
+        ],
+      ],
+      '#fde047',
+      [
+        'in',
+        ['get', 'kind'],
+        [
+          'literal',
+          ['emergencia', 'paso_nivel'],
+        ],
+      ],
+      '#fde047',
+      '#ffffff',
+    ]);
+  }
+
+  final extras = style.layers.get<CircleStyleLayer>('extras-urbanos-circle');
+  if (extras != null) {
+    final allActiveFeriaDows = [
+      ...regime.feriaActiveDows,
+      ...regime.feriaCrossingDows,
+    ];
+    extras.color = Expression<Color>.raw([
+      'case',
+      [
+        '==',
+        ['get', 'kind'],
+        'feria',
+      ],
+      [
+        'case',
+        [
+          'in',
+          ['get', 'dow'],
+          ['literal', regime.feriaActiveDows],
+        ],
+        '#e11d48',
+        [
+          'in',
+          ['get', 'dow'],
+          ['literal', regime.feriaCrossingDows],
+        ],
+        '#f97316',
+        '#64748b',
+      ],
+      [
+        '==',
+        ['get', 'kind'],
+        'deck',
+      ],
+      '#b45309',
+      '#ea580c',
+    ]);
+    extras.strokeColor = Expression<Color>.raw([
+      'case',
+      [
+        'all',
+        [
+          '==',
+          ['get', 'kind'],
+          'feria',
+        ],
+        [
+          'in',
+          ['get', 'dow'],
+          ['literal', allActiveFeriaDows],
+        ],
+      ],
+      '#fef08a',
+      [
+        '==',
+        ['get', 'kind'],
+        'ecobici',
+      ],
+      '#fef08a',
+      '#ffffff',
+    ]);
+  }
+
+  final mlySigns = style.layers.get<CircleStyleLayer>('mapillary-signs-circle');
+  if (mlySigns != null) {
+    mlySigns.filter = layers.onlyMapillaryAlerts
+        ? Expression<bool>.raw([
+            'all',
+            [
+              '==',
+              ['get', 'recent'],
+              1,
+            ],
+            [
+              'in',
+              ['get', 'cat'],
+              [
+                'literal',
+                ['no_parking', 'no_stopping'],
+              ],
+            ],
+          ])
+        : Expression<bool>.raw([
+            '==',
+            ['get', 'recent'],
+            1,
+          ]);
+  }
+}
+
+Expression<bool> buildVeredaSelectionFilter(SelectedFeature? selected) {
+  if (selected is SelectedVereda && selected.props.id.isNotEmpty) {
+    return Expression<bool>.raw([
+      '==',
+      [
+        'to-string',
+        ['get', 'id'],
+      ],
+      selected.props.id,
+    ]);
+  }
+  return Expression<bool>.raw([
+    '==',
+    [
+      'to-string',
+      ['get', 'id'],
+    ],
+    '__none__',
+  ]);
+}
+
+GeoJsonData buildPointFeatureCollection(LngLat? point) {
+  return GeoJsonData.json({
+    'type': 'FeatureCollection',
+    'features': point == null
+        ? const <Object?>[]
+        : [
+            {
+              'type': 'Feature',
+              'properties': const <String, Object?>{},
+              'geometry': {
+                'type': 'Point',
+                'coordinates': [point.lng, point.lat],
+              },
+            },
+          ],
+  });
+}
+
+/// Resolves the highest-priority [SelectedFeature] from rendered map hits,
+/// preserving exact layer priority and contextual alert extraction from
+/// `src/components/ParkingMap.tsx`.
+SelectedFeature? resolveSelectedFeature({
+  required LngLat tapLngLat,
+  required List<RenderedFeature> hits,
+  List<RenderedFeature> contextHits = const [],
+  List<SignReport> reports = const [],
+}) {
+  if (hits.isEmpty) return null;
+
+  RenderedFeature? top;
+  var bestRank = interactiveLayerIds.length + 1;
+  for (final hit in hits) {
+    final lid = hit.layerId;
+    if (lid == null) continue;
+    final rank = interactiveLayerIds.indexOf(lid);
+    if (rank != -1 && rank < bestRank) {
+      bestRank = rank;
+      top = hit;
+    }
+  }
+  top ??= hits.first;
+
+  final lid = top.layerId ?? '';
+  final props = _asDynamicMap(top.properties);
+
+  switch (lid) {
+    case 'community-reports-circle':
+      final rid = (props['id'] ?? '').toString();
+      for (final r in reports) {
+        if (r.id == rid) {
+          return SelectedReport(LngLat(r.lng, r.lat), r);
+        }
+      }
+      return null;
+    case 'entornos-circle':
+      return SelectedEntorno(tapLngLat, EntornoProps.fromMap(props));
+    case 'pasos-nivel-zonas-line':
+      return SelectedEntorno(
+        tapLngLat,
+        EntornoProps(
+          kind: EntornoKind.pasoNivel,
+          nombre: (props['nombre'] ?? 'Paso ferroviario a nivel').toString(),
+          dir: (props['calle'] ?? '').toString(),
+          barrio: (props['barrio'] ?? '').toString(),
+          sub: 'Prohibido ±50 m a cada lado (100 m totales · Art. 7.1.9 b)',
+          sched: '24h',
+          rad: 50,
+          src: 'osm_rail',
+        ),
+      );
+    case 'extras-urbanos-circle':
+      return SelectedExtraUrbano(tapLngLat, ExtraUrbanoProps.fromMap(props));
+    case 'mapillary-signs-circle':
+      return SelectedMapillarySign(
+        tapLngLat,
+        MapillarySignProps.fromMap(props),
+      );
+    case 'garajes-circle':
+      return SelectedGarage(tapLngLat, GarageProps.fromMap(props));
+    case 'cajones-circle':
+      return SelectedCajon(tapLngLat, CajonProps.fromMap(props));
+    case 'paradas-zonas-line':
+      return SelectedBusZone(tapLngLat, BusZoneProps.fromMap(props));
+    case 'veredas-solid':
+    case 'veredas-dashed':
+      final verProps = VeredaProps.fromMap(props);
+      final alerts = extractVeredaContextAlerts(
+        veredaConv: verProps.conv,
+        contextHits: contextHits,
+      );
+      return SelectedVereda(tapLngLat, verProps, contextAlerts: alerts);
+    case 'vias-restringidas-line':
+      return SelectedViaRestringida(
+        tapLngLat,
+        ViaRestringidaProps.fromMap(props),
+      );
+    case 'zonas-restringidas-fill':
+      return SelectedZonaRestringida(
+        tapLngLat,
+        ZonaRestringidaProps.fromMap(props),
+      );
+    default:
+      return null;
+  }
+}
+
+List<String> extractVeredaContextAlerts({
+  required int veredaConv,
+  required List<RenderedFeature> contextHits,
+}) {
+  final alerts = <String>{};
+  for (final ch in contextHits) {
+    final clid = ch.layerId ?? '';
+    final cp = _asDynamicMap(ch.properties);
+    if (clid == 'zonas-restringidas-fill') {
+      alerts.add(
+        'Área Ambiental Centro (Ley 5.786, Lun–Vie 11–16 h · trámite REBAC actualmente suspendido / libre circulación vigente)',
+      );
+    } else if (clid == 'pasos-nivel-zonas-line') {
+      alerts.add(
+        'Paso ferroviario a nivel cercano (prohibido ±50 m · Art. 7.1.9 b)',
+      );
+    } else if (clid == 'vias-restringidas-line') {
+      final kind = (cp['kind'] ?? '').toString();
+      if (kind == 'convivencia') {
+        if (veredaConv == 0) {
+          alerts.add(
+            'Calle de convivencia / peatonal cercana (prohibido 24 h sin cartel, salvo dársenas)',
+          );
+        }
+      } else if (kind == 'carril_exclusivo') {
+        final name = (cp['nombre'] ?? '').toString();
+        alerts.add(
+          '${name.isNotEmpty ? name : 'Carril exclusivo'} (Art. 7.1.9 n)',
+        );
+      } else if (kind == 'puente_tunel') {
+        alerts.add('Puente / túnel / bajo nivel (prohibido 24 h sin cartel)');
+      }
+    } else if (clid == 'entornos-circle') {
+      final kind = (cp['kind'] ?? '').toString();
+      if (kind == 'escuela') {
+        final hasMly = (cp['mly'] as num?)?.toInt() == 1;
+        alerts.add(
+          hasMly
+              ? 'Escuela cercana con cartel detectado (posible Sube y Baja / ±10 m escolar)'
+              : 'Escuela cercana (±10 m en horario escolar · verificá Sube y Baja)',
+        );
+      } else if (kind == 'salud') {
+        alerts.add('Centro de salud cercano (±10 m 24 h · Art. 7.1.9 l.1)');
+      } else if (kind == 'emergencia') {
+        alerts.add(
+          'Comisaría/Bomberos cercano (prohib. estac. y det. 24 h sin cartel)',
+        );
+      } else if (kind == 'subte') {
+        alerts.add(
+          'Boca de Subte cercana (prohibido frente a boca 24 h sin cartel)',
+        );
+      } else if (kind == 'banco') {
+        alerts.add(
+          'Banco cercano (±10 m Lun–Vie 10–15 h · sin detención)',
+        );
+      } else if (kind == 'embajada') {
+        alerts.add('Embajada/Consulado cercano (reserva en horario de atención)');
+      }
+    } else if (clid == 'extras-urbanos-circle') {
+      final kind = (cp['kind'] ?? '').toString();
+      if (kind == 'feria') {
+        final horario = (cp['horario'] ?? cp['dia'] ?? '').toString();
+        alerts.add('Feria Barrial FIAB cercana ($horario)');
+      } else if (kind == 'deck') {
+        alerts.add('Deck gastronómico otorgado en esta cuadra');
+      } else if (kind == 'ecobici') {
+        alerts.add('Estación Ecobici sobre calzada en esta cuadra');
+      }
+    }
+    if (alerts.length >= 4) break;
+  }
+  return alerts.toList(growable: false);
+}
+
+Map<String, dynamic> _asDynamicMap(Map<String, Object?> raw) {
+  return Map<String, dynamic>.from(raw);
+}

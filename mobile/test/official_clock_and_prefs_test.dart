@@ -5,9 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gps_parking/data/preferences_repository.dart';
 import 'package:gps_parking/domain/models/parking_models.dart';
 import 'package:gps_parking/main.dart';
+import 'package:gps_parking/presentation/providers/parking_providers.dart';
+import 'package:gps_parking/services/local_pmtiles_provider.dart';
 import 'package:gps_parking/services/official_clock_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -262,9 +265,45 @@ void main() {
 
   group('BaquiaParkingApp smoke test', () {
     testWidgets('renders home shell with required legal attribution', (tester) async {
-      await tester.pumpWidget(const ProviderScope(child: BaquiaParkingApp()));
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localPmtilesProvider.overrideWithValue(_FakePmtilesProvider()),
+          ],
+          child: BaquiaParkingApp(
+            mapBuilder: (
+              context, {
+              required pmtilesSourceUrl,
+              required darkMode,
+              required initialView,
+              required layers,
+              required regimeSnapshot,
+              required selectedFeature,
+              required userLocation,
+              required onSelectFeature,
+              required onViewportChanged,
+              required onMapReady,
+              required onOfflineFallbackChanged,
+            }) =>
+                const SizedBox.expand(key: ValueKey('fake-map')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Baquía Estacionar'), findsOneWidget);
       expect(find.textContaining('Mapillary (CC BY-SA 4.0)'), findsOneWidget);
     });
   });
 }
+
+class _FakePmtilesProvider extends LocalPmtilesProvider {
+  _FakePmtilesProvider() : super(registerWithMapLibre: false);
+
+  @override
+  Future<String> ensureReady() async => LocalPmtilesProvider.vectorSourceUrl;
+
+  @override
+  Future<void> dispose() async {}
+}
+

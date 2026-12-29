@@ -1,0 +1,288 @@
+package com.baquia.gps_parking
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * Lightweight foreground-only native Android bridge for Baquía Estacionar.
+ *
+ * Strictly Google Play compliant:
+ * - Uses only ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION while foregrounded.
+ * - Never requests ACCESS_BACKGROUND_LOCATION or battery optimization exemption.
+ */
+class ParkingNativeBridge(
+    private val activity: Activity,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+
+    companion object {
+        const val METHOD_CHANNEL = "com.baquia.gps_parking/native"
+        const val LOCATION_STREAM_CHANNEL = "com.baquia.gps_parking/location_stream"
+        const val REQ_LOCATION_PERMISSION = 4102
+        private const val FRESH_FIX_MAX_AGE_MS = 20_000L
+        private const val SINGLE_FIX_TIMEOUT_MS = 10_000L
+        private const val STREAM_MIN_TIME_MS = 3_000L
+        private const val STREAM_MIN_DISTANCE_M = 5f
+    }
+
+    private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
+    private val eventChannel = EventChannel(messenger, LOCATION_STREAM_CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val locationManager =
+        activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var locationEventSink: EventChannel.EventSink? = null
+    private var streamListener: LocationListener? = null
+    private var activeSingleFixSignal: CancellationSignal? = null
+    private var activeSingleFixListener: LocationListener? = null
+
+    init {
+        methodChannel.setMethodCallHandler(this)
+        eventChannel.setStreamHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "hasLocationPermission" -> result.success(hasLocationPermission())
+            "requestLocationPermission" -> requestLocationPermission(result)
+            "isLocationEnabled" -> result.success(isLocationEnabled())
+            "getCurrentLocation" -> fetchCurrentLocation(result)
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private fun requestLocationPermission(result: MethodChannel.Result) {
+        if (hasLocationPermission()) {
+            result.success(true)
+            return
+        }
+        pendingPermissionResult?.success(false)
+        pendingPermissionResult = result
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            REQ_LOCATION_PERMISSION,
+        )
+    }
+
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != REQ_LOCATION_PERMISSION) return false
+        val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+        pendingPermissionResult?.success(granted)
+        pendingPermissionResult = null
+        return true
+    }
+
+    private fun isLocationEnabled(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            locationManager.isLocationEnabled
+        } else {
+            runCatching {
+                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun preferredProviders(): List<String> {
+        val out = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (runCatching { locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)) {
+                out.add(LocationManager.FUSED_PROVIDER)
+            }
+        }
+        if (runCatching { locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            out.add(LocationManager.GPS_PROVIDER)
+        }
+        if (runCatching { locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+            out.add(LocationManager.NETWORK_PROVIDER)
+        }
+        return out
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun bestLastKnownLocation(): Location? {
+        if (!hasLocationPermission()) return null
+        val providers = runCatching { locationManager.getProviders(true) }.getOrDefault(emptyList())
+        var best: Location? = null
+        for (p in providers) {
+            val loc = runCatching { locationManager.getLastKnownLocation(p) }.getOrNull() ?: continue
+            if (best == null || loc.time > best.time) {
+                best = loc
+            }
+        }
+        return best
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun fetchCurrentLocation(result: MethodChannel.Result) {
+        if (!hasLocationPermission()) {
+            result.error("PERMISSION_DENIED", "Permiso de ubicación no otorgado", null)
+            return
+        }
+        if (!isLocationEnabled()) {
+            result.error("LOCATION_DISABLED", "GPS/ubicación desactivados en el dispositivo", null)
+            return
+        }
+
+        val last = bestLastKnownLocation()
+        val now = System.currentTimeMillis()
+        if (last != null && now - last.time <= FRESH_FIX_MAX_AGE_MS && last.accuracy <= 65f) {
+            result.success(locationToMap(last))
+            return
+        }
+
+        val providers = preferredProviders()
+        if (providers.isEmpty()) {
+            result.success(last?.let { locationToMap(it) })
+            return
+        }
+
+        var completed = false
+        fun finish(loc: Location?) {
+            if (completed) return
+            completed = true
+            activeSingleFixSignal?.cancel()
+            activeSingleFixSignal = null
+            activeSingleFixListener?.let { runCatching { locationManager.removeUpdates(it) } }
+            activeSingleFixListener = null
+            val chosen = loc ?: last
+            result.success(chosen?.let { locationToMap(it) })
+        }
+
+        val timeoutRunnable = Runnable { finish(null) }
+        mainHandler.postDelayed(timeoutRunnable, SINGLE_FIX_TIMEOUT_MS)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val signal = CancellationSignal()
+            activeSingleFixSignal = signal
+            val provider = providers.first()
+            try {
+                locationManager.getCurrentLocation(
+                    provider,
+                    signal,
+                    activity.mainExecutor,
+                ) { location ->
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    finish(location)
+                }
+            } catch (_: Throwable) {
+                mainHandler.removeCallbacks(timeoutRunnable)
+                finish(null)
+            }
+        } else {
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    finish(location)
+                }
+            }
+            activeSingleFixListener = listener
+            for (provider in providers) {
+                runCatching {
+                    locationManager.requestLocationUpdates(
+                        provider,
+                        0L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper(),
+                    )
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        locationEventSink = events
+        if (events == null || !hasLocationPermission() || !isLocationEnabled()) return
+
+        bestLastKnownLocation()?.let { last ->
+            events.success(locationToMap(last))
+        }
+
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                locationEventSink?.success(locationToMap(location))
+            }
+        }
+        streamListener = listener
+        for (provider in preferredProviders()) {
+            runCatching {
+                locationManager.requestLocationUpdates(
+                    provider,
+                    STREAM_MIN_TIME_MS,
+                    STREAM_MIN_DISTANCE_M,
+                    listener,
+                    Looper.getMainLooper(),
+                )
+            }
+        }
+    }
+
+    override fun onCancel(arguments: Any?) {
+        stopLocationStream()
+    }
+
+    private fun stopLocationStream() {
+        streamListener?.let { runCatching { locationManager.removeUpdates(it) } }
+        streamListener = null
+        locationEventSink = null
+    }
+
+    fun dispose() {
+        stopLocationStream()
+        activeSingleFixSignal?.cancel()
+        activeSingleFixSignal = null
+        activeSingleFixListener?.let { runCatching { locationManager.removeUpdates(it) } }
+        activeSingleFixListener = null
+        pendingPermissionResult = null
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+    }
+
+    private fun locationToMap(loc: Location): Map<String, Any> {
+        return mapOf(
+            "lat" to loc.latitude,
+            "lng" to loc.longitude,
+            "accuracyMeters" to loc.accuracy.toDouble(),
+            "timestampMs" to loc.time,
+            "provider" to (loc.provider ?: "unknown"),
+        )
+    }
+}

@@ -1,0 +1,464 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gps_parking/data/offline_data_loader.dart';
+import 'package:gps_parking/domain/parking_rules.dart';
+import 'package:gps_parking/main.dart';
+import 'package:gps_parking/presentation/map/parking_map_style.dart';
+import 'package:gps_parking/presentation/providers/parking_providers.dart';
+import 'package:gps_parking/presentation/widgets/parking_map_widget.dart';
+import 'package:gps_parking/services/local_pmtiles_provider.dart';
+import 'package:gps_parking/services/location_service.dart';
+import 'package:gps_parking/services/official_clock_service.dart';
+import 'package:maplibre/maplibre.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _DiskAssetBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async {
+    final file = File(key);
+    final bytes = await file.readAsBytes();
+    return ByteData.sublistView(bytes);
+  }
+}
+
+class _FakePmtilesProvider extends LocalPmtilesProvider {
+  _FakePmtilesProvider() : super(registerWithMapLibre: false);
+
+  @override
+  Future<String> ensureReady() async => LocalPmtilesProvider.vectorSourceUrl;
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FakeLocationService extends LocationService {
+  _FakeLocationService(this._result, {super.clockService});
+
+  final LocationResult _result;
+
+  @override
+  Future<bool> hasPermission() async => false;
+
+  @override
+  Future<LocationResult> getCurrentLocation({
+    bool requestPermissionIfNeeded = true,
+  }) async {
+    return _result;
+  }
+
+  @override
+  Stream<GpsFix> watchLocation() => const Stream<GpsFix>.empty();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('LocalPmtilesProvider', () {
+    test('extracts caba_estacionamiento.pmtiles once and serves exact byte ranges', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('baquia_pmtiles_test_');
+      final provider = LocalPmtilesProvider(
+        bundle: _DiskAssetBundle(),
+        supportDirProvider: () async => tmpDir,
+        registerWithMapLibre: false,
+      );
+
+      try {
+        final uri = await provider.ensureReady();
+        expect(uri, LocalPmtilesProvider.vectorSourceUrl);
+        expect(provider.isReady, isTrue);
+        expect(provider.extractedFile?.existsSync(), isTrue);
+        expect(provider.fileLength, File(cabaPmtilesAssetPath).lengthSync());
+
+        // PMTiles v3 magic header ("PMTiles") in bytes 0..6
+        final headerResp = provider.handleResourceRequest(
+          ResourceRequest(
+            url: LocalPmtilesProvider.archiveVirtualUrl,
+            kind: MapResourceKind.source,
+            range: const ResourceRange(start: 0, end: 6),
+          ),
+        );
+        expect(headerResp, isA<ResourceResponseBytes>());
+        final headerBytes = (headerResp as ResourceResponseBytes).data;
+        expect(utf8.decode(headerBytes), 'PMTiles');
+
+        // Arbitrary tail range clamped safely to archive end
+        final tailStart = provider.fileLength - 10;
+        final tailResp = provider.handleResourceRequest(
+          ResourceRequest(
+            url: LocalPmtilesProvider.archiveVirtualUrl,
+            kind: MapResourceKind.tile,
+            range: ResourceRange(start: tailStart, end: provider.fileLength + 500),
+          ),
+        );
+        expect(tailResp, isA<ResourceResponseBytes>());
+        expect((tailResp as ResourceResponseBytes).data.length, 10);
+
+        // Out-of-bounds range returns noContent
+        final oobResp = provider.handleResourceRequest(
+          ResourceRequest(
+            url: LocalPmtilesProvider.archiveVirtualUrl,
+            kind: MapResourceKind.tile,
+            range: ResourceRange(
+              start: provider.fileLength + 10,
+              end: provider.fileLength + 20,
+            ),
+          ),
+        );
+        expect(oobResp, isA<ResourceResponseNoContent>());
+
+        // Unknown baquia:// path returns notFound
+        final notFoundResp = provider.handleResourceRequest(
+          ResourceRequest(
+            url: 'baquia://unknown.pmtiles',
+            kind: MapResourceKind.source,
+          ),
+        );
+        expect(notFoundResp, isA<ResourceResponseNotFound>());
+      } finally {
+        await provider.dispose();
+        await tmpDir.delete(recursive: true);
+      }
+    });
+  });
+
+  group('ParkingMapStyle (13 PMTiles layers, colors, tap resolution)', () {
+    final holidays = buildHolidayMap(const [
+      HolidayItem(fecha: '2026-12-25', nombre: 'Navidad', tipo: 'inamovible'),
+    ]);
+
+    test('registers all 13 PMTiles source-layers and parses every layer via StyleLayer.fromJson', () {
+      final specs = buildParkingLayerJsonSpecs();
+      final usedSourceLayers = <String>{};
+
+      for (final spec in specs) {
+        final layer = StyleLayer.fromJson(spec);
+        expect(layer.id, spec['id']);
+        final srcLayer = spec['source-layer'];
+        if (srcLayer is String) {
+          usedSourceLayers.add(srcLayer);
+        }
+      }
+
+      for (final expected in allPmtilesSourceLayers) {
+        expect(
+          usedSourceLayers,
+          contains(expected),
+          reason: 'Missing PMTiles source-layer "$expected"',
+        );
+      }
+    });
+
+    test('computeDynamicColors toggles solid/dashed rules and colorblind palette accurately', () {
+      // Monday 12:00 ART (ave & med active -> solid)
+      final monNoon = artDateTimeToEpochMs('2026-12-28', '12:00');
+      final monSnap = ParkingRegimeSnapshot.evaluate(
+        startMs: monNoon,
+        stayHours: 2,
+        holidays: holidays,
+      );
+      final monPalette = computeDynamicColors(monSnap);
+      expect(monPalette.aveDashed, isFalse);
+      expect(monPalette.medDashed, isFalse);
+      expect(monPalette.solidRules, containsAll([0, 1, 2, 3, 4, 5, 6]));
+      expect(monPalette.dashedRules, isEmpty);
+      expect(monPalette.free24Color, '#10b981');
+
+      final cbPalette =
+          computeDynamicColors(monSnap, colorblindFriendly: true);
+      expect(cbPalette.free24Color, '#0072b2');
+      expect(cbPalette.prohib24Color, '#d55e00');
+
+      // Sunday 12:00 ART (ave & med inactive -> dashed)
+      final sunNoon = artDateTimeToEpochMs('2026-12-27', '12:00');
+      final sunSnap = ParkingRegimeSnapshot.evaluate(
+        startMs: sunNoon,
+        stayHours: 2,
+        holidays: holidays,
+      );
+      final sunPalette = computeDynamicColors(sunSnap);
+      expect(sunPalette.aveDashed, isTrue);
+      expect(sunPalette.medDashed, isTrue);
+      expect(sunPalette.solidRules, [0, 2, 4]);
+      expect(sunPalette.dashedRules, [1, 3, 5, 6]);
+    });
+
+    test('buildLayerVisibilityMap reflects all LayerVisibility toggles', () {
+      const hidden = LayerVisibility(
+        veredas: false,
+        busZones: false,
+        garages: true,
+        cajones: false,
+        entornos: false,
+        zonasRestringidas: false,
+        extrasUrbanos: false,
+        mapillary: true,
+        ciclovias: false,
+        metrobus: false,
+        community: false,
+      );
+      final vis = buildLayerVisibilityMap(hidden);
+      expect(vis['veredas-solid'], isFalse);
+      expect(vis['veredas-dashed'], isFalse);
+      expect(vis['paradas-zonas-line'], isFalse);
+      expect(vis['garajes-circle'], isTrue);
+      expect(vis['garajes-label'], isTrue);
+      expect(vis['mapillary-signs-circle'], isTrue);
+      expect(vis['entornos-circle'], isFalse);
+    });
+
+    test('resolveSelectedFeature honors interactive layer priority and collects vereda context alerts', () {
+      const tap = LngLat(-58.4027, -34.5917);
+
+      // Even if veredas-solid appears first in list, paradas-zonas-line has higher priority
+      final pickedBus = resolveSelectedFeature(
+        tapLngLat: tap,
+        hits: const [
+          RenderedFeature(
+            id: 1,
+            layerId: 'veredas-solid',
+            properties: {'id': 'v1', 'calle': 'AGUERO', 'rule': 5},
+          ),
+          RenderedFeature(
+            id: 2,
+            layerId: 'paradas-zonas-line',
+            properties: {
+              'calle': 'AGUERO',
+              'altura': '1650',
+              'barrio': 'Recoleta',
+              'lineas': '12, 39',
+            },
+          ),
+        ],
+      );
+      expect(pickedBus, isA<SelectedBusZone>());
+      expect((pickedBus as SelectedBusZone).props.lineas, '12, 39');
+
+      // Vereda hit collects contextual alerts and suppresses duplicate convivencia when conv > 0
+      final pickedVereda = resolveSelectedFeature(
+        tapLngLat: tap,
+        hits: const [
+          RenderedFeature(
+            id: 10,
+            layerId: 'veredas-solid',
+            properties: {
+              'id': 'v10',
+              'calle': 'AGUERO',
+              'alt': '1602 - 1700',
+              'lado': 'D',
+              'barrio': 'Recoleta',
+              'rule': 5,
+              'conv': 0,
+            },
+          ),
+        ],
+        contextHits: const [
+          RenderedFeature(
+            id: 20,
+            layerId: 'entornos-circle',
+            properties: {'kind': 'escuela', 'mly': 1},
+          ),
+          RenderedFeature(
+            id: 21,
+            layerId: 'vias-restringidas-line',
+            properties: {'kind': 'convivencia'},
+          ),
+          RenderedFeature(
+            id: 22,
+            layerId: 'extras-urbanos-circle',
+            properties: {'kind': 'feria', 'horario': 'Mar 08:00-14:00'},
+          ),
+        ],
+      );
+      expect(pickedVereda, isA<SelectedVereda>());
+      final ver = pickedVereda as SelectedVereda;
+      expect(ver.props.calle, 'AGUERO');
+      expect(ver.contextAlerts.length, 3);
+      expect(ver.contextAlerts.first, contains('Escuela cercana con cartel'));
+      expect(ver.contextAlerts[1], contains('convivencia'));
+      expect(ver.contextAlerts[2], contains('Feria Barrial FIAB'));
+    });
+
+    test('buildOfflineFallbackStyleJson produces valid MapLibre v8 JSON', () {
+      final light =
+          jsonDecode(buildOfflineFallbackStyleJson(darkMode: false)) as Map;
+      final dark =
+          jsonDecode(buildOfflineFallbackStyleJson(darkMode: true)) as Map;
+      expect(light['version'], 8);
+      expect(dark['version'], 8);
+      expect((light['layers'] as List).length, 1);
+      expect((dark['layers'] as List).length, 1);
+    });
+  });
+
+  group('LocationService native MethodChannel bridge', () {
+    const channel = MethodChannel(LocationService.methodChannelName);
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('getCurrentLocation feeds GPS timestamp into OfficialClockService', () async {
+      const gpsEpoch = 1798505000000;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'hasLocationPermission':
+            return false;
+          case 'requestLocationPermission':
+            return true;
+          case 'getCurrentLocation':
+            return <String, Object?>{
+              'lat': -34.5917,
+              'lng': -58.4027,
+              'accuracyMeters': 12.5,
+              'timestampMs': gpsEpoch,
+              'provider': 'fused',
+            };
+          default:
+            return null;
+        }
+      });
+
+      final clock = OfficialClockService(
+        apiBaseUrl: '',
+        monotonicNowMs: () => 1000,
+        wallClockNowMs: () => gpsEpoch - 1000,
+      );
+      final svc = LocationService(clockService: clock);
+
+      final res = await svc.getCurrentLocation();
+      expect(res.status, LocationRequestStatus.success);
+      expect(res.fix?.lat, -34.5917);
+      expect(res.fix?.lng, -58.4027);
+      expect(clock.status.source, ClockSource.gps);
+      expect(clock.getOfficialNowMs(), gpsEpoch);
+    });
+
+    test('getCurrentLocation reports permissionDenied cleanly', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async => false);
+
+      final svc = LocationService();
+      final res = await svc.getCurrentLocation();
+      expect(res.status, LocationRequestStatus.permissionDenied);
+    });
+  });
+
+  group('ParkingHomeScreen interactive Phase 2 controls', () {
+    testWidgets('toggles layers, switches light/dark theme, centers GPS, and shows selected vereda card', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+
+      bool? observedDarkMode;
+      LayerVisibility? observedLayers;
+      LngLat? observedUserLocation;
+      LngLat? flewTo;
+      ValueChanged<SelectedFeature?>? triggerSelect;
+
+      final fakeFix = const GpsFix(
+        lat: -34.6037,
+        lng: -58.3816,
+        accuracyMeters: 8.0,
+        timestampMs: 1798510000000,
+        provider: 'gps',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localPmtilesProvider.overrideWithValue(_FakePmtilesProvider()),
+            locationServiceProvider.overrideWith(
+              (ref) => _FakeLocationService(
+                LocationResult(
+                  status: LocationRequestStatus.success,
+                  fix: fakeFix,
+                ),
+                clockService: ref.watch(officialClockServiceProvider),
+              ),
+            ),
+          ],
+          child: BaquiaParkingApp(
+            mapBuilder: (
+              context, {
+              required pmtilesSourceUrl,
+              required darkMode,
+              required initialView,
+              required layers,
+              required regimeSnapshot,
+              required selectedFeature,
+              required userLocation,
+              required onSelectFeature,
+              required onViewportChanged,
+              required onMapReady,
+              required onOfflineFallbackChanged,
+            }) {
+              observedDarkMode = darkMode;
+              observedLayers = layers;
+              observedUserLocation = userLocation;
+              triggerSelect = onSelectFeature;
+              onMapReady(
+                ParkingMapHandle((lng, lat, {double zoom = 16.0}) async {
+                  flewTo = LngLat(lng, lat);
+                }),
+              );
+              return const SizedBox.expand(key: ValueKey('mock-map'));
+            },
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      // Initial state
+      expect(observedDarkMode, isFalse);
+      expect(observedLayers?.garages, isFalse);
+
+      // Toggle a layer chip ("Garajes (P)")
+      await tester.tap(find.text('Garajes (P)'));
+      await tester.pumpAndSettle();
+      expect(observedLayers?.garages, isTrue);
+
+      // Toggle dark mode
+      await tester.tap(find.byTooltip('Cambiar a mapa oscuro'));
+      await tester.pumpAndSettle();
+      expect(observedDarkMode, isTrue);
+
+      // Center on GPS
+      await tester.tap(find.byTooltip('Centrar en mi ubicación'));
+      await tester.pumpAndSettle();
+      expect(observedUserLocation, const LngLat(-58.3816, -34.6037));
+      expect(flewTo, const LngLat(-58.3816, -34.6037));
+
+      // Simulate tapping a metered vereda on the map
+      triggerSelect?.call(
+        SelectedVereda(
+          const LngLat(-58.4027, -34.5917),
+          VeredaProps.fromMap({
+            'id': 'v42',
+            'calle': 'AGUERO',
+            'alt': '1602 - 1700',
+            'lado': 'D',
+            'barrio': 'Recoleta',
+            'rule': 5,
+          }),
+          contextAlerts: const ['Escuela cercana (±10 m en horario escolar · verificá Sube y Baja)'],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('AGUERO'), findsOneWidget);
+      expect(find.text('Blinkay: Agüero 1652'), findsOneWidget);
+      expect(find.textContaining('Escuela cercana'), findsOneWidget);
+
+      // Close card
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Blinkay: Agüero 1652'), findsNothing);
+    });
+  });
+}

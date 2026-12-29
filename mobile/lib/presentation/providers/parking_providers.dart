@@ -1,0 +1,42 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../data/offline_data_loader.dart';
+import '../../services/local_pmtiles_provider.dart';
+import '../../services/location_service.dart';
+import '../../services/official_clock_service.dart';
+
+final officialClockServiceProvider = Provider<OfficialClockService>((ref) {
+  final service = OfficialClockService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final localPmtilesProvider = Provider<LocalPmtilesProvider>((ref) {
+  final provider = LocalPmtilesProvider();
+  ref.onDispose(() {
+    provider.dispose();
+  });
+  return provider;
+});
+
+final locationServiceProvider = Provider<LocationService>((ref) {
+  final clock = ref.watch(officialClockServiceProvider);
+  return LocationService(clockService: clock);
+});
+
+final offlineDataLoaderProvider = Provider<OfflineDataLoader>((ref) {
+  return OfflineDataLoader();
+});
+
+class DarkModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setDarkMode(bool value) => state = value;
+
+  void toggle() => state = !state;
+}
+
+final darkModeProvider = NotifierProvider<DarkModeNotifier, bool>(
+  DarkModeNotifier.new,
+);
