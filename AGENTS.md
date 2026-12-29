@@ -22,3 +22,12 @@ Al agregar o actualizar un ítem:
 - Antes de commitear cambios de código, verificar `node --check server.js`, `npm test`, `npm run build` y `npm run lint:rules` sin errores. Si se modifica `firestore.rules`, auditar antes con `firebase-rules-auditor` (puntaje >= 4).
 - Tras verificar cambios en este repositorio, hacer `git commit` y `git push` automáticamente a `origin` salvo indicación en contrario.
 - Nunca commitear archivos sensibles (`.env*`, `MAPILLARY_ACCESS_TOKEN`, `ADMIN_API_KEY` o credenciales) y mantener atribución visible de Mapillary (`CC BY-SA 4.0`, ToS § 11).
+
+## 3. Compilación y subida automática del APK a Google Drive (cuando exista app Android)
+
+Actualmente `GPS_Parking` es una PWA web. En cuanto se incorpore proyecto Android (`mobile/` en Flutter o `android/` con Capacitor/TWA), cada vez que haya cambios que afecten la app Android se deberá compilar el APK release `arm64-v8a` y subirlo/actualizarlo automáticamente en la misma carpeta compartida de Google Drive que `GPS_Alarm` y `GPS_Radar` (salvo indicación contraria del usuario):
+
+- **Carpeta compartida de APKs en Drive:** `1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ` (`https://drive.google.com/drive/folders/1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ`)
+- **Convención de nombre:** `GPS_Parking_v<version>_arm64-v8a.apk` (MIME: `application/vnd.android.package-archive`).
+- En la primera subida usar `gdrive mutate upload <apk_path> --parent 1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ --mime-type "application/vnd.android.package-archive"` y registrar el `FILE_ID` resultante en este archivo y en el skill `gps-parking-git-workflow` para que las actualizaciones posteriores usen `gdrive mutate update <FILE_ID> <apk_path>`.
+- Si `gdrive` no está conectado en el entorno actual, avisar al usuario claramente.
