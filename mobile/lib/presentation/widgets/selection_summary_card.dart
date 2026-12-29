@@ -151,18 +151,15 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           conv: props.conv,
         );
         final accent = _parseHexColor(ev.color);
-        final niceStreet = props.calle.isNotEmpty
-            ? formatCabaStreetName(props.calle)
-            : 'Vereda CABA';
+        final ladoTitle = props.lado == 'I'
+            ? 'Vereda · Mano izq.'
+            : (props.lado == 'D' ? 'Vereda · Mano der.' : 'Vereda CABA');
+        final formattedAddr = formatCabaAddress(props.calle, props.alt);
         final niceBarrio = formatCabaBarrio(props.barrio);
-        final ladoLabel = props.lado == 'I'
-            ? 'Mano izq.'
-            : (props.lado == 'D' ? 'Mano der.' : '');
-        final subtitleParts = [
-          if (props.alt.isNotEmpty) props.alt,
-          if (ladoLabel.isNotEmpty) ladoLabel,
-          if (niceBarrio.isNotEmpty) niceBarrio,
-        ];
+        final veredaSubtitle = _joinNonEmpty([
+          formattedAddr.isNotEmpty ? formattedAddr : 'Cuadra CABA',
+          niceBarrio,
+        ]);
         final isMetered = props.rule == RuleCode.meteredSimple ||
             props.rule == RuleCode.meteredProgressive;
         final blinkayAddr = isMetered
@@ -174,19 +171,14 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             : contextAlerts.take(2).toList(growable: false);
         final hiddenAlerts = contextAlerts.length - alertsToShow.length;
 
-        final veredaCopyAddr = _joinNonEmpty([
-          formatCabaAddress(props.calle, props.alt),
-          niceBarrio,
-        ]);
-
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _HeaderRow(
-              title: niceStreet,
-              subtitle: subtitleParts.join(' · '),
-              copyAddressText: veredaCopyAddr,
+              title: ladoTitle,
+              subtitle: veredaSubtitle,
+              copyAddressText: veredaSubtitle,
               accent: accent,
               expanded: _expanded,
               onToggleExpand: _toggleExpanded,
@@ -236,6 +228,11 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             if (_expanded) ...[
               const SizedBox(height: 8),
               _MetaLine(label: 'Regla base', value: props.rule.label),
+              if (props.alt.isEmpty)
+                const _MetaLine(
+                  label: 'Altura GCBA',
+                  value: 'Sin numeración en esta acera (tramo frente a plaza, vía o puente)',
+                ),
               if (props.tar != TarifaType.none)
                 _MetaLine(
                   label: 'Tarifa',
@@ -318,18 +315,25 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedGarage(:final props):
+        final garageTitle =
+            formatGarageTitle(props.nombre, props.dir, props.tipo);
         final garageAddr = _joinNonEmpty([
           formatCabaAddress(props.dir),
           formatCabaBarrio(props.barrio),
         ]);
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty ? props.nombre : 'Garaje comercial',
+          title: garageTitle,
           subtitle: garageAddr,
-          copyAddressText: garageAddr.isNotEmpty ? garageAddr : props.nombre,
+          copyAddressText: garageAddr.isNotEmpty ? garageAddr : garageTitle,
           detail: _joinNonEmpty([
-            props.tipo,
+            if (props.tipo.isNotEmpty &&
+                props.tipo.replaceAll(RegExp(r'\bGarage\b', caseSensitive: false), 'Garaje').toLowerCase() !=
+                    garageTitle.toLowerCase())
+              props.tipo.replaceAll(RegExp(r'\bGarage\b', caseSensitive: false), 'Garaje'),
             if (props.horas.isNotEmpty) 'Horario: ${props.horas}',
             if (props.cap.isNotEmpty) 'Capacidad: ${props.cap}',
+            if (props.horas.isEmpty && props.cap.isEmpty)
+              'Estacionamiento pago fuera de la vía pública.',
           ]),
           accent: const Color(0xFF0284C7),
           expanded: _expanded,
@@ -347,10 +351,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedCajon(:final props):
-        final rawCajonAddr =
-            props.label.trim().isNotEmpty ? props.label : props.calle;
         final cajonAddr = _joinNonEmpty([
-          formatCabaAddress(rawCajonAddr),
+          resolveCajonAddress(props.label, props.calle),
           formatCabaBarrio(props.barrio),
         ]);
         return _SimpleCardBody(
@@ -373,14 +375,20 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedEntorno(:final props):
+        final isPaso = props.kind == EntornoKind.pasoNivel;
+        final entornoTitle = isPaso
+            ? 'Paso ferroviario a nivel'
+            : (props.nombre.isNotEmpty
+                ? formatCabaPlaceName(props.nombre)
+                : _entornoKindLabel(props.kind));
         final entornoAddr = _joinNonEmpty([
           formatCabaAddress(props.dir),
           formatCabaBarrio(props.barrio),
         ]);
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty ? props.nombre : 'Entorno sensible',
+          title: entornoTitle,
           subtitle: entornoAddr,
-          copyAddressText: entornoAddr.isNotEmpty ? entornoAddr : props.nombre,
+          copyAddressText: entornoAddr.isNotEmpty ? entornoAddr : entornoTitle,
           detail: props.sub.isNotEmpty
               ? props.sub
               : 'Restricción especial en radio de ${props.rad.round()} m.',
@@ -409,6 +417,16 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           formatCabaAddress(props.dir),
           formatCabaBarrio(props.barrio),
         ]);
+        final formattedExtraName = formatCabaPlaceName(props.nombre);
+        final extraTitle = isFeria
+            ? (formattedExtraName.isEmpty
+                ? 'Feria Barrial FIAB'
+                : (formattedExtraName.toLowerCase().contains('feria')
+                    ? formattedExtraName
+                    : 'Feria Barrial · $formattedExtraName'))
+            : (formattedExtraName.isNotEmpty
+                ? formattedExtraName
+                : _extraUrbanoKindLabel(props.kind));
         final feriaSched = isFeria
             ? formatFeriaWeeklySchedule(
                 dow: props.dow,
@@ -422,11 +440,9 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             ? formatFeriaWeeklyDay(props.dow, props.dia)
             : (props.dia ?? '');
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty
-              ? props.nombre
-              : _extraUrbanoKindLabel(props.kind),
+          title: extraTitle,
           subtitle: extraAddr,
-          copyAddressText: extraAddr.isNotEmpty ? extraAddr : props.nombre,
+          copyAddressText: extraAddr.isNotEmpty ? extraAddr : extraTitle,
           detail: feriaSched.isNotEmpty
               ? feriaSched
               : 'Feria barrial / deck gastronómico / Ecobici.',
@@ -475,10 +491,15 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedViaRestringida(:final props):
+        final via = resolveViaTitleAndSubtitle(
+          props.kind.value,
+          props.nombre,
+          props.horario,
+        );
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty ? props.nombre : 'Vía restringida',
-          subtitle: props.ley,
-          copyAddressText: props.nombre,
+          title: via.title,
+          subtitle: via.subtitle,
+          copyAddressText: via.subtitle.isNotEmpty ? via.subtitle : via.title,
           detail: props.horario.isNotEmpty
               ? props.horario
               : 'Prohibición especial de estacionamiento.',
@@ -488,20 +509,25 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           onClose: widget.onClose,
           lngLat: feature.lngLat,
           extraMeta: [
-            _MetaLine(
-              label: 'Tipo',
-              value: _viaRestringidaKindLabel(props.kind),
-            ),
+            if (props.ley.isNotEmpty)
+              _MetaLine(label: 'Normativa', value: props.ley),
             if (props.sched.isNotEmpty)
               _MetaLine(label: 'Régimen', value: _schedLabel(props.sched)),
           ],
         );
 
       case SelectedZonaRestringida(:final props):
+        final zonaParts = props.nombre
+            .split(RegExp(r'\s*·\s*'))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        final zonaTitle = zonaParts.isNotEmpty ? zonaParts.first : 'Zona restringida';
+        final zonaSub = zonaParts.length > 1 ? zonaParts.sublist(1).join(' · ') : props.ley;
         return _SimpleCardBody(
-          title: props.nombre.isNotEmpty ? props.nombre : 'Zona restringida',
-          subtitle: props.ley,
-          copyAddressText: props.nombre,
+          title: zonaTitle,
+          subtitle: zonaSub,
+          copyAddressText: zonaSub.isNotEmpty ? zonaSub : zonaTitle,
           detail: props.horario,
           accent: const Color(0xFFE11D48),
           expanded: _expanded,
@@ -509,6 +535,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           onClose: widget.onClose,
           lngLat: feature.lngLat,
           extraMeta: [
+            if (props.ley.isNotEmpty)
+              _MetaLine(label: 'Normativa', value: props.ley),
             if (props.sched.isNotEmpty)
               _MetaLine(label: 'Régimen', value: _schedLabel(props.sched)),
           ],
@@ -769,7 +797,9 @@ class _CoordsFooter extends StatelessWidget {
 
 String _shortLayerTag(SelectedFeature feat) {
   return switch (feat) {
-    SelectedVereda() => 'Vereda',
+    SelectedVereda(:final props) => props.lado == 'I'
+        ? 'Vereda izq.'
+        : (props.lado == 'D' ? 'Vereda der.' : 'Vereda'),
     SelectedBusZone() => 'Parada ±10m',
     SelectedGarage() => 'Garaje (P)',
     SelectedCajon() => 'Cajón',
@@ -829,14 +859,6 @@ String _extraUrbanoKindLabel(ExtraUrbanoKind kind) {
     ExtraUrbanoKind.feria => 'Feria Barrial FIAB',
     ExtraUrbanoKind.deck => 'Deck gastronómico en calzada',
     ExtraUrbanoKind.ecobici => 'Estación Ecobici en calzada',
-  };
-}
-
-String _viaRestringidaKindLabel(ViaRestringidaKind kind) {
-  return switch (kind) {
-    ViaRestringidaKind.convivencia => 'Calle de convivencia / peatonal',
-    ViaRestringidaKind.carrilExclusivo => 'Carril exclusivo',
-    ViaRestringidaKind.puenteTunel => 'Puente / túnel / bajo nivel',
   };
 }
 

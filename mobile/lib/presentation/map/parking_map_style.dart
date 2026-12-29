@@ -545,6 +545,19 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
     {
+      'id': 'vereda-selected-geo-glow',
+      'type': 'line',
+      'source': selectedPointSourceId,
+      'minzoom': 13,
+      'filter': ['==', ['get', 'kind'], 'vereda'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.98,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.0, 15, 11.0, 17, 14.0],
+      },
+    },
+    {
       'id': 'veredas-alert-casing',
       'type': 'line',
       'source': cabaParkingSourceId,
@@ -643,10 +656,9 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
     {
       'id': 'selected-bus-outline',
       'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'paradas_colectivo_zonas',
+      'source': selectedPointSourceId,
       'minzoom': 14,
-      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
+      'filter': ['==', ['get', 'kind'], 'bus'],
       'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
         'line-color': selBorder,
@@ -706,10 +718,9 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
     {
       'id': 'selected-paso-outline',
       'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'pasos_nivel_zonas',
+      'source': selectedPointSourceId,
       'minzoom': 13.5,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'filter': ['==', ['get', 'kind'], 'paso'],
       'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
         'line-color': selBorder,
@@ -971,10 +982,9 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
     {
       'id': 'selected-feria-outline',
       'type': 'line',
-      'source': cabaParkingSourceId,
-      'source-layer': 'extras_urbanos',
+      'source': selectedPointSourceId,
       'minzoom': 13.8,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'filter': ['==', ['get', 'kind'], 'feria'],
       'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {
         'line-color': selBorder,
@@ -1245,14 +1255,12 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
     {
-      'id': 'selected-entorno-ring',
+      'id': 'selected-point-ring-lg',
       'type': 'circle',
-      'source': cabaParkingSourceId,
-      'source-layer': 'entornos_restriccion',
-      'minzoom': 14,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'source': selectedPointSourceId,
+      'filter': ['==', ['get', 'kind'], 'point_lg'],
       'paint': {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 8.8, 17, 13.5],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 8.8, 17, 13.4],
         'circle-color': 'rgba(0, 0, 0, 0)',
         'circle-stroke-width': 3.2,
         'circle-stroke-color': selBorder,
@@ -1260,86 +1268,16 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
     {
-      'id': 'selected-garage-ring',
+      'id': 'selected-point-ring-sm',
       'type': 'circle',
-      'source': cabaParkingSourceId,
-      'source-layer': 'garajes',
-      'minzoom': 13.5,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
+      'source': selectedPointSourceId,
+      'filter': ['==', ['get', 'kind'], 'point_sm'],
       'paint': {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.5, 8.5, 17, 13.0],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    },
-    {
-      'id': 'selected-cajon-ring',
-      'type': 'circle',
-      'source': cabaParkingSourceId,
-      'source-layer': 'cajones_especiales',
-      'minzoom': 14.2,
-      'filter': ['==', ['to-string', ['get', 'calle']], '__none__'],
-      'paint': {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.2, 7.5, 17, 11.5],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 7.6, 17, 11.6],
         'circle-color': 'rgba(0, 0, 0, 0)',
         'circle-stroke-width': 3.0,
         'circle-stroke-color': selBorder,
         'circle-stroke-opacity': 0.96,
-      },
-    },
-    {
-      'id': 'selected-extra-point-ring',
-      'type': 'circle',
-      'source': cabaParkingSourceId,
-      'source-layer': 'extras_urbanos',
-      'minzoom': 14.5,
-      'filter': ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      'paint': {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 8.5, 17, 12.8],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    },
-    {
-      'id': 'selected-mly-ring',
-      'type': 'circle',
-      'source': cabaParkingSourceId,
-      'source-layer': 'mapillary_signs',
-      'minzoom': 14.5,
-      'filter': ['==', ['to-string', ['get', 'id']], '__none__'],
-      'paint': {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 7.8, 17, 11.5],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.0,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    },
-    {
-      'id': 'selected-point-halo',
-      'type': 'circle',
-      'source': selectedPointSourceId,
-      'paint': {
-        'circle-radius': 13,
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    },
-    {
-      'id': 'selected-point-dot',
-      'type': 'circle',
-      'source': selectedPointSourceId,
-      'paint': {
-        'circle-radius': 4.5,
-        'circle-color': '#0ea5e9',
-        'circle-stroke-width': 2.0,
-        'circle-stroke-color': selBorder,
       },
     },
 
@@ -1712,11 +1650,15 @@ Expression<bool> buildVeredaSelectionFilter(SelectedFeature? selected) {
         p.id,
       ]);
     }
-    if (p.calle.isNotEmpty) {
+    // Require non-empty `alt` for vector-tile attribute matching; segments
+    // without house numbers (`alt == ''`) are highlighted via their exact
+    // tapped geometry in `vereda-selected-geo-glow` so they never light up
+    // the entire street.
+    if (p.calle.isNotEmpty && p.alt.isNotEmpty) {
       return Expression<bool>.raw([
         'all',
         ['==', ['to-string', ['get', 'calle']], p.calle],
-        if (p.alt.isNotEmpty) ['==', ['to-string', ['get', 'alt']], p.alt],
+        ['==', ['to-string', ['get', 'alt']], p.alt],
         if (p.lado.isNotEmpty) ['==', ['to-string', ['get', 'lado']], p.lado],
         if (p.barrio.isNotEmpty)
           ['==', ['to-string', ['get', 'barrio']], p.barrio],
@@ -1752,9 +1694,11 @@ Expression<bool> _eqStr(String field, String value) => Expression<bool>.raw([
       value,
     ]);
 
-/// Updates all selection highlight outline/ring layers for the currently
-/// active [SelectedFeature]. When [enabled] is false or [selected] is null,
-/// clears all highlight filters cleanly.
+/// Updates vector-tile selection highlight filters for multi-tile features
+/// (numbered vereda blocks, vías restringidas, and zonas restringidas).
+/// Single-element point layers, bus stops, ferias, pasos a nivel, and
+/// unnumbered vereda segments are highlighted via exact GeoJSON geometry in
+/// [buildSelectedFeatureCollection].
 void applySelectionHighlight({
   required StyleController style,
   required SelectedFeature? selected,
@@ -1764,40 +1708,6 @@ void applySelectionHighlight({
 
   final verFilter = buildVeredaSelectionFilter(active);
   style.layers.get<LineStyleLayer>('vereda-selected-glow')?.filter = verFilter;
-
-  style.layers.get<LineStyleLayer>('selected-bus-outline')?.filter =
-      active is SelectedBusZone
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['to-string', ['get', 'calle']], active.props.calle],
-              ['==', ['to-string', ['get', 'altura']], active.props.altura],
-              if (active.props.lineas.isNotEmpty)
-                ['==', ['to-string', ['get', 'lineas']], active.props.lineas],
-            ])
-          : _neverMatchFilter('calle');
-
-  style.layers.get<LineStyleLayer>('selected-paso-outline')?.filter =
-      (active is SelectedEntorno && active.props.kind == EntornoKind.pasoNivel)
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
-              if (active.props.dir.isNotEmpty)
-                ['==', ['to-string', ['get', 'calle']], active.props.dir],
-            ])
-          : _neverMatchFilter('nombre');
-
-  style.layers.get<LineStyleLayer>('selected-feria-outline')?.filter =
-      (active is SelectedExtraUrbano &&
-              active.props.kind == ExtraUrbanoKind.feria)
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['geometry-type'], 'LineString'],
-              ['==', ['get', 'kind'], 'feria'],
-              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
-              if (active.props.dir.isNotEmpty)
-                ['==', ['to-string', ['get', 'dir']], active.props.dir],
-            ])
-          : _neverMatchFilter('nombre');
 
   style.layers.get<LineStyleLayer>('selected-via-outline')?.filter =
       active is SelectedViaRestringida
@@ -1812,71 +1722,125 @@ void applySelectionHighlight({
       active is SelectedZonaRestringida
           ? _eqStr('nombre', active.props.nombre)
           : _neverMatchFilter('nombre');
+}
 
-  style.layers.get<CircleStyleLayer>('selected-entorno-ring')?.filter =
-      active is SelectedEntorno
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['get', 'kind'], active.props.kind.value],
-              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
-              if (active.props.dir.isNotEmpty)
-                ['==', ['to-string', ['get', 'dir']], active.props.dir],
-            ])
-          : _neverMatchFilter('nombre');
+/// Builds the exact-geometry GeoJSON FeatureCollection for [selectedPointSourceId]
+/// so tapping any point feature, bus stop, feria, paso a nivel, or unnumbered
+/// vereda segment highlights ONLY that single tapped element.
+GeoJsonData buildSelectedFeatureCollection(
+  SelectedFeature? selected, {
+  required bool enabled,
+}) {
+  if (!enabled || selected == null) {
+    return GeoJsonData.json(const {
+      'type': 'FeatureCollection',
+      'features': <Object?>[],
+    });
+  }
 
-  style.layers.get<CircleStyleLayer>('selected-garage-ring')?.filter =
-      active is SelectedGarage
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
-              if (active.props.dir.isNotEmpty)
-                ['==', ['to-string', ['get', 'dir']], active.props.dir],
-            ])
-          : _neverMatchFilter('nombre');
+  Map<String, Object?>? feature;
+  Map<String, Object?> pointFallback(String kind) => {
+        'type': 'Feature',
+        'properties': {'kind': kind},
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [selected.lngLat.lng, selected.lngLat.lat],
+        },
+      };
 
-  style.layers.get<CircleStyleLayer>('selected-cajon-ring')?.filter =
-      active is SelectedCajon
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['get', 'kind'], active.props.kind.value],
-              ['==', ['to-string', ['get', 'calle']], active.props.calle],
-              if (active.props.label.isNotEmpty)
-                ['==', ['to-string', ['get', 'label']], active.props.label],
-            ])
-          : _neverMatchFilter('calle');
+  final geom = selected.geometry;
+  final geomType = geom?['type']?.toString() ?? '';
+  final isLineGeom = geomType == 'LineString' || geomType == 'MultiLineString';
+  final isPointGeom = geomType == 'Point';
 
-  style.layers.get<CircleStyleLayer>('selected-extra-point-ring')?.filter =
-      active is SelectedExtraUrbano
-          ? Expression<bool>.raw([
-              'all',
-              ['==', ['geometry-type'], 'Point'],
-              ['==', ['get', 'kind'], active.props.kind.value],
-              ['==', ['to-string', ['get', 'nombre']], active.props.nombre],
-              if (active.props.dir.isNotEmpty)
-                ['==', ['to-string', ['get', 'dir']], active.props.dir],
-            ])
-          : _neverMatchFilter('nombre');
+  switch (selected) {
+    case SelectedVereda(:final props):
+      // Numbered blocks use vector filter `vereda-selected-glow` so a block
+      // spanning a tile seam stays whole. Unnumbered segments (`alt == ''`)
+      // use their exact tapped geometry so they never highlight the whole street.
+      if (props.id.isEmpty && props.alt.isEmpty) {
+        if (isLineGeom && geom != null) {
+          feature = {
+            'type': 'Feature',
+            'properties': const {'kind': 'vereda'},
+            'geometry': geom,
+          };
+        } else {
+          feature = pointFallback('point_sm');
+        }
+      }
+    case SelectedBusZone():
+      feature = isLineGeom && geom != null
+          ? {
+              'type': 'Feature',
+              'properties': const {'kind': 'bus'},
+              'geometry': geom,
+            }
+          : pointFallback('point_lg');
+    case SelectedEntorno(:final props):
+      if (props.kind == EntornoKind.pasoNivel) {
+        feature = isLineGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'paso'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      } else {
+        feature = isPointGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'point_lg'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      }
+    case SelectedExtraUrbano(:final props):
+      if (props.kind == ExtraUrbanoKind.feria) {
+        feature = isLineGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'feria'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      } else {
+        feature = isPointGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'point_lg'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      }
+    case SelectedGarage():
+    case SelectedReport():
+      feature = isPointGeom && geom != null
+          ? {
+              'type': 'Feature',
+              'properties': const {'kind': 'point_lg'},
+              'geometry': geom,
+            }
+          : pointFallback('point_lg');
+    case SelectedCajon():
+    case SelectedMapillarySign():
+      feature = isPointGeom && geom != null
+          ? {
+              'type': 'Feature',
+              'properties': const {'kind': 'point_sm'},
+              'geometry': geom,
+            }
+          : pointFallback('point_sm');
+    case SelectedViaRestringida():
+    case SelectedZonaRestringida():
+      // Handled by vector filters across tiles.
+      feature = null;
+  }
 
-  style.layers.get<CircleStyleLayer>('selected-mly-ring')?.filter =
-      active is SelectedMapillarySign
-          ? (active.props.id.isNotEmpty
-              ? _eqStr('id', active.props.id)
-              : Expression<bool>.raw([
-                  'all',
-                  ['==', ['get', 'cat'], active.props.cat.value],
-                  if (active.props.calle.isNotEmpty)
-                    ['==', ['to-string', ['get', 'calle']], active.props.calle],
-                  if (active.props.altura.isNotEmpty)
-                    [
-                      '==',
-                      ['to-string', ['get', 'altura']],
-                      active.props.altura,
-                    ],
-                  if (active.props.yr > 0) ['==', ['get', 'yr'], active.props.yr],
-                  ['==', ['get', 'dir'], active.props.dir],
-                  ['==', ['get', 'ang'], active.props.ang],
-                ]))
-          : _neverMatchFilter('cat');
+  return GeoJsonData.json({
+    'type': 'FeatureCollection',
+    'features': feature == null ? const <Object?>[] : [feature],
+  });
 }
 
 GeoJsonData buildPointFeatureCollection(LngLat? point) {
@@ -1957,6 +1921,31 @@ SelectedFeature? resolveSelectedFeature({
   return all.isEmpty ? null : all.first;
 }
 
+Map<String, Object?>? _geometryToGeoJsonMap(Geometry? geom) {
+  if (geom == null) return null;
+  try {
+    final decoded = jsonDecode(geom.toText());
+    if (decoded is Map) {
+      return Map<String, Object?>.from(decoded);
+    }
+  } catch (_) {}
+  return null;
+}
+
+LngLat _pointLngLatOrTap(Map<String, Object?>? geom, LngLat fallback) {
+  if (geom != null && geom['type'] == 'Point') {
+    final coords = geom['coordinates'];
+    if (coords is List && coords.length >= 2) {
+      final lng = (coords[0] as num?)?.toDouble();
+      final lat = (coords[1] as num?)?.toDouble();
+      if (lng != null && lat != null) {
+        return LngLat(lng, lat);
+      }
+    }
+  }
+  return fallback;
+}
+
 SelectedFeature? _resolveSingleHit({
   required LngLat tapLngLat,
   required RenderedFeature hit,
@@ -1965,18 +1954,31 @@ SelectedFeature? _resolveSingleHit({
 }) {
   final lid = hit.layerId ?? '';
   final props = _asDynamicMap(hit.properties);
+  final geom = _geometryToGeoJsonMap(hit.geometry);
+  final pointLngLat = _pointLngLatOrTap(geom, tapLngLat);
 
   switch (lid) {
     case 'community-reports-circle':
       final rid = (props['id'] ?? '').toString();
       for (final r in reports) {
         if (r.id == rid) {
-          return SelectedReport(LngLat(r.lng, r.lat), r);
+          return SelectedReport(
+            LngLat(r.lng, r.lat),
+            r,
+            geometry: {
+              'type': 'Point',
+              'coordinates': [r.lng, r.lat],
+            },
+          );
         }
       }
       return null;
     case 'entornos-circle':
-      return SelectedEntorno(tapLngLat, EntornoProps.fromMap(props));
+      return SelectedEntorno(
+        pointLngLat,
+        EntornoProps.fromMap(props),
+        geometry: geom,
+      );
     case 'pasos-nivel-zonas-line':
       return SelectedEntorno(
         tapLngLat,
@@ -1990,21 +1992,44 @@ SelectedFeature? _resolveSingleHit({
           rad: 50,
           src: 'osm_rail',
         ),
+        geometry: geom,
       );
     case 'extras-urbanos-circle':
+      return SelectedExtraUrbano(
+        pointLngLat,
+        ExtraUrbanoProps.fromMap(props),
+        geometry: geom,
+      );
     case 'ferias-line':
-      return SelectedExtraUrbano(tapLngLat, ExtraUrbanoProps.fromMap(props));
+      return SelectedExtraUrbano(
+        tapLngLat,
+        ExtraUrbanoProps.fromMap(props),
+        geometry: geom,
+      );
     case 'mapillary-signs-circle':
       return SelectedMapillarySign(
-        tapLngLat,
+        pointLngLat,
         MapillarySignProps.fromMap(props),
+        geometry: geom,
       );
     case 'garajes-circle':
-      return SelectedGarage(tapLngLat, GarageProps.fromMap(props));
+      return SelectedGarage(
+        pointLngLat,
+        GarageProps.fromMap(props),
+        geometry: geom,
+      );
     case 'cajones-circle':
-      return SelectedCajon(tapLngLat, CajonProps.fromMap(props));
+      return SelectedCajon(
+        pointLngLat,
+        CajonProps.fromMap(props),
+        geometry: geom,
+      );
     case 'paradas-zonas-line':
-      return SelectedBusZone(tapLngLat, BusZoneProps.fromMap(props));
+      return SelectedBusZone(
+        tapLngLat,
+        BusZoneProps.fromMap(props),
+        geometry: geom,
+      );
     case 'veredas-solid':
     case 'veredas-dashed':
       final verProps = VeredaProps.fromMap(props);
@@ -2012,16 +2037,23 @@ SelectedFeature? _resolveSingleHit({
         veredaConv: verProps.conv,
         contextHits: contextHits,
       );
-      return SelectedVereda(tapLngLat, verProps, contextAlerts: alerts);
+      return SelectedVereda(
+        tapLngLat,
+        verProps,
+        contextAlerts: alerts,
+        geometry: geom,
+      );
     case 'vias-restringidas-line':
       return SelectedViaRestringida(
         tapLngLat,
         ViaRestringidaProps.fromMap(props),
+        geometry: geom,
       );
     case 'zonas-restringidas-fill':
       return SelectedZonaRestringida(
         tapLngLat,
         ZonaRestringidaProps.fromMap(props),
+        geometry: geom,
       );
     default:
       return null;
@@ -2031,18 +2063,18 @@ SelectedFeature? _resolveSingleHit({
 String _selectedFeatureDedupKey(SelectedFeature feat) {
   return switch (feat) {
     SelectedVereda(:final props) =>
-      'vereda:${props.id.isNotEmpty ? props.id : '${props.calle}|${props.alt}|${props.lado}'}',
+      'vereda:${props.id.isNotEmpty ? props.id : '${props.calle}|${props.alt}|${props.lado}|${props.barrio}'}',
     SelectedBusZone(:final props) =>
       'bus:${props.calle}|${props.altura}|${props.lineas}',
     SelectedGarage(:final props) => 'garage:${props.nombre}|${props.dir}',
     SelectedCajon(:final props) =>
-      'cajon:${props.kind.value}|${props.calle}|${props.horario}',
+      'cajon:${props.kind.value}|${props.calle}|${props.label}|${props.horario}',
     SelectedEntorno(:final props) =>
       'entorno:${props.kind.value}|${props.nombre}|${props.dir}',
     SelectedExtraUrbano(:final props) =>
       'extra:${props.kind.value}|${props.nombre}|${props.dir}',
     SelectedMapillarySign(:final props) =>
-      'mly:${props.id.isNotEmpty ? props.id : '${props.cat.value}|${props.calle}|${props.yr}'}',
+      'mly:${props.id.isNotEmpty ? props.id : '${props.cat.value}|${props.calle}|${props.yr}|${props.dir}'}',
     SelectedViaRestringida(:final props) =>
       'via:${props.kind.value}|${props.nombre}',
     SelectedZonaRestringida(:final props) =>

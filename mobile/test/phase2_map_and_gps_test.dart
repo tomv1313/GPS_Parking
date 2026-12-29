@@ -587,13 +587,14 @@ void main() {
 
       // Shows highest-priority overlapping item first (Bus Zone) and switcher pills
       expect(find.text('Parada de colectivo (±10 m)'), findsOneWidget);
-      expect(find.text('Vereda'), findsOneWidget);
+      expect(find.text('Vereda der.'), findsOneWidget);
 
       // Switch to overlapping Vereda via switcher chip
-      await tester.tap(find.text('Vereda'));
+      await tester.tap(find.text('Vereda der.'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Agüero'), findsOneWidget);
+      expect(find.text('Vereda · Mano der.'), findsOneWidget);
+      expect(find.text('Agüero 1602 - 1700 · Recoleta'), findsOneWidget);
       expect(find.text('Blinkay: Agüero 1652'), findsOneWidget);
       // 3rd alert is hidden in compact mode until expanded
       expect(find.textContaining('Feria Barrial FIAB'), findsNothing);
@@ -639,13 +640,36 @@ void main() {
       await tester.tap(find.byTooltip('Cerrar'));
       await tester.pumpAndSettle();
 
+      // Garage card strips raw inverted GCBA street from title and shows clean address in subtitle
+      triggerSelectAll?.call([
+        SelectedGarage(
+          const LngLat(-58.412, -34.609),
+          GarageProps.fromMap({
+            'nombre': 'Garage PERON, JUAN DOMINGO, TTE. GENERAL 3389',
+            'dir': 'PERON, JUAN DOMINGO, TTE. GENERAL 3389',
+            'barrio': 'ALMAGRO',
+            'tipo': 'Garage comercial',
+          }),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Garaje comercial'), findsOneWidget);
+      expect(
+        find.text('Tte. Gral. Juan Domingo Perón 3389 · Almagro'),
+        findsOneWidget,
+      );
+
+      // Close card
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+
       // Entorno card translates raw sched='school' and humanizes inverted GCBA street name
       triggerSelectAll?.call([
         SelectedEntorno(
           const LngLat(-58.4027, -34.5917),
           EntornoProps.fromMap({
             'kind': 'escuela',
-            'nombre': 'Escuela N° 1',
+            'nombre': 'INSTITUTO ARCANGEL SAN MIGUEL',
             'dir': 'Anchorena, Tomas Manuel De, Dr. 441',
             'barrio': 'Balvanera',
             'sched': 'school',
@@ -654,7 +678,7 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
-      expect(find.text('Escuela N° 1'), findsOneWidget);
+      expect(find.text('Instituto Arcángel San Miguel'), findsOneWidget);
       expect(
         find.text('Dr. Tomás Manuel de Anchorena 441 · Balvanera'),
         findsOneWidget,
@@ -672,10 +696,10 @@ void main() {
       expect(find.text('Referencias del mapa'), findsOneWidget);
       expect(find.text('Resaltar elemento seleccionado'), findsOneWidget);
 
-      // Selection border colors, linear vereda filter fallback without id, and formatters
+      // Selection border colors, linear vereda filter fallback without id, and empty-alt single-segment guard
       expect(selectionBorderHex(false), '#0f172a');
       expect(selectionBorderHex(true), '#ffffff');
-      final noIdFilterJson = buildVeredaSelectionFilter(
+      final noIdNumberedFilterJson = buildVeredaSelectionFilter(
         SelectedVereda(
           const LngLat(-58.4027, -34.5917),
           VeredaProps.fromMap({
@@ -687,8 +711,37 @@ void main() {
           }),
         ),
       ).toJson() as List<Object?>;
-      expect(noIdFilterJson.first, 'all');
-      expect(noIdFilterJson.length, greaterThanOrEqualTo(4));
+      expect(noIdNumberedFilterJson.first, 'all');
+      expect(noIdNumberedFilterJson.length, greaterThanOrEqualTo(4));
+
+      // Unnumbered vereda (alt == '') must NEVER match whole street via vector filter;
+      // instead it emits its exact LineString geometry into the GeoJSON source.
+      final emptyAltVereda = SelectedVereda(
+        const LngLat(-58.42122, -34.61067),
+        VeredaProps.fromMap({
+          'calle': 'MEDRANO AV.',
+          'alt': '',
+          'lado': 'I',
+          'barrio': 'Almagro',
+          'rule': 1,
+        }),
+        geometry: const {
+          'type': 'LineString',
+          'coordinates': [
+            [-58.4212, -34.6105],
+            [-58.4213, -34.6109],
+          ],
+        },
+      );
+      final emptyAltFilterJson =
+          buildVeredaSelectionFilter(emptyAltVereda).toJson() as List<Object?>;
+      expect(emptyAltFilterJson.last, '__none__');
+      final geoData = buildSelectedFeatureCollection(
+        emptyAltVereda,
+        enabled: true,
+      );
+      expect(geoData, isA<GeoJsonData>());
+
       expect(
         formatCabaAddress('Gomez, Valentin 3163'),
         'Valentín Gómez 3163',
@@ -696,6 +749,22 @@ void main() {
       expect(
         formatCabaAddress('JUSTO, JUAN B. AV. 1350'),
         'Av. Juan B. Justo 1350',
+      );
+      expect(
+        formatCabaAddress('Alvear, Marcelo T. De1705'),
+        'Marcelo T. de Alvear 1705',
+      );
+      expect(
+        formatCabaAddress('209 Misiones & Alsina, Adolfo'),
+        'Misiones 209 y Adolfo Alsina',
+      );
+      expect(
+        formatCabaAddress('Cerrito 900, entre Paraguay y Alvear, Marcelo T. de'),
+        'Cerrito 900, entre Paraguay y Marcelo T. de Alvear',
+      );
+      expect(
+        resolveCajonAddress('Cajón Motos', 'PELLEGRINI, CARLOS'),
+        'Carlos Pellegrini',
       );
       expect(
         formatCabaStreetName('11 DE SEPTIEMBRE DE 1888'),

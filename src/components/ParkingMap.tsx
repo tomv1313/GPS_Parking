@@ -711,13 +711,11 @@ export const ParkingMap = memo(function ParkingMap({
       active?.type === 'vereda'
         ? active.props.id
           ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
-          : active.props.calle
+          : active.props.calle && active.props.alt
             ? ([
                 'all',
                 ['==', ['to-string', ['get', 'calle']], String(active.props.calle)],
-                ...(active.props.alt
-                  ? [['==', ['to-string', ['get', 'alt']], String(active.props.alt)]]
-                  : []),
+                ['==', ['to-string', ['get', 'alt']], String(active.props.alt)],
                 ...(active.props.lado
                   ? [['==', ['to-string', ['get', 'lado']], String(active.props.lado)]]
                   : []),
@@ -728,48 +726,6 @@ export const ParkingMap = memo(function ParkingMap({
             : never('calle')
         : never('calle');
     setFilterSafe('vereda-selected-glow', verFilter);
-
-    setFilterSafe(
-      'selected-bus-outline',
-      active?.type === 'bus'
-        ? ([
-            'all',
-            ['==', ['to-string', ['get', 'calle']], String(active.props.calle || '')],
-            ['==', ['to-string', ['get', 'altura']], String(active.props.altura || '')],
-            ...(active.props.lineas
-              ? [['==', ['to-string', ['get', 'lineas']], String(active.props.lineas)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('calle'),
-    );
-
-    setFilterSafe(
-      'selected-paso-outline',
-      active?.type === 'entorno' && active.props.kind === 'paso_nivel'
-        ? ([
-            'all',
-            ['==', ['to-string', ['get', 'nombre']], String(active.props.nombre || '')],
-            ...(active.props.dir
-              ? [['==', ['to-string', ['get', 'calle']], String(active.props.dir)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('nombre'),
-    );
-
-    setFilterSafe(
-      'selected-feria-outline',
-      active?.type === 'extra_urbano' && active.props.kind === 'feria'
-        ? ([
-            'all',
-            ['==', ['geometry-type'], 'LineString'],
-            ['==', ['get', 'kind'], 'feria'],
-            ['==', ['to-string', ['get', 'nombre']], String(active.props.nombre || '')],
-            ...(active.props.dir
-              ? [['==', ['to-string', ['get', 'dir']], String(active.props.dir)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('nombre'),
-    );
 
     setFilterSafe(
       'selected-via-outline',
@@ -789,98 +745,59 @@ export const ParkingMap = memo(function ParkingMap({
         : never('nombre'),
     );
 
-    setFilterSafe(
-      'selected-entorno-ring',
-      active?.type === 'entorno'
-        ? ([
-            'all',
-            ['==', ['get', 'kind'], String(active.props.kind || '')],
-            ['==', ['to-string', ['get', 'nombre']], String(active.props.nombre || '')],
-            ...(active.props.dir
-              ? [['==', ['to-string', ['get', 'dir']], String(active.props.dir)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('nombre'),
-    );
-
-    setFilterSafe(
-      'selected-garage-ring',
-      active?.type === 'garage'
-        ? ([
-            'all',
-            ['==', ['to-string', ['get', 'nombre']], String(active.props.nombre || '')],
-            ...(active.props.dir
-              ? [['==', ['to-string', ['get', 'dir']], String(active.props.dir)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('nombre'),
-    );
-
-    setFilterSafe(
-      'selected-cajon-ring',
-      active?.type === 'cajon'
-        ? ([
-            'all',
-            ['==', ['get', 'kind'], String(active.props.kind || '')],
-            ['==', ['to-string', ['get', 'calle']], String(active.props.calle || '')],
-            ...(active.props.label
-              ? [['==', ['to-string', ['get', 'label']], String(active.props.label)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('calle'),
-    );
-
-    setFilterSafe(
-      'selected-extra-point-ring',
-      active?.type === 'extra_urbano'
-        ? ([
-            'all',
-            ['==', ['geometry-type'], 'Point'],
-            ['==', ['get', 'kind'], String(active.props.kind || '')],
-            ['==', ['to-string', ['get', 'nombre']], String(active.props.nombre || '')],
-            ...(active.props.dir
-              ? [['==', ['to-string', ['get', 'dir']], String(active.props.dir)]]
-              : []),
-          ] as unknown as maplibregl.FilterSpecification)
-        : never('nombre'),
-    );
-
-    setFilterSafe(
-      'selected-mly-ring',
-      active?.type === 'mapillary'
-        ? active.props.id
-          ? ['==', ['to-string', ['get', 'id']], String(active.props.id)]
-          : ([
-              'all',
-              ['==', ['get', 'cat'], String(active.props.cat || '')],
-              ...(active.props.calle
-                ? [['==', ['to-string', ['get', 'calle']], String(active.props.calle)]]
-                : []),
-              ...(active.props.altura
-                ? [['==', ['to-string', ['get', 'altura']], String(active.props.altura)]]
-                : []),
-              ...(active.props.yr ? [['==', ['get', 'yr'], Number(active.props.yr)]] : []),
-              ['==', ['get', 'dir'], Number(active.props.dir ?? 0)],
-              ['==', ['get', 'ang'], Number(active.props.ang ?? 0)],
-            ] as unknown as maplibregl.FilterSpecification)
-        : never('cat'),
-    );
-
     const ptSrc = map.getSource('selected-point') as maplibregl.GeoJSONSource | undefined;
     if (ptSrc) {
-      ptSrc.setData({
-        type: 'FeatureCollection',
-        features:
-          active?.type === 'report'
-            ? [
-                {
-                  type: 'Feature',
-                  geometry: { type: 'Point', coordinates: active.lngLat },
-                  properties: {},
-                },
-              ]
-            : [],
-      });
+      const features: GeoJSON.Feature[] = [];
+      if (active) {
+        const g = active.geometry as GeoJSON.Geometry | null | undefined;
+        const isLine = g?.type === 'LineString' || g?.type === 'MultiLineString';
+        const isPoint = g?.type === 'Point';
+        const ptFallback = (kind: string): GeoJSON.Feature => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: active.lngLat },
+          properties: { kind },
+        });
+        if (active.type === 'vereda') {
+          if (!active.props.id && !active.props.alt) {
+            features.push(
+              isLine && g ? { type: 'Feature', geometry: g, properties: { kind: 'vereda' } } : ptFallback('point_sm'),
+            );
+          }
+        } else if (active.type === 'bus') {
+          features.push(
+            isLine && g ? { type: 'Feature', geometry: g, properties: { kind: 'bus' } } : ptFallback('point_lg'),
+          );
+        } else if (active.type === 'entorno') {
+          if (active.props.kind === 'paso_nivel') {
+            features.push(
+              isLine && g ? { type: 'Feature', geometry: g, properties: { kind: 'paso' } } : ptFallback('point_lg'),
+            );
+          } else {
+            features.push(
+              isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_lg' } } : ptFallback('point_lg'),
+            );
+          }
+        } else if (active.type === 'extra_urbano') {
+          if (active.props.kind === 'feria') {
+            features.push(
+              isLine && g ? { type: 'Feature', geometry: g, properties: { kind: 'feria' } } : ptFallback('point_lg'),
+            );
+          } else {
+            features.push(
+              isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_lg' } } : ptFallback('point_lg'),
+            );
+          }
+        } else if (active.type === 'garage' || active.type === 'report') {
+          features.push(
+            isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_lg' } } : ptFallback('point_lg'),
+          );
+        } else if (active.type === 'cajon' || active.type === 'mapillary') {
+          features.push(
+            isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_sm' } } : ptFallback('point_sm'),
+          );
+        }
+      }
+      ptSrc.setData({ type: 'FeatureCollection', features });
     }
   }
 
@@ -1386,8 +1303,14 @@ export const ParkingMap = memo(function ParkingMap({
     });
 
     // 10b. High-contrast selection casings (placed beneath each linear layer so
-    //      the dark/white border wraps both sides & rounded ends without hiding inner color)
+    //      the dark/white border wraps both sides & rounded ends without hiding inner color).
+    //      Points, bus stops, ferias, pasos a nivel, and unnumbered veredas use exact
+    //      tapped GeoJSON geometry so a single tap never highlights multiple features.
     const selBorder = propsRef.current.darkMode ? '#ffffff' : '#0f172a';
+    map.addSource('selected-point', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
     map.addLayer(
       {
         id: 'vereda-selected-glow',
@@ -1407,12 +1330,27 @@ export const ParkingMap = memo(function ParkingMap({
     );
     map.addLayer(
       {
+        id: 'vereda-selected-geo-glow',
+        type: 'line',
+        source: 'selected-point',
+        minzoom: 13,
+        filter: ['==', ['get', 'kind'], 'vereda'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.98,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 8.0, 15, 11.0, 17, 14.0],
+        },
+      },
+      'veredas-alert-casing',
+    );
+    map.addLayer(
+      {
         id: 'selected-bus-outline',
         type: 'line',
-        source: 'caba_parking',
-        'source-layer': 'paradas_colectivo_zonas',
+        source: 'selected-point',
         minzoom: 14,
-        filter: ['==', ['to-string', ['get', 'calle']], '__none__'],
+        filter: ['==', ['get', 'kind'], 'bus'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': selBorder,
@@ -1426,10 +1364,9 @@ export const ParkingMap = memo(function ParkingMap({
       {
         id: 'selected-paso-outline',
         type: 'line',
-        source: 'caba_parking',
-        'source-layer': 'pasos_nivel_zonas',
+        source: 'selected-point',
         minzoom: 13.5,
-        filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
+        filter: ['==', ['get', 'kind'], 'paso'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': selBorder,
@@ -1443,10 +1380,9 @@ export const ParkingMap = memo(function ParkingMap({
       {
         id: 'selected-feria-outline',
         type: 'line',
-        source: 'caba_parking',
-        'source-layer': 'extras_urbanos',
+        source: 'selected-point',
         minzoom: 13.8,
-        filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
+        filter: ['==', ['get', 'kind'], 'feria'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': selBorder,
@@ -1488,92 +1424,27 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
     map.addLayer({
-      id: 'selected-entorno-ring',
-      type: 'circle',
-      source: 'caba_parking',
-      'source-layer': 'entornos_restriccion',
-      minzoom: 14,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 8.8, 17, 13.5],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    });
-    map.addLayer({
-      id: 'selected-garage-ring',
-      type: 'circle',
-      source: 'caba_parking',
-      'source-layer': 'garajes',
-      minzoom: 13.5,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.5, 8.5, 17, 13.0],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    });
-    map.addLayer({
-      id: 'selected-cajon-ring',
-      type: 'circle',
-      source: 'caba_parking',
-      'source-layer': 'cajones_especiales',
-      minzoom: 14.2,
-      filter: ['==', ['to-string', ['get', 'calle']], '__none__'],
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.2, 7.5, 17, 11.5],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.0,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    });
-    map.addLayer({
-      id: 'selected-extra-point-ring',
-      type: 'circle',
-      source: 'caba_parking',
-      'source-layer': 'extras_urbanos',
-      minzoom: 14.5,
-      filter: ['==', ['to-string', ['get', 'nombre']], '__none__'],
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 8.5, 17, 12.8],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.2,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    });
-    map.addLayer({
-      id: 'selected-mly-ring',
-      type: 'circle',
-      source: 'caba_parking',
-      'source-layer': 'mapillary_signs',
-      minzoom: 14.5,
-      filter: ['==', ['to-string', ['get', 'id']], '__none__'],
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 7.8, 17, 11.5],
-        'circle-color': 'rgba(0, 0, 0, 0)',
-        'circle-stroke-width': 3.0,
-        'circle-stroke-color': selBorder,
-        'circle-stroke-opacity': 0.96,
-      },
-    });
-    map.addSource('selected-point', {
-      type: 'geojson',
-      data: { type: 'FeatureCollection', features: [] },
-    });
-    map.addLayer({
-      id: 'selected-point-halo',
+      id: 'selected-point-ring-lg',
       type: 'circle',
       source: 'selected-point',
+      filter: ['==', ['get', 'kind'], 'point_lg'],
       paint: {
-        'circle-radius': 13,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 8.8, 17, 13.4],
         'circle-color': 'rgba(0, 0, 0, 0)',
         'circle-stroke-width': 3.2,
+        'circle-stroke-color': selBorder,
+        'circle-stroke-opacity': 0.96,
+      },
+    });
+    map.addLayer({
+      id: 'selected-point-ring-sm',
+      type: 'circle',
+      source: 'selected-point',
+      filter: ['==', ['get', 'kind'], 'point_sm'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 7.6, 17, 11.6],
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-width': 3.0,
         'circle-stroke-color': selBorder,
         'circle-stroke-opacity': 0.96,
       },
@@ -1707,13 +1578,27 @@ export const ParkingMap = memo(function ParkingMap({
       const top = hits[0];
       const lid = top.layer.id;
       const lngLat: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const geom = top.geometry
+        ? ({ type: top.geometry.type, coordinates: (top.geometry as GeoJSON.Point | GeoJSON.LineString).coordinates } as const)
+        : null;
+      const pointLngLat: [number, number] =
+        geom?.type === 'Point' && Array.isArray(geom.coordinates) && geom.coordinates.length >= 2
+          ? [Number(geom.coordinates[0]), Number(geom.coordinates[1])]
+          : lngLat;
 
       if (lid === 'community-reports-circle') {
         const rid = String(top.properties?.id || '');
         const found = repList.find((r) => r.id === rid);
-        if (found) selCb({ type: 'report', report: found, lngLat: [found.lng, found.lat] });
+        if (found) {
+          selCb({
+            type: 'report',
+            report: found,
+            lngLat: [found.lng, found.lat],
+            geometry: { type: 'Point', coordinates: [found.lng, found.lat] },
+          });
+        }
       } else if (lid === 'entornos-circle') {
-        selCb({ type: 'entorno', props: top.properties as unknown as EntornoProps, lngLat });
+        selCb({ type: 'entorno', props: top.properties as unknown as EntornoProps, lngLat: pointLngLat, geometry: geom });
       } else if (lid === 'pasos-nivel-zonas-line') {
         const p = top.properties || {};
         selCb({
@@ -1729,17 +1614,30 @@ export const ParkingMap = memo(function ParkingMap({
             src: 'osm_rail',
           },
           lngLat,
+          geometry: geom,
         });
-      } else if (lid === 'extras-urbanos-circle' || lid === 'ferias-line') {
-        selCb({ type: 'extra_urbano', props: top.properties as unknown as ExtraUrbanoProps, lngLat });
+      } else if (lid === 'extras-urbanos-circle') {
+        selCb({
+          type: 'extra_urbano',
+          props: top.properties as unknown as ExtraUrbanoProps,
+          lngLat: pointLngLat,
+          geometry: geom,
+        });
+      } else if (lid === 'ferias-line') {
+        selCb({ type: 'extra_urbano', props: top.properties as unknown as ExtraUrbanoProps, lngLat, geometry: geom });
       } else if (lid === 'mapillary-signs-circle') {
-        selCb({ type: 'mapillary', props: top.properties as unknown as MapillarySignProps, lngLat });
+        selCb({
+          type: 'mapillary',
+          props: top.properties as unknown as MapillarySignProps,
+          lngLat: pointLngLat,
+          geometry: geom,
+        });
       } else if (lid === 'garajes-circle') {
-        selCb({ type: 'garage', props: top.properties as unknown as GarageProps, lngLat });
+        selCb({ type: 'garage', props: top.properties as unknown as GarageProps, lngLat: pointLngLat, geometry: geom });
       } else if (lid === 'cajones-circle') {
-        selCb({ type: 'cajon', props: top.properties as unknown as CajonProps, lngLat });
+        selCb({ type: 'cajon', props: top.properties as unknown as CajonProps, lngLat: pointLngLat, geometry: geom });
       } else if (lid === 'paradas-zonas-line') {
-        selCb({ type: 'bus', props: top.properties as unknown as BusZoneProps, lngLat });
+        selCb({ type: 'bus', props: top.properties as unknown as BusZoneProps, lngLat, geometry: geom });
       } else if (lid === 'veredas-solid' || lid === 'veredas-dashed') {
         const verProps = top.properties as unknown as VeredaProps;
         const verConv = Number(verProps.conv || 0);
@@ -1804,11 +1702,12 @@ export const ParkingMap = memo(function ParkingMap({
           props: verProps,
           lngLat,
           contextAlerts: alertSet.size ? Array.from(alertSet) : undefined,
+          geometry: geom,
         });
       } else if (lid === 'vias-restringidas-line') {
-        selCb({ type: 'via_restringida', props: top.properties as unknown as ViaRestringidaProps, lngLat });
+        selCb({ type: 'via_restringida', props: top.properties as unknown as ViaRestringidaProps, lngLat, geometry: geom });
       } else if (lid === 'zonas-restringidas-fill') {
-        selCb({ type: 'zona_restringida', props: top.properties as unknown as ZonaRestringidaProps, lngLat });
+        selCb({ type: 'zona_restringida', props: top.properties as unknown as ZonaRestringidaProps, lngLat, geometry: geom });
       }
     });
 

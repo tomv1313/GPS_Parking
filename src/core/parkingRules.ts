@@ -557,6 +557,7 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   ANDRES: 'Andrés',
   ANGEL: 'Ángel',
   ARAOZ: 'Aráoz',
+  ARCANGEL: 'Arcángel',
   ASUNCION: 'Asunción',
   AZCUENAGA: 'Azcuénaga',
   BALBIN: 'Balbín',
@@ -565,9 +566,12 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   BELEN: 'Belén',
   BOLIVAR: 'Bolívar',
   BOYACA: 'Boyacá',
+  CAJON: 'Cajón',
   CERVINO: 'Cerviño',
   CESAR: 'César',
+  CLINICA: 'Clínica',
   COLON: 'Colón',
+  COMISARIA: 'Comisaría',
   CONCEPCION: 'Concepción',
   CONSTITUCION: 'Constitución',
   CORDOBA: 'Córdoba',
@@ -576,6 +580,8 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   DIAZ: 'Díaz',
   EJERCITO: 'Ejército',
   'ENTRE RIOS': 'Entre Ríos',
+  ESTACION: 'Estación',
+  FELIU: 'Feliú',
   FELIX: 'Félix',
   FERNANDEZ: 'Fernández',
   GARCIA: 'García',
@@ -588,12 +594,15 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   HERNANDEZ: 'Hernández',
   HEROES: 'Héroes',
   HIPOLITO: 'Hipólito',
+  ITAU: 'Itaú',
   JARDIN: 'Jardín',
+  JERONIMO: 'Jerónimo',
   JIMENEZ: 'Jiménez',
   JOAQUIN: 'Joaquín',
   JOSE: 'José',
   JUAREZ: 'Juárez',
   JULIAN: 'Julián',
+  LINEA: 'Línea',
   LOPEZ: 'López',
   MAIPU: 'Maipú',
   MARIA: 'María',
@@ -601,6 +610,7 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   MARTIN: 'Martín',
   MARTINEZ: 'Martínez',
   MATIAS: 'Matías',
+  MEDICO: 'Médico',
   MELIAN: 'Melián',
   MENDEZ: 'Méndez',
   MEXICO: 'México',
@@ -615,6 +625,7 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
   PEREZ: 'Pérez',
   PERON: 'Perón',
   PERU: 'Perú',
+  POLICLINICO: 'Policlínico',
   POTOSI: 'Potosí',
   PUEYRREDON: 'Pueyrredón',
   RAMIREZ: 'Ramírez',
@@ -647,40 +658,80 @@ const BLINKAY_ACCENT_RULES: ReadonlyArray<readonly [RegExp, string]> = Object.en
 }).map(([k, v]) => [new RegExp(`\\b${k}\\b`, 'gi'), v] as const);
 
 const TITLE_PREFIX_MAP: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^TTE\.?\s*GRAL\.?$/i, 'Tte. Gral.'],
-  [/^DR\.?$/i, 'Dr.'],
-  [/^DRA\.?$/i, 'Dra.'],
-  [/^GRAL\.?$/i, 'Gral.'],
-  [/^TTE\.?$/i, 'Tte.'],
-  [/^TCNEL\.?$/i, 'Tcnel.'],
-  [/^CNEL\.?$/i, 'Cnel.'],
-  [/^ING\.?$/i, 'Ing.'],
-  [/^PRES\.?$/i, 'Pres.'],
-  [/^PTE\.?$/i, 'Pres.'],
-  [/^ALMTE\.?$/i, 'Almte.'],
-  [/^ALTE\.?$/i, 'Almte.'],
-  [/^BRIG\.?$/i, 'Brig.'],
-  [/^CAP\.?$/i, 'Cap.'],
-  [/^CMTE\.?$/i, 'Cmte.'],
+  [/^(?:TTE\.?|TENIENTE)\s*(?:GRAL\.?|GENERAL)$/i, 'Tte. Gral.'],
+  [/^(?:DR\.?|DOCTOR)$/i, 'Dr.'],
+  [/^(?:DRA\.?|DOCTORA)$/i, 'Dra.'],
+  [/^(?:GRAL\.?|GENERAL)$/i, 'Gral.'],
+  [/^(?:TTE\.?|TENIENTE)$/i, 'Tte.'],
+  [/^(?:TCNEL\.?|TENIENTE\s+CORONEL)$/i, 'Tcnel.'],
+  [/^(?:CNEL\.?|CORONEL)$/i, 'Cnel.'],
+  [/^(?:ING\.?|INGENIERO)$/i, 'Ing.'],
+  [/^(?:PRES\.?|PTE\.?|PRESIDENTE)$/i, 'Pres.'],
+  [/^(?:ALMTE\.?|ALTE\.?|ALMIRANTE)$/i, 'Almte.'],
+  [/^(?:BRIG\.?|BRIGADIER)$/i, 'Brig.'],
+  [/^(?:MCAL\.?|MARISCAL)$/i, 'Mcal.'],
+  [/^(?:CDRO\.?|COMODORO)$/i, 'Cdro.'],
+  [/^(?:CAP\.?|CAPITAN|CAPITÁN)$/i, 'Cap.'],
+  [/^(?:CMTE\.?|CTE\.?|COMANDANTE)$/i, 'Cmte.'],
   [/^COM\.?$/i, 'Com.'],
-  [/^GDOR\.?$/i, 'Gdor.'],
-  [/^INT\.?$/i, 'Int.'],
-  [/^MONS\.?$/i, 'Mons.'],
-  [/^PBRO\.?$/i, 'Pbro.'],
-  [/^PROF\.?$/i, 'Prof.'],
-  [/^SGTO\.?$/i, 'Sgto.'],
+  [/^(?:GDOR\.?|GOBERNADOR)$/i, 'Gdor.'],
+  [/^(?:INT\.?|INTENDENTE)$/i, 'Int.'],
+  [/^(?:MONS\.?|MONSENOR|MONSEÑOR)$/i, 'Mons.'],
+  [/^(?:PBRO\.?|PRESBITERO|PRESBÍTERO)$/i, 'Pbro.'],
+  [/^(?:PROF\.?|PROFESOR)$/i, 'Prof.'],
+  [/^(?:SGTO\.?|SARGENTO)$/i, 'Sgto.'],
   [/^MY\.?$/i, 'My.'],
   [/^FRAY$/i, 'Fray'],
+  [/^VIRREY$/i, 'Virrey'],
   [/^SOLD\.?$/i, 'Sold.'],
 ];
 
 const RE_TRAILING_TITLE =
-  /\s+(TTE\.?\s*GRAL\.?|DR\.?|DRA\.?|GRAL\.?|TTE\.?|TCNEL\.?|CNEL\.?|ING\.?|PRES\.?|PTE\.?|ALMTE\.?|ALTE\.?|BRIG\.?|CAP\.?|CMTE\.?|GDOR\.?|INT\.?|MONS\.?|PBRO\.?|PROF\.?|SGTO\.?)$/i;
+  /\s+((?:TTE\.?|TENIENTE)\s*(?:GRAL\.?|GENERAL)|DR\.?|DOCTOR|DRA\.?|DOCTORA|GRAL\.?|GENERAL|TTE\.?|TENIENTE|TCNEL\.?|CNEL\.?|CORONEL|ING\.?|INGENIERO|PRES\.?|PTE\.?|PRESIDENTE|ALMTE\.?|ALTE\.?|ALMIRANTE|BRIG\.?|MCAL\.?|MARISCAL|CDRO\.?|COMODORO|CAP\.?|CMTE\.?|CTE\.?|GDOR\.?|INT\.?|MONS\.?|PBRO\.?|PROF\.?|SGTO\.?|VIRREY)$/i;
 const RE_ROAD_END = /\b(AVDA\.?|AV\.?|AVENIDA|BV\.?|BOULEVARD|PJE\.?|PASAJE)$/i;
 const RE_ROAD_START = /^(AVDA\.?|AV\.?|AVENIDA|BV\.?|BOULEVARD|PJE\.?|PASAJE)\s+/i;
-const RE_TRAILING_NUM = /^(.+?)\s+(\d{1,5}(?:\s*[-–]\s*\d{1,5})?)$/;
+const RE_TRAILING_NUM = /^(.+?)\s+(\d{1,5}(?:\s*[-–]\s*\d{1,5})?(?:\s+(?:PB|PISO|\d+°?\s*PISO))?)$/i;
 const RE_NUM_PRECEDED_BY_PREP = /\b(?:DE|DEL|N°|Nº|NRO\.?)$/i;
-const LOWER_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'al', 'a', 'en']);
+const RE_JAMMED_NUM = /([A-Za-zÀ-ÿ.])(\d{1,5})$/;
+const RE_LEADING_HOUSE_NUM = /^(\d{1,5})\s+([A-Za-zÀ-ÿ].+)$/;
+const RE_DATE_STREET_START = /^\d{1,2}\s+(?:DE\s+|ORIENTALES\b)/i;
+const RE_NON_STREET_DESC = /^(?:BOCA\s+\d+|ACCESO\b|ENTRADA\b|SALIDA\b|AND[EÉ]N\b|PLATAFORMA\b)/i;
+const RE_ENTRE_CLAUSE = /^(.+?)(?:,\s*|\s+)entre\s+(.+?)\s+y\s+(.+?)\.?$/i;
+const LOWER_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'al', 'a', 'en', 'entre']);
+const KEEP_UPPER_TOKENS = new Set([
+  'FIAB',
+  'GCBA',
+  'REBAC',
+  'UBA',
+  'UTN',
+  'OSM',
+  'CABA',
+  'S.A.',
+  'S.A',
+  'S.R.L.',
+  'S.R.L',
+  'S.A.S.',
+  'S.A.S',
+  'N°',
+  'Nº',
+  'PB',
+  'I',
+  'II',
+  'III',
+  'IV',
+  'V',
+  'VI',
+  'VII',
+  'VIII',
+  'IX',
+  'X',
+  'A',
+  'B',
+  'C',
+  'D',
+  'E',
+  'H',
+]);
 
 function canonicalRoadPrefix(token: string): string {
   const up = token.toUpperCase().replace(/\.$/, '');
@@ -708,6 +759,13 @@ function applySpanishTitleCase(raw: string): string {
   const words = nice.split(/\s+/).filter(Boolean);
   return words
     .map((w, idx) => {
+      const up = w.toUpperCase();
+      if (KEEP_UPPER_TOKENS.has(up)) {
+        if (up === 'S.R.L' || up === 'S.R.L.') return 'S.R.L.';
+        if (up === 'S.A' || up === 'S.A.') return 'S.A.';
+        if (up === 'S.A.S' || up === 'S.A.S.') return 'S.A.S.';
+        return up;
+      }
       const low = w.toLowerCase();
       if (idx > 0 && LOWER_CONNECTORS.has(low)) return low;
       return w;
@@ -718,12 +776,16 @@ function applySpanishTitleCase(raw: string): string {
 /**
  * Formats an inverted GCBA street name into natural Spanish reading order:
  * e.g. "Anchorena, Tomas Manuel De, Dr." -> "Dr. Tomás Manuel de Anchorena",
+ *      "PERON, JUAN DOMINGO, TTE. GENERAL" -> "Tte. Gral. Juan Domingo Perón",
+ *      "GIANANTONIO, CARLOS A. DR." -> "Dr. Carlos A. Gianantonio",
+ *      "ARREDONDO, VIRREY" -> "Virrey Arredondo",
  *      "Gomez, Valentin" -> "Valentín Gómez",
  *      "JUSTO, JUAN B. AV." -> "Av. Juan B. Justo".
  */
 export function formatCabaStreetName(rawStreet: string): string {
   let s = (rawStreet || '').trim().replace(/\s+/g, ' ');
   if (!s) return '';
+  if (RE_NON_STREET_DESC.test(s)) return s;
 
   let roadPrefix = '';
   const mRoadStart = s.match(RE_ROAD_START);
@@ -775,13 +837,36 @@ export function formatCabaStreetName(rawStreet: string): string {
   }
 
   const niceCore = applySpanishTitleCase(s);
-  const full = [roadPrefix, titlePrefix, niceCore].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  return full;
+  return [roadPrefix, titlePrefix, niceCore].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function formatSingleAddressAtom(atom: string): string {
+  let clean = atom.trim().replace(/\s+/g, ' ').replace(/\.$/, '').trim();
+  if (!clean) return '';
+  if (RE_NON_STREET_DESC.test(clean)) return clean;
+
+  // Separate jammed digits like "Alvear, Marcelo T. De1705" -> "Alvear, Marcelo T. De 1705"
+  clean = clean.replace(RE_JAMMED_NUM, '$1 $2');
+
+  // US-style leading house number from Ecobici GBFS ("1501 Sarmiento" -> "Sarmiento 1501"),
+  // protecting date-named streets like "11 de Septiembre" / "25 de Mayo" / "33 Orientales".
+  const mLead = clean.match(RE_LEADING_HOUSE_NUM);
+  if (mLead && !RE_DATE_STREET_START.test(clean)) {
+    const street = formatCabaStreetName(mLead[2]);
+    return `${street} ${mLead[1]}`.trim();
+  }
+
+  const mNum = clean.match(RE_TRAILING_NUM);
+  if (mNum && (mNum[1].includes(',') || !RE_NUM_PRECEDED_BY_PREP.test(mNum[1].trim()))) {
+    const street = formatCabaStreetName(mNum[1]);
+    return `${street} ${mNum[2]}`.trim();
+  }
+  return formatCabaStreetName(clean);
 }
 
 /**
- * Formats a full CABA address (either combined like "Anchorena, Tomas Manuel De, Dr. 441"
- * or split into street + altura) into natural Spanish order ("Dr. Tomás Manuel de Anchorena 441").
+ * Formats a full CABA address (single, dual with " / ", Ecobici with " & ",
+ * FIAB "entre ... y ...", or split street + altura) into natural Spanish order.
  */
 export function formatCabaAddress(rawAddress: string, rawAltura = ''): string {
   const cleanAddr = (rawAddress || '').trim().replace(/\s+/g, ' ');
@@ -793,12 +878,36 @@ export function formatCabaAddress(rawAddress: string, rawAltura = ''): string {
     return [street, cleanAlt].filter(Boolean).join(' ').trim();
   }
 
-  const mNum = cleanAddr.match(RE_TRAILING_NUM);
-  if (mNum && !RE_NUM_PRECEDED_BY_PREP.test(mNum[1].trim())) {
-    const street = formatCabaStreetName(mNum[1]);
-    return `${street} ${mNum[2]}`.trim();
+  if (RE_NON_STREET_DESC.test(cleanAddr)) return cleanAddr;
+
+  // Dual addresses separated by " / " (e.g. university/school entrances)
+  if (cleanAddr.includes(' / ')) {
+    return cleanAddr
+      .split(/\s+\/\s+/)
+      .map((part) => formatCabaAddress(part))
+      .filter(Boolean)
+      .join(' / ');
   }
-  return formatCabaStreetName(cleanAddr);
+
+  // FIAB "Cerrito 900, entre Paraguay y Alvear, Marcelo T. de"
+  const mEntre = cleanAddr.match(RE_ENTRE_CLAUSE);
+  if (mEntre) {
+    const main = formatSingleAddressAtom(mEntre[1]);
+    const a = formatCabaStreetName(mEntre[2]);
+    const b = formatCabaStreetName(mEntre[3]);
+    return `${main}, entre ${a} y ${b}`.trim();
+  }
+
+  // Ecobici intersections "209 Misiones & Alsina, Adolfo" -> "Misiones 209 y Adolfo Alsina"
+  if (cleanAddr.includes(' & ')) {
+    return cleanAddr
+      .split(/\s+&\s+/)
+      .map((part) => formatSingleAddressAtom(part))
+      .filter(Boolean)
+      .join(' y ');
+  }
+
+  return formatSingleAddressAtom(cleanAddr);
 }
 
 /** Formats CABA barrio names with proper Spanish accents & connectors. */
@@ -807,6 +916,119 @@ export function formatCabaBarrio(rawBarrio: string): string {
   if (!clean) return '';
   if (/^agronomia$/i.test(clean)) return 'Agronomía';
   return applySpanishTitleCase(clean);
+}
+
+function isMostlyUpper(s: string): boolean {
+  const letters = s.replace(/[^A-Za-zÀ-ÿ]/g, '');
+  if (letters.length < 3) return false;
+  const uppers = letters.replace(/[^A-ZÁÉÍÓÚÜÑ]/g, '').length;
+  return uppers / letters.length >= 0.72;
+}
+
+/**
+ * Formats POI/entity names (schools, subte stations, decks, Ecobici, etc.)
+ * converting ALL-CAPS segments to natural Spanish Title Case while keeping
+ * mixed-case names and known acronyms (FIAB, S.R.L., S.A., Subte lines) intact.
+ */
+export function formatCabaPlaceName(rawName: string): string {
+  const clean = (rawName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  return clean
+    .split(/\s*·\s*/)
+    .map((seg) => {
+      const t = seg.trim();
+      if (!t) return '';
+      if (/^FIAB\b/i.test(t)) return t.replace(/^fiab/i, 'FIAB');
+      if (isMostlyUpper(t)) {
+        // Handle "CALLAO - MAESTRO ALFREDO BRAVO" dash-separated sub-segments
+        if (t.includes(' - ')) {
+          return t
+            .split(/\s+-\s+/)
+            .map((p) => applySpanishTitleCase(p))
+            .join(' - ');
+        }
+        return applySpanishTitleCase(t);
+      }
+      // Restore common missing accents in mixed-case place names (e.g. "Banco Itau" -> "Banco Itaú")
+      let out = t;
+      for (const [re, replacement] of BLINKAY_ACCENT_RULES) {
+        if (re.test(out)) {
+          out = out.replace(re, (m) => {
+            if (m === m.toLowerCase()) return replacement.toLowerCase();
+            return replacement;
+          });
+        }
+      }
+      return out;
+    })
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Produces a clean Garage title without repeating raw GCBA inverted street addresses
+ * (e.g., "Garage PERON, JUAN DOMINGO, TTE. GENERAL 3389" -> "Garaje comercial").
+ */
+export function formatGarageTitle(nombre: string, dir: string, tipo: string): string {
+  const cleanNombre = (nombre || '').trim().replace(/\s+/g, ' ');
+  const cleanDir = (dir || '').trim().replace(/\s+/g, ' ');
+  const cleanTipo = (tipo || '').trim().replace(/\s+/g, ' ');
+  const normalizedTipo = cleanTipo
+    ? cleanTipo.replace(/\bGarage\b/gi, 'Garaje')
+    : 'Garaje comercial';
+
+  if (!cleanNombre) return normalizedTipo;
+  const lowNom = cleanNombre.toLowerCase();
+  const lowDir = cleanDir.toLowerCase();
+  if (
+    lowNom === 'estacionamiento / garage' ||
+    lowNom === 'garage comercial' ||
+    lowNom === 'garage' ||
+    (lowDir && (lowNom === lowDir || lowNom === `garage ${lowDir}` || lowNom === `garaje ${lowDir}`)) ||
+    /^garage\s+[A-Z0-9,.\s]+$/.test(cleanNombre)
+  ) {
+    return normalizedTipo;
+  }
+  return formatCabaPlaceName(cleanNombre);
+}
+
+/**
+ * Picks the best address string for a Cajón especial, avoiding generic labels
+ * like "Cajón Motos" when `calle` holds the actual street name.
+ */
+export function resolveCajonAddress(label: string, calle: string): string {
+  const lbl = (label || '').trim();
+  const cl = (calle || '').trim();
+  const isGenericLabel =
+    !lbl ||
+    /^(?:caj[oó]n(?:\s+(?:azul|motos|exclusivo))?|parada(?:\s+de)?\s+taxis?|carga\s+y\s+descarga)$/i.test(lbl);
+  return formatCabaAddress(isGenericLabel ? cl : lbl);
+}
+
+/**
+ * Splits a Vía Restringida into a unified element-type title and clean street/corridor subtitle.
+ */
+export function resolveViaTitleAndSubtitle(
+  kind: string,
+  nombre: string,
+  horario: string,
+): { title: string; subtitle: string } {
+  const cleanNom = (nombre || '').trim();
+  const lowHor = (horario || '').toLowerCase();
+  let title = 'Vía restringida';
+  if (kind === 'carril_exclusivo') {
+    title = 'Carril Exclusivo';
+  } else if (kind === 'convivencia') {
+    title = lowHor.includes('peatonal') ? 'Calle peatonal' : 'Calle de convivencia';
+  } else if (kind === 'puente_tunel') {
+    title = 'Puente / Túnel';
+  }
+  const stripped = cleanNom
+    .replace(/^Carril\s+Exclusivo(?:\s*·\s*|\s+)/i, '')
+    .replace(/^Calle\s+(?:de\s+convivencia|peatonal)(?:\s*·\s*|\s+)/i, '')
+    .trim();
+  const subtitle = stripped ? formatCabaStreetName(stripped) : '';
+  return { title, subtitle };
 }
 
 /** Normalize GCBA callejero street ("JUSTO, JUAN B. AV.", "1301 - 1399") to Blinkay search format ("Av. Juan B. Justo 1351"). */

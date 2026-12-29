@@ -269,15 +269,36 @@ export interface ExtraUrbanoProps {
   src?: string;
 }
 
+export interface SimpleGeoJsonGeometry {
+  type: string;
+  coordinates: unknown;
+}
+
 export type SelectedFeature =
-  | { type: 'vereda'; props: VeredaProps; lngLat: [number, number]; contextAlerts?: string[] }
-  | { type: 'bus'; props: BusZoneProps; lngLat: [number, number] }
-  | { type: 'garage'; props: GarageProps; lngLat: [number, number] }
-  | { type: 'cajon'; props: CajonProps; lngLat: [number, number] }
-  | { type: 'entorno'; props: EntornoProps; lngLat: [number, number] }
-  | { type: 'zona_restringida'; props: ZonaRestringidaProps; lngLat: [number, number] }
-  | { type: 'via_restringida'; props: ViaRestringidaProps; lngLat: [number, number] }
-  | { type: 'extra_urbano'; props: ExtraUrbanoProps; lngLat: [number, number] }
-  | { type: 'mapillary'; props: MapillarySignProps; lngLat: [number, number] }
-  | { type: 'report'; report: SignReport; lngLat: [number, number] }
+  | {
+      type: 'vereda';
+      props: VeredaProps;
+      lngLat: [number, number];
+      contextAlerts?: string[];
+      geometry?: SimpleGeoJsonGeometry | null;
+    }
+  | { type: 'bus'; props: BusZoneProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'garage'; props: GarageProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'cajon'; props: CajonProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'entorno'; props: EntornoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | {
+      type: 'zona_restringida';
+      props: ZonaRestringidaProps;
+      lngLat: [number, number];
+      geometry?: SimpleGeoJsonGeometry | null;
+    }
+  | {
+      type: 'via_restringida';
+      props: ViaRestringidaProps;
+      lngLat: [number, number];
+      geometry?: SimpleGeoJsonGeometry | null;
+    }
+  | { type: 'extra_urbano'; props: ExtraUrbanoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'mapillary'; props: MapillarySignProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'report'; report: SignReport; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | null;

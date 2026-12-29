@@ -1089,8 +1089,9 @@ class ExtraUrbanoProps {
 }
 
 sealed class SelectedFeature {
-  const SelectedFeature(this.lngLat);
+  const SelectedFeature(this.lngLat, {this.geometry});
   final LngLat lngLat;
+  final Map<String, Object?>? geometry;
 }
 
 final class SelectedVereda extends SelectedFeature {
@@ -1098,53 +1099,54 @@ final class SelectedVereda extends SelectedFeature {
     super.lngLat,
     this.props, {
     this.contextAlerts = const [],
+    super.geometry,
   });
   final VeredaProps props;
   final List<String> contextAlerts;
 }
 
 final class SelectedBusZone extends SelectedFeature {
-  const SelectedBusZone(super.lngLat, this.props);
+  const SelectedBusZone(super.lngLat, this.props, {super.geometry});
   final BusZoneProps props;
 }
 
 final class SelectedGarage extends SelectedFeature {
-  const SelectedGarage(super.lngLat, this.props);
+  const SelectedGarage(super.lngLat, this.props, {super.geometry});
   final GarageProps props;
 }
 
 final class SelectedCajon extends SelectedFeature {
-  const SelectedCajon(super.lngLat, this.props);
+  const SelectedCajon(super.lngLat, this.props, {super.geometry});
   final CajonProps props;
 }
 
 final class SelectedEntorno extends SelectedFeature {
-  const SelectedEntorno(super.lngLat, this.props);
+  const SelectedEntorno(super.lngLat, this.props, {super.geometry});
   final EntornoProps props;
 }
 
 final class SelectedZonaRestringida extends SelectedFeature {
-  const SelectedZonaRestringida(super.lngLat, this.props);
+  const SelectedZonaRestringida(super.lngLat, this.props, {super.geometry});
   final ZonaRestringidaProps props;
 }
 
 final class SelectedViaRestringida extends SelectedFeature {
-  const SelectedViaRestringida(super.lngLat, this.props);
+  const SelectedViaRestringida(super.lngLat, this.props, {super.geometry});
   final ViaRestringidaProps props;
 }
 
 final class SelectedExtraUrbano extends SelectedFeature {
-  const SelectedExtraUrbano(super.lngLat, this.props);
+  const SelectedExtraUrbano(super.lngLat, this.props, {super.geometry});
   final ExtraUrbanoProps props;
 }
 
 final class SelectedMapillarySign extends SelectedFeature {
-  const SelectedMapillarySign(super.lngLat, this.props);
+  const SelectedMapillarySign(super.lngLat, this.props, {super.geometry});
   final MapillarySignProps props;
 }
 
 final class SelectedReport extends SelectedFeature {
-  const SelectedReport(super.lngLat, this.report);
+  const SelectedReport(super.lngLat, this.report, {super.geometry});
   final SignReport report;
 }
 

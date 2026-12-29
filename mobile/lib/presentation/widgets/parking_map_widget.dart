@@ -251,13 +251,12 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
 
   Future<void> _syncSelectionPoint(StyleController style) async {
     if (style.sources[selectedPointSourceId] == null) return;
-    final feat = widget.selectedFeature;
-    final showPointFallback = widget.highlightSelectedElement &&
-        feat != null &&
-        feat is SelectedReport;
     await style.sources.updateGeoJsonData(
       selectedPointSourceId,
-      buildPointFeatureCollection(showPointFallback ? feat.lngLat : null),
+      buildSelectedFeatureCollection(
+        widget.selectedFeature,
+        enabled: widget.highlightSelectedElement,
+      ),
     );
   }
 

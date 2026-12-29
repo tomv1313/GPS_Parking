@@ -278,7 +278,15 @@ test('formatFeriaWeeklySchedule outputs "Todos los <día>" only for constant wee
 });
 
 test('formatCabaAddress and formatCabaBarrio humanize inverted GCBA street names and preserve house numbers', async () => {
-  const { formatCabaAddress, formatCabaBarrio, formatCabaStreetName } = await import('../src/core/parkingRules.ts');
+  const {
+    formatCabaAddress,
+    formatCabaBarrio,
+    formatCabaPlaceName,
+    formatCabaStreetName,
+    formatGarageTitle,
+    resolveCajonAddress,
+    resolveViaTitleAndSubtitle,
+  } = await import('../src/core/parkingRules.ts');
 
   assert.equal(
     formatCabaAddress('Anchorena, Tomas Manuel De, Dr. 441'),
@@ -297,6 +305,42 @@ test('formatCabaAddress and formatCabaBarrio humanize inverted GCBA street names
     'Av. Juan B. Justo 1350',
   );
   assert.equal(
+    formatCabaAddress('PERON, JUAN DOMINGO, TTE. GENERAL', '3362 - 3400'),
+    'Tte. Gral. Juan Domingo Perón 3362 - 3400',
+  );
+  assert.equal(
+    formatCabaStreetName('GIANANTONIO, CARLOS A. DR.'),
+    'Dr. Carlos A. Gianantonio',
+  );
+  assert.equal(
+    formatCabaStreetName('ARREDONDO, VIRREY'),
+    'Virrey Arredondo',
+  );
+  assert.equal(
+    formatCabaStreetName('OLAGUER Y FELIU, VIRREY'),
+    'Virrey Olaguer y Feliú',
+  );
+  assert.equal(
+    formatCabaAddress('Alvear, Marcelo T. De1705'),
+    'Marcelo T. de Alvear 1705',
+  );
+  assert.equal(
+    formatCabaAddress('Alvear, Marcelo T. De 1335 / Alvear, Marcelo T. De 1337'),
+    'Marcelo T. de Alvear 1335 / Marcelo T. de Alvear 1337',
+  );
+  assert.equal(
+    formatCabaAddress('209 Misiones & Alsina, Adolfo'),
+    'Misiones 209 y Adolfo Alsina',
+  );
+  assert.equal(
+    formatCabaAddress('1501 Sarmiento'),
+    'Sarmiento 1501',
+  );
+  assert.equal(
+    formatCabaAddress('Cerrito 900, entre Paraguay y Alvear, Marcelo T. de'),
+    'Cerrito 900, entre Paraguay y Marcelo T. de Alvear',
+  );
+  assert.equal(
     formatCabaAddress('AGUERO', '1602 - 1700'),
     'Agüero 1602 - 1700',
   );
@@ -307,6 +351,34 @@ test('formatCabaAddress and formatCabaBarrio humanize inverted GCBA street names
   assert.equal(formatCabaBarrio('VILLA ORTUZAR'), 'Villa Ortúzar');
   assert.equal(formatCabaBarrio('SAN CRISTOBAL'), 'San Cristóbal');
   assert.equal(formatCabaBarrio('NUNEZ'), 'Núñez');
+  assert.equal(
+    formatCabaPlaceName('INSTITUTO ARCANGEL SAN MIGUEL'),
+    'Instituto Arcángel San Miguel',
+  );
+  assert.equal(
+    formatCabaPlaceName('Subte Línea B · CALLAO - MAESTRO ALFREDO BRAVO'),
+    'Subte Línea B · Callao - Maestro Alfredo Bravo',
+  );
+  assert.equal(
+    formatCabaPlaceName('Deck gastronómico · MATEDIEZ S.R.L'),
+    'Deck gastronómico · Matediez S.R.L.',
+  );
+  assert.equal(
+    formatGarageTitle('Garage PERON, JUAN DOMINGO, TTE. GENERAL 3389', 'PERON, JUAN DOMINGO, TTE. GENERAL 3389', 'Garage comercial'),
+    'Garaje comercial',
+  );
+  assert.equal(
+    resolveCajonAddress('Cajón Motos', 'PELLEGRINI, CARLOS'),
+    'Carlos Pellegrini',
+  );
+  assert.deepEqual(
+    resolveViaTitleAndSubtitle('carril_exclusivo', 'Carril Exclusivo Av. Córdoba', 'Lun–Vie'),
+    { title: 'Carril Exclusivo', subtitle: 'Av. Córdoba' },
+  );
+  assert.deepEqual(
+    resolveViaTitleAndSubtitle('convivencia', 'Enrique Santos Discépolo', '24 horas · calle peatonal'),
+    { title: 'Calle peatonal', subtitle: 'Enrique Santos Discépolo' },
+  );
 });
 
 

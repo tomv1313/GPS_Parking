@@ -55,9 +55,13 @@ import {
   fmtDuration,
   formatCabaAddress,
   formatCabaBarrio,
+  formatCabaPlaceName,
   formatFeriaWeeklyDay,
   formatFeriaWeeklySchedule,
+  formatGarageTitle,
   normalizeStreetForBlinkay,
+  resolveCajonAddress,
+  resolveViaTitleAndSubtitle,
   toArtParts,
 } from './core/parkingRules';
 import {
@@ -2172,10 +2176,16 @@ export function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
-                          {formatCabaAddress(p.calle, p.alt) || 'Vereda CABA'}
+                          {p.lado === 'I'
+                            ? 'Vereda · Mano izq.'
+                            : p.lado === 'D'
+                              ? 'Vereda · Mano der.'
+                              : 'Vereda CABA'}
                         </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          Vereda {p.lado === 'I' ? 'Izquierda' : 'Derecha'} · {formatCabaBarrio(p.barrio) || 'CABA'}
+                          {[formatCabaAddress(p.calle, p.alt) || 'Cuadra CABA', formatCabaBarrio(p.barrio) || 'CABA']
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                       </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
@@ -2244,6 +2254,12 @@ export function App() {
                         <span>Regla base</span>
                         <strong>{RULE_LABELS[p.rule]}</strong>
                       </div>
+                      {!p.alt && (
+                        <div className="kv-row">
+                          <span>Altura GCBA</span>
+                          <strong>Sin numeración en esta acera (tramo frente a plaza, vía o puente)</strong>
+                        </div>
+                      )}
                       {convVal > 0 && (
                         <div className="kv-row">
                           <span>Tipo de vía</span>
@@ -2356,8 +2372,13 @@ export function App() {
                   .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>Parada de Colectivo (±10 m)</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>Parada de colectivo (±10 m)</strong>
+                        {busFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{busFormattedAddr}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
@@ -2365,10 +2386,6 @@ export function App() {
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                       <span className="badge danger">PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)</span>
                       <span className={`badge ${vMeta.badgeClass}`}>{vMeta.label}</span>
-                    </div>
-                    <div className="kv-row">
-                      <span>Ubicación</span>
-                      <strong>{busFormattedAddr || '—'}</strong>
                     </div>
                     <div className="kv-row">
                       <span>Líneas</span>
@@ -2394,6 +2411,11 @@ export function App() {
               })()
             ) : selected.type === 'garage' ? (
               (() => {
+                const garageTitle = formatGarageTitle(
+                  selected.props.nombre,
+                  selected.props.dir,
+                  selected.props.tipo,
+                );
                 const garageFormattedAddr = [
                   formatCabaAddress(selected.props.dir),
                   formatCabaBarrio(selected.props.barrio),
@@ -2402,20 +2424,21 @@ export function App() {
                   .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>{selected.props.nombre}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{garageTitle}</strong>
+                        {garageFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{garageFormattedAddr}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
                     </div>
                     <div className="badge info">Estacionamiento Pago (Off-street)</div>
                     <div className="kv-row">
-                      <span>Dirección</span>
-                      <strong>{garageFormattedAddr || '—'}</strong>
-                    </div>
-                    <div className="kv-row">
                       <span>Tipo</span>
-                      <strong>{selected.props.tipo}</strong>
+                      <strong>{selected.props.tipo.replace(/\bGarage\b/gi, 'Garaje')}</strong>
                     </div>
                     {selected.props.horas && (
                       <div className="kv-row">
@@ -2426,8 +2449,8 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={garageFormattedAddr || selected.props.nombre}
-                      caption="Ver acceso del garage:"
+                      address={garageFormattedAddr || garageTitle}
+                      caption="Ver acceso del garaje:"
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -2435,22 +2458,27 @@ export function App() {
               })()
             ) : selected.type === 'cajon' ? (
               (() => {
+                const cajonTitle =
+                  selected.props.kind === 'carga_descarga'
+                    ? 'Cajón Azul (Carga y Descarga)'
+                    : selected.props.kind === 'parada_taxi'
+                      ? 'Parada de Taxis'
+                      : 'Cajón Exclusivo Motos';
                 const cajonFormattedAddr = [
-                  formatCabaAddress(selected.props.label || selected.props.calle),
+                  resolveCajonAddress(selected.props.label, selected.props.calle),
                   formatCabaBarrio(selected.props.barrio),
                 ]
                   .filter(Boolean)
                   .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>
-                        {selected.props.kind === 'carga_descarga'
-                          ? 'Cajón Azul (Carga y Descarga)'
-                          : selected.props.kind === 'parada_taxi'
-                            ? 'Parada de Taxis'
-                            : 'Cajón Exclusivo Motos'}
-                      </strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{cajonTitle}</strong>
+                        {cajonFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cajonFormattedAddr}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
@@ -2471,10 +2499,6 @@ export function App() {
                       <div className="badge danger">RESERVADO 24 h</div>
                     )}
                     <div className="kv-row">
-                      <span>Ubicación</span>
-                      <strong>{cajonFormattedAddr || '—'}</strong>
-                    </div>
-                    <div className="kv-row">
                       <span>Horario</span>
                       <strong>{selected.props.horario}</strong>
                     </div>
@@ -2492,6 +2516,12 @@ export function App() {
               (() => {
                 const ep = selected.props;
                 const meta = ENTORNO_META[ep.kind] || ENTORNO_META.escuela;
+                const entornoTitle =
+                  ep.kind === 'paso_nivel'
+                    ? 'Paso ferroviario a nivel'
+                    : ep.nombre
+                      ? formatCabaPlaceName(ep.nombre)
+                      : meta.title;
                 const entornoFormattedAddr = [
                   formatCabaAddress(ep.dir),
                   formatCabaBarrio(ep.barrio),
@@ -2532,10 +2562,12 @@ export function App() {
                 }
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{ep.nombre}</strong>
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{meta.title}</div>
+                        <strong style={{ fontSize: 14 }}>{entornoTitle}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {entornoFormattedAddr || meta.title}
+                        </div>
                       </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
@@ -2548,12 +2580,10 @@ export function App() {
                         <span className="badge warn">Cartel prohibido en Mapillary (posible Sube y Baja)</span>
                       )}
                     </div>
-                    {entornoFormattedAddr && (
-                      <div className="kv-row">
-                        <span>Ubicación</span>
-                        <strong>{entornoFormattedAddr}</strong>
-                      </div>
-                    )}
+                    <div className="kv-row">
+                      <span>Categoría</span>
+                      <strong>{meta.title}</strong>
+                    </div>
                     {ep.sub && (
                       <div className="kv-row">
                         <span>Detalle</span>
@@ -2572,7 +2602,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={entornoFormattedAddr || ep.nombre}
+                      address={entornoFormattedAddr || entornoTitle}
                       caption="Verificar señalización en el lugar:"
                       showMapillaryAttribution={ep.kind === 'escuela' && Number(ep.mly) === 1}
                       onCopied={handleCopiedField}
@@ -2581,63 +2611,77 @@ export function App() {
                 );
               })()
             ) : selected.type === 'zona_restringida' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <strong>{selected.props.nombre}</strong>
-                  <button type="button" className="btn chip" onClick={() => setSelected(null)}>
-                    <X size={13} />
-                  </button>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  <span className="badge info">LIBRE CIRCULACIÓN TEMPORAL VIGENTE</span>
-                  <span
-                    className={`badge ${
-                      centroWindow.nowActive ? 'warn' : centroWindow.crossesIntoActive ? 'warn' : 'ok'
-                    }`}
-                  >
-                    {centroWindow.nowActive
-                      ? `Franja Ley 5.786 activa${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
-                      : centroWindow.crossesIntoActive && centroWindow.firstOnMs
-                        ? `Franja Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
-                        : `Fuera de franja 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
-                  </span>
-                </div>
-                <div className="kv-row">
-                  <span>Horario legal (Ley 5.786)</span>
-                  <strong>{selected.props.horario}</strong>
-                </div>
-                <div className="kv-row">
-                  <span>Estado actual GCBA</span>
-                  <strong>Sin restricción de ingreso (REBAC suspendido)</strong>
-                </div>
-                <div className="kv-row">
-                  <span>Normativa</span>
-                  <strong>{selected.props.ley}</strong>
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                  Por Ley 5.786, las calles internas del polígono requieren permiso REBAC de 11 a 16 h (gratuito para{' '}
-                  <strong>residentes con cochera</strong>; no habilita a estacionar en calle). Sin embargo, el GCBA
-                  mantiene actualmente la <strong>libre circulación sin trámite vigente</strong>. Las avenidas pasantes
-                  (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siempre están habilitadas.{' '}
-                  <a
-                    href="https://buenosaires.gob.ar/tramites/permiso-de-ingreso-las-areas-peatonales"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'var(--accent)', fontWeight: 600 }}
-                  >
-                    Ver aviso GCBA ↗
-                  </a>
-                </div>
-                <StreetInspectBar
-                  lat={selected.lngLat[1]}
-                  lng={selected.lngLat[0]}
-                  address={selected.props.nombre}
-                  onCopied={handleCopiedField}
-                />
-              </div>
+              (() => {
+                const zonaParts = (selected.props.nombre || '')
+                  .split(/\s*·\s*/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const zonaTitle = zonaParts[0] || 'Zona restringida';
+                const zonaSub = zonaParts.length > 1 ? zonaParts.slice(1).join(' · ') : selected.props.ley;
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{zonaTitle}</strong>
+                        {zonaSub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{zonaSub}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className="badge info">LIBRE CIRCULACIÓN TEMPORAL VIGENTE</span>
+                      <span
+                        className={`badge ${
+                          centroWindow.nowActive ? 'warn' : centroWindow.crossesIntoActive ? 'warn' : 'ok'
+                        }`}
+                      >
+                        {centroWindow.nowActive
+                          ? `Franja Ley 5.786 activa${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
+                          : centroWindow.crossesIntoActive && centroWindow.firstOnMs
+                            ? `Franja Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
+                            : `Fuera de franja 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
+                      </span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Horario legal (Ley 5.786)</span>
+                      <strong>{selected.props.horario}</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Estado actual GCBA</span>
+                      <strong>Sin restricción de ingreso (REBAC suspendido)</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Normativa</span>
+                      <strong>{selected.props.ley}</strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Por Ley 5.786, las calles internas del polígono requieren permiso REBAC de 11 a 16 h (gratuito para{' '}
+                      <strong>residentes con cochera</strong>; no habilita a estacionar en calle). Sin embargo, el GCBA
+                      mantiene actualmente la <strong>libre circulación sin trámite vigente</strong>. Las avenidas pasantes
+                      (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siempre están habilitadas.{' '}
+                      <a
+                        href="https://buenosaires.gob.ar/tramites/permiso-de-ingreso-las-areas-peatonales"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
+                      >
+                        Ver aviso GCBA ↗
+                      </a>
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={zonaSub || zonaTitle}
+                      onCopied={handleCopiedField}
+                    />
+                  </div>
+                );
+              })()
             ) : selected.type === 'via_restringida' ? (
               (() => {
                 const vp = selected.props;
+                const via = resolveViaTitleAndSubtitle(vp.kind, vp.nombre, vp.horario);
                 const isCarril = vp.kind === 'carril_exclusivo';
                 const badgeClass = isCarril
                   ? aveWindow.nowActive
@@ -2657,8 +2701,13 @@ export function App() {
                     : 'PROHIBIDO 24 h AMBAS ACERAS (SALVO DÁRSENAS)';
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <strong>{vp.nombre}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{via.title}</strong>
+                        {via.subtitle && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{via.subtitle}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
@@ -2680,7 +2729,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={vp.nombre}
+                      address={via.subtitle || via.title}
                       caption="Ver dársenas y trazado actual:"
                       onCopied={handleCopiedField}
                     />
@@ -2691,6 +2740,15 @@ export function App() {
               (() => {
                 const xp = selected.props;
                 const isFeria = xp.kind === 'feria';
+                const formattedExtraName = formatCabaPlaceName(xp.nombre);
+                const extraTitle = isFeria
+                  ? formattedExtraName
+                    ? formattedExtraName.toLowerCase().includes('feria')
+                      ? formattedExtraName
+                      : `Feria Barrial · ${formattedExtraName}`
+                    : 'Feria Barrial FIAB'
+                  : formattedExtraName ||
+                    (xp.kind === 'deck' ? 'Deck gastronómico en calzada' : 'Estación Ecobici en calzada');
                 const extraFormattedAddr = [
                   formatCabaAddress(xp.dir),
                   formatCabaBarrio(xp.barrio),
@@ -2717,16 +2775,12 @@ export function App() {
                   : null;
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{xp.nombre}</strong>
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {isFeria
-                            ? 'Feria Barrial FIAB (Art. 7.1.9 inc. ñ)'
-                            : xp.kind === 'deck'
-                              ? 'Deck gastronómico en calzada (Res. 1/2026)'
-                              : 'Estación Ecobici sobre calzada'}
-                        </div>
+                        <strong style={{ fontSize: 14 }}>{extraTitle}</strong>
+                        {extraFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{extraFormattedAddr}</div>
+                        )}
                       </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
@@ -2749,12 +2803,6 @@ export function App() {
                         {xp.kind === 'deck' ? 'CALZADA OCUPADA POR DECK' : 'DÁRSENA ECOBICI EN CALZADA'}
                       </div>
                     )}
-                    {extraFormattedAddr && (
-                      <div className="kv-row">
-                        <span>Ubicación</span>
-                        <strong>{extraFormattedAddr}</strong>
-                      </div>
-                    )}
                     <div className="kv-row">
                       <span>Horario / Uso</span>
                       <strong>{feriaScheduleLabel}</strong>
@@ -2773,7 +2821,7 @@ export function App() {
                     <StreetInspectBar
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
-                      address={extraFormattedAddr || xp.nombre}
+                      address={extraFormattedAddr || extraTitle}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -2789,15 +2837,18 @@ export function App() {
                   .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>{MLY_LABELS[selected.props.cat] || 'Cartel detectado'}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          Cartel en calle · {MLY_LABELS[selected.props.cat] || 'Cartel detectado'}
+                        </strong>
+                        {mlyFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{mlyFormattedAddr}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
-                    </div>
-                    <div className="kv-row">
-                      <span>Cuadra asociada</span>
-                      <strong>{mlyFormattedAddr || '—'}</strong>
                     </div>
                     <div className="kv-row">
                       <span>Año · Rumbo · Desvío</span>
@@ -2823,23 +2874,26 @@ export function App() {
                 const confirmLbl = vc.loading ? '…' : String(vc.confirm);
                 const goneLbl = vc.loading ? '…' : String(vc.gone);
                 const isAdminUser = Boolean(user?.email && user.email.toLowerCase() === ADMIN_EMAIL);
+                const reportFormattedAddr = [
+                  formatCabaAddress(r.street, r.altura),
+                  formatCabaBarrio(r.barrio),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>{CATEGORY_LABELS[r.category]}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{CATEGORY_LABELS[r.category]}</strong>
+                        {reportFormattedAddr && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{reportFormattedAddr}</div>
+                        )}
+                      </div>
                       <button type="button" className="btn chip" onClick={() => setSelected(null)}>
                         <X size={13} />
                       </button>
                     </div>
                     <div className="badge warn">Reporte comunitario · por {r.authorName}</div>
-                    <div className="kv-row">
-                      <span>Ubicación</span>
-                      <strong>
-                        {[formatCabaAddress(r.street, r.altura), formatCabaBarrio(r.barrio)]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </strong>
-                    </div>
                     <div className="kv-row">
                       <span>Horario</span>
                       <strong>{r.schedule === '24h' ? '24 horas' : r.schedule === 'weekdays_7_21' ? 'Hábiles 7–21 h' : r.schedule === 'metered' ? 'Medido' : 'Otro'}</strong>
