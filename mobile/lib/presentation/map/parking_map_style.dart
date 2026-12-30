@@ -1694,6 +1694,28 @@ Expression<bool> _eqStr(String field, String value) => Expression<bool>.raw([
       value,
     ]);
 
+/// Returns true if [selected] belongs to a currently visible map layer
+/// (and matches `onlyMapillaryAlerts` when active).
+bool isSelectedFeatureVisibleInLayers(
+  SelectedFeature? selected,
+  LayerVisibility layers,
+) {
+  if (selected == null) return false;
+  return switch (selected) {
+    SelectedVereda(:final props) =>
+      layers.veredas && (!layers.onlyMapillaryAlerts || props.mcnf == 2),
+    SelectedBusZone() => layers.busZones,
+    SelectedGarage() => layers.garages,
+    SelectedCajon() => layers.cajones,
+    SelectedEntorno() => layers.entornos,
+    SelectedZonaRestringida() => layers.zonasRestringidas,
+    SelectedViaRestringida() => layers.zonasRestringidas,
+    SelectedExtraUrbano() => layers.extrasUrbanos,
+    SelectedMapillarySign() => layers.mapillary,
+    SelectedReport() => layers.community,
+  };
+}
+
 /// Updates vector-tile selection highlight filters for multi-tile features
 /// (numbered vereda blocks, vías restringidas, and zonas restringidas).
 /// Single-element point layers, bus stops, ferias, pasos a nivel, and
@@ -1703,8 +1725,11 @@ void applySelectionHighlight({
   required StyleController style,
   required SelectedFeature? selected,
   required bool enabled,
+  LayerVisibility? layers,
 }) {
-  final active = enabled ? selected : null;
+  final visible =
+      layers == null || isSelectedFeatureVisibleInLayers(selected, layers);
+  final active = enabled && visible ? selected : null;
 
   final verFilter = buildVeredaSelectionFilter(active);
   style.layers.get<LineStyleLayer>('vereda-selected-glow')?.filter = verFilter;
@@ -1730,8 +1755,11 @@ void applySelectionHighlight({
 GeoJsonData buildSelectedFeatureCollection(
   SelectedFeature? selected, {
   required bool enabled,
+  LayerVisibility? layers,
 }) {
-  if (!enabled || selected == null) {
+  if (!enabled ||
+      selected == null ||
+      (layers != null && !isSelectedFeatureVisibleInLayers(selected, layers))) {
     return GeoJsonData.json(const {
       'type': 'FeatureCollection',
       'features': <Object?>[],

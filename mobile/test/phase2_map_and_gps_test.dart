@@ -36,6 +36,11 @@ class _FakePmtilesProvider extends LocalPmtilesProvider {
   Future<void> dispose() async {}
 }
 
+class _FakeOfflineDataLoader extends OfflineDataLoader {
+  @override
+  Future<Map<String, String>> loadHolidayMap() async => const {};
+}
+
 class _FakeLocationService extends LocationService {
   _FakeLocationService(this._result, {super.clockService});
 
@@ -491,6 +496,9 @@ void main() {
         ProviderScope(
           overrides: [
             localPmtilesProvider.overrideWithValue(_FakePmtilesProvider()),
+            offlineDataLoaderProvider.overrideWithValue(
+              _FakeOfflineDataLoader(),
+            ),
             locationServiceProvider.overrideWith(
               (ref) => _FakeLocationService(
                 LocationResult(
@@ -777,6 +785,125 @@ void main() {
       expect(
         formatFeriaWeeklySchedule(dow: -1, horario: 'Evento mensual'),
         'Evento mensual',
+      );
+    });
+
+    testWidgets('hiding a selected layer clears selection/popup, chips show inline swatches, and GPS button clears Android nav bar', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+
+      SelectedFeature? observedSelected;
+      LayerVisibility? observedLayers;
+      ValueChanged<List<SelectedFeature>>? triggerSelectAll;
+
+      tester.view.physicalSize = const Size(420, 820);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 32, bottom: 48);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localPmtilesProvider.overrideWithValue(_FakePmtilesProvider()),
+            offlineDataLoaderProvider.overrideWithValue(
+              _FakeOfflineDataLoader(),
+            ),
+            locationServiceProvider.overrideWith(
+              (ref) => _FakeLocationService(
+                const LocationResult(
+                  status: LocationRequestStatus.permissionDenied,
+                ),
+                clockService: ref.watch(officialClockServiceProvider),
+              ),
+            ),
+          ],
+          child: BaquiaParkingApp(
+            mapBuilder: (
+              context, {
+              required pmtilesSourceUrl,
+              required darkMode,
+              required initialView,
+              required layers,
+              required regimeSnapshot,
+              required selectedFeature,
+              required userLocation,
+              required onSelectFeature,
+              required onSelectFeatures,
+              required onViewportChanged,
+              required onMapReady,
+              required onOfflineFallbackChanged,
+            }) {
+              observedSelected = selectedFeature;
+              observedLayers = layers;
+              triggerSelectAll = onSelectFeatures;
+              return const SizedBox.expand(key: ValueKey('mock-map'));
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Inline legend swatches appear directly beside layer chips & Legend button stays visible
+      expect(find.byKey(const ValueKey('layer-swatch-veredas')), findsOneWidget);
+      expect(find.byKey(const ValueKey('layer-swatch-busZones')), findsOneWidget);
+      expect(find.byTooltip('Ver leyenda y opciones'), findsOneWidget);
+
+      // 2. GPS button sits completely above the 48dp Android bottom navigation bar AND above the legal attribution pill
+      final gpsRect = tester.getRect(find.byTooltip('Centrar en mi ubicación'));
+      final attrRect = tester.getRect(
+        find.text('Datos: GCBA · OpenStreetMap · Mapillary (CC BY-SA 4.0)'),
+      );
+      expect(gpsRect.bottom, lessThanOrEqualTo(820.0 - 48.0));
+      expect(gpsRect.bottom, lessThan(attrRect.top));
+
+      // 3. Selecting a Cajón then toggling OFF "Cajones/Taxis" clears both map selection and popup card
+      triggerSelectAll?.call([
+        SelectedCajon(
+          const LngLat(-58.4885, -34.57808),
+          CajonProps.fromMap({
+            'kind': 'carga_descarga',
+            'label': 'OLAZABAL AV. 5344',
+            'calle': 'OLAZABAL AV.',
+            'barrio': 'Villa Urquiza',
+            'horario': 'Lun-Vie 8-20 / Sab 8-13',
+          }),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(observedSelected, isA<SelectedCajon>());
+      expect(find.text('Cajón Azul (Carga y Descarga)'), findsOneWidget);
+
+      // Scroll horizontal layer bar until "Cajones/Taxis" is onscreen and tap it
+      await tester.scrollUntilVisible(
+        find.text('Cajones/Taxis'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Cajones/Taxis'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cajones/Taxis'));
+      await tester.pumpAndSettle();
+      expect(observedLayers?.cajones, isFalse);
+      expect(observedSelected, isNull);
+      expect(find.text('Cajón Azul (Carga y Descarga)'), findsNothing);
+
+      // 4. Selecting a non-alert Vereda and checking isSelectedFeatureVisibleInLayers under onlyMapillaryAlerts
+      final normalVer = SelectedVereda(
+        const LngLat(-58.4027, -34.5917),
+        VeredaProps.fromMap({
+          'calle': 'AGUERO',
+          'alt': '1602 - 1700',
+          'lado': 'D',
+          'barrio': 'Recoleta',
+          'rule': 0,
+          'mcnf': 0,
+        }),
+      );
+      expect(
+        isSelectedFeatureVisibleInLayers(
+          normalVer,
+          const LayerVisibility(veredas: true, onlyMapillaryAlerts: true),
+        ),
+        isFalse,
       );
     });
   });

@@ -24,6 +24,7 @@ import {
   type StoredPreferences,
   type UiScale,
 } from '../core/preferences';
+import { LayerSwatch } from './LayerSwatch';
 
 export interface ParkingSettingsState {
   nearbyEnabled: boolean;
@@ -383,7 +384,10 @@ export function SettingsModal({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
                 {ALL_LAYER_CHIP_KEYS.map((k) => (
                   <label key={k} className="toggle-row" style={{ padding: '3px 4px' }}>
-                    <span>{LAYER_CHIP_LABELS[k]}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <LayerSwatch chip={k} colorblindFriendly={settings.colorblindFriendly} />
+                      {LAYER_CHIP_LABELS[k]}
+                    </span>
                     <input
                       type="checkbox"
                       checked={settings.visibleLayerChips.includes(k)}

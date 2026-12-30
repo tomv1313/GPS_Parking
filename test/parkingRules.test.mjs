@@ -381,5 +381,43 @@ test('formatCabaAddress and formatCabaBarrio humanize inverted GCBA street names
   );
 });
 
+test('isSelectedFeatureVisibleInLayers hides selected feature when its layer is toggled off or filtered out', async () => {
+  const { isSelectedFeatureVisibleInLayers } = await import('../src/core/parkingRules.ts');
+  const baseLayers = {
+    veredas: true,
+    busZones: true,
+    garages: false,
+    cajones: true,
+    entornos: true,
+    zonasRestringidas: true,
+    extrasUrbanos: true,
+    mapillary: false,
+    ciclovias: true,
+    metrobus: true,
+    community: true,
+    onlyMapillaryAlerts: false,
+  };
+
+  const cajon = {
+    type: 'cajon',
+    lngLat: [-58.4885, -34.57808],
+    props: { kind: 'carga_descarga', label: 'OLAZABAL AV. 5344', calle: 'OLAZABAL AV.', barrio: 'Villa Urquiza', horario: 'Lun-Vie 8-20', src: 'gcba_carga' },
+  };
+  assert.equal(isSelectedFeatureVisibleInLayers(cajon, baseLayers), true);
+  assert.equal(isSelectedFeatureVisibleInLayers(cajon, { ...baseLayers, cajones: false }), false);
+
+  const normalVereda = {
+    type: 'vereda',
+    lngLat: [-58.4, -34.6],
+    props: { id: 'v1', calle: 'AGUERO', alt: '1602 - 1700', lado: 'D', barrio: 'Recoleta', rule: 0, tar: '', bus: 0, caj: 0, mnp: 0, mcic: 0, mcnf: 0 },
+  };
+  const alertVereda = { ...normalVereda, props: { ...normalVereda.props, mcnf: 2 } };
+  assert.equal(isSelectedFeatureVisibleInLayers(normalVereda, baseLayers), true);
+  assert.equal(isSelectedFeatureVisibleInLayers(normalVereda, { ...baseLayers, veredas: false }), false);
+  assert.equal(isSelectedFeatureVisibleInLayers(normalVereda, { ...baseLayers, onlyMapillaryAlerts: true }), false);
+  assert.equal(isSelectedFeatureVisibleInLayers(alertVereda, { ...baseLayers, onlyMapillaryAlerts: true }), true);
+});
+
+
 
 

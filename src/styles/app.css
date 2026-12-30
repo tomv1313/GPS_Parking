@@ -325,6 +325,72 @@ body,
   border-radius: 1px;
 }
 
+.chip-swatch {
+  display: inline-block;
+  width: 13px;
+  height: 4px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.chip-swatch.dashed {
+  background: transparent !important;
+  border-bottom: 2.5px dashed currentColor;
+  height: 0;
+}
+
+.chip-swatch.dashed.feria {
+  width: 11px;
+  padding: 1px 0;
+  border-radius: 2px;
+  background: #fef08a !important;
+}
+
+.chip-swatch.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  box-sizing: border-box;
+}
+
+.chip-swatch-tri {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.chip-swatch-tri i {
+  display: inline-block;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 1.5px;
+}
+
+.chip-swatch-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1.4px solid #ffffff;
+  color: #ffffff;
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.chip-swatch-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+}
+
 .side-panel {
   width: 375px;
   max-width: 100%;

@@ -121,7 +121,8 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
     }
 
     if (oldWidget.selectedFeature != widget.selectedFeature ||
-        oldWidget.highlightSelectedElement != widget.highlightSelectedElement) {
+        oldWidget.highlightSelectedElement != widget.highlightSelectedElement ||
+        oldWidget.layers != widget.layers) {
       _syncSelectionOverlay(_style!);
     }
 
@@ -246,6 +247,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       style: style,
       selected: widget.selectedFeature,
       enabled: widget.highlightSelectedElement,
+      layers: widget.layers,
     );
   }
 
@@ -256,6 +258,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       buildSelectedFeatureCollection(
         widget.selectedFeature,
         enabled: widget.highlightSelectedElement,
+        layers: widget.layers,
       ),
     );
   }

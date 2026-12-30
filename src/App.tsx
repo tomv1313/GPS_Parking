@@ -59,11 +59,13 @@ import {
   formatFeriaWeeklyDay,
   formatFeriaWeeklySchedule,
   formatGarageTitle,
+  isSelectedFeatureVisibleInLayers,
   normalizeStreetForBlinkay,
   resolveCajonAddress,
   resolveViaTitleAndSubtitle,
   toArtParts,
 } from './core/parkingRules';
+import { LayerSwatch } from './components/LayerSwatch';
 import {
   DEFAULT_CABA_VIEW,
   loadPreferences,
@@ -1258,31 +1260,11 @@ export function App() {
         return;
       }
     }
-    setLayers((prev) => {
-      const next = { ...prev, [k]: !prev[k] };
-      if (k === 'onlyMapillaryAlerts' && next.onlyMapillaryAlerts) next.veredas = true;
-      return next;
-    });
-    // Clear stale inspector selection if its layer was just turned off
-    setSelected((cur) => {
-      if (!cur) return null;
-      if (k === 'veredas' && layers.veredas && cur.type === 'vereda') return null;
-      if (k === 'busZones' && layers.busZones && cur.type === 'bus') return null;
-      if (k === 'garages' && layers.garages && cur.type === 'garage') return null;
-      if (k === 'cajones' && layers.cajones && cur.type === 'cajon') return null;
-      if (k === 'entornos' && layers.entornos && cur.type === 'entorno') return null;
-      if (
-        k === 'zonasRestringidas' &&
-        layers.zonasRestringidas &&
-        (cur.type === 'zona_restringida' || cur.type === 'via_restringida')
-      ) {
-        return null;
-      }
-      if (k === 'extrasUrbanos' && layers.extrasUrbanos && cur.type === 'extra_urbano') return null;
-      if (k === 'mapillary' && layers.mapillary && cur.type === 'mapillary') return null;
-      if (k === 'community' && layers.community && cur.type === 'report') return null;
-      return cur;
-    });
+    const nextLayers: LayerVisibility = { ...layers, [k]: !layers[k] };
+    if (k === 'onlyMapillaryAlerts' && nextLayers.onlyMapillaryAlerts) nextLayers.veredas = true;
+    setLayers(nextLayers);
+    // Clear stale selection, map highlight, and inspector if its layer was just turned off
+    setSelected((cur) => (cur && isSelectedFeatureVisibleInLayers(cur, nextLayers) ? cur : null));
   };
 
   // Stable callbacks for React.memo(ParkingMap)
@@ -1702,21 +1684,35 @@ export function App() {
             <div className="glass-box layer-bar">
               {appSettings.visibleLayerChips.includes('veredas') && (
                 <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
+                  <LayerSwatch
+                    chip="veredas"
+                    colorblindFriendly={appSettings.colorblindFriendly}
+                    onlyMapillaryAlerts={layers.onlyMapillaryAlerts}
+                    aveWindow={aveWindow}
+                    medWindow={medWindow}
+                  />
                   {LAYER_CHIP_LABELS.veredas}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('busZones') && (
                 <button type="button" className={`btn chip ${layers.busZones ? 'on' : ''}`} onClick={() => toggleLayer('busZones')}>
+                  <LayerSwatch chip="busZones" />
                   {LAYER_CHIP_LABELS.busZones}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('garages') && (
                 <button type="button" className={`btn chip ${layers.garages ? 'on' : ''}`} onClick={() => toggleLayer('garages')}>
+                  <LayerSwatch chip="garages" />
                   {LAYER_CHIP_LABELS.garages}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('cajones') && (
                 <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
+                  <LayerSwatch
+                    chip="cajones"
+                    colorblindFriendly={appSettings.colorblindFriendly}
+                    cajWindow={cajWindow}
+                  />
                   {LAYER_CHIP_LABELS.cajones}
                 </button>
               )}
@@ -1727,6 +1723,7 @@ export function App() {
                   onClick={() => toggleLayer('entornos')}
                   title="Escuelas (±10 m / Sube y Baja), hospitales, comisarías/bomberos, pasos a nivel (±50 m), bocas de Subte, bancos y embajadas"
                 >
+                  <LayerSwatch chip="entornos" />
                   {LAYER_CHIP_LABELS.entornos}
                 </button>
               )}
@@ -1737,6 +1734,7 @@ export function App() {
                   onClick={() => toggleLayer('zonasRestringidas')}
                   title="Área Ambiental Buenos Aires Centro (Ley 5.786, Lun–Vie 11–16 h), calles de convivencia/peatonales, carriles exclusivos y puentes/túneles"
                 >
+                  <LayerSwatch chip="zonasRestringidas" centroWindow={centroWindow} />
                   {LAYER_CHIP_LABELS.zonasRestringidas}
                 </button>
               )}
@@ -1747,6 +1745,7 @@ export function App() {
                   onClick={() => toggleLayer('extrasUrbanos')}
                   title="Ferias barriales FIAB (con horario por día), decks gastronómicos otorgados y estaciones Ecobici sobre calzada"
                 >
+                  <LayerSwatch chip="extrasUrbanos" />
                   {LAYER_CHIP_LABELS.extrasUrbanos}
                 </button>
               )}
@@ -1757,16 +1756,19 @@ export function App() {
                   onClick={() => toggleLayer('mapillary')}
                   title="Carteles viales detectados por visión artificial en fotos callejeras de Mapillary (desde 2023)"
                 >
+                  <LayerSwatch chip="mapillary" />
                   {LAYER_CHIP_LABELS.mapillary}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('ciclovias') && (
                 <button type="button" className={`btn chip ${layers.ciclovias ? 'on' : ''}`} onClick={() => toggleLayer('ciclovias')}>
+                  <LayerSwatch chip="ciclovias" />
                   {LAYER_CHIP_LABELS.ciclovias}
                 </button>
               )}
               {appSettings.visibleLayerChips.includes('metrobus') && (
                 <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
+                  <LayerSwatch chip="metrobus" />
                   {LAYER_CHIP_LABELS.metrobus}
                 </button>
               )}
@@ -1777,6 +1779,7 @@ export function App() {
                   onClick={() => toggleLayer('community')}
                   title="Cargar reportes comunitarios (bajo demanda)"
                 >
+                  <LayerSwatch chip="community" />
                   {LAYER_CHIP_LABELS.community}
                   {user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
                 </button>
@@ -1800,6 +1803,7 @@ export function App() {
                   onClick={() => toggleLayer('onlyMapillaryAlerts')}
                   title="Mostrar solo cuadras donde Mapillary detectó un cartel de prohibido en una calle que GCBA marca libre"
                 >
+                  <LayerSwatch chip="onlyMapillaryAlerts" />
                   {LAYER_CHIP_LABELS.onlyMapillaryAlerts}
                 </button>
               )}

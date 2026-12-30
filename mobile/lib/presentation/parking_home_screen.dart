@@ -244,7 +244,33 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
 
   void _handleToggleLayer(LayerChipKey chip) {
     setState(() {
-      _layers = _layers.toggle(chip);
+      var nextLayers = _layers.toggle(chip);
+      if (chip == LayerChipKey.onlyMapillaryAlerts &&
+          nextLayers.onlyMapillaryAlerts) {
+        nextLayers = nextLayers.copyWith(veredas: true);
+      }
+      _layers = nextLayers;
+
+      final current = _selectedFeature;
+      if (current != null &&
+          !isSelectedFeatureVisibleInLayers(current, nextLayers)) {
+        _tappedFeatures = const [];
+        _selectedFeatureIndex = 0;
+        _selectionCardExpanded = false;
+      } else if (_tappedFeatures.isNotEmpty) {
+        final filtered = _tappedFeatures
+            .where((f) => isSelectedFeatureVisibleInLayers(f, nextLayers))
+            .toList(growable: false);
+        if (filtered.isEmpty) {
+          _tappedFeatures = const [];
+          _selectedFeatureIndex = 0;
+          _selectionCardExpanded = false;
+        } else {
+          final nextIdx = current != null ? filtered.indexOf(current) : 0;
+          _tappedFeatures = filtered;
+          _selectedFeatureIndex = nextIdx >= 0 ? nextIdx : 0;
+        }
+      }
     });
   }
 
@@ -430,12 +456,17 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
                     child: Row(
                       children: [
-                        _BrandPill(
-                          nowMs: _nowMs,
-                          offlineBasemap: _offlineBasemapFallback,
-                          isDark: darkMode,
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: _BrandPill(
+                              nowMs: _nowMs,
+                              offlineBasemap: _offlineBasemapFallback,
+                              isDark: darkMode,
+                            ),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 6),
                         _RoundMapButton(
                           icon: Icons.legend_toggle_rounded,
                           tooltip: 'Ver leyenda y opciones',
@@ -458,6 +489,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                   ),
                   LayerChipsBar(
                     layers: _layers,
+                    regimeSnapshot: regime,
                     onToggle: _handleToggleLayer,
                   ),
                 ],
@@ -465,47 +497,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             ),
           ),
 
-          // Right-hand GPS & CABA center controls (fade out while card is maximized)
-          Positioned(
-            key: const ValueKey('map-right-controls'),
-            right: 12,
-            bottom: _selectedFeature != null ? 276 : 44,
-            child: IgnorePointer(
-              ignoring: _selectionCardExpanded,
-              child: AnimatedOpacity(
-                opacity: _selectionCardExpanded ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 180),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _RoundMapButton(
-                      icon: Icons.location_city_rounded,
-                      tooltip: 'Centrar en CABA',
-                      isDark: darkMode,
-                      onPressed: () {
-                        _mapHandle?.flyTo(
-                          defaultCabaView.lng,
-                          defaultCabaView.lat,
-                          zoom: defaultCabaView.zoom,
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    _RoundMapButton(
-                      icon: Icons.my_location_rounded,
-                      tooltip: 'Centrar en mi ubicación',
-                      isDark: darkMode,
-                      loading: _locating,
-                      highlighted: _userLocation != null,
-                      onPressed: _handleCenterOnGps,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // Bottom area: expandable selected feature card + mandatory legal attribution
+          // Bottom area: right-hand CABA/GPS buttons (above card & attribution),
+          // expandable selected feature card, and mandatory legal attribution.
+          // Everything sits inside SafeArea(top: false) so Android 3-button or
+          // gesture navigation bars never clip the GPS button.
           Positioned(
             key: const ValueKey('map-bottom-overlay'),
             left: 0,
@@ -515,8 +510,42 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
               top: false,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (!_selectionCardExpanded)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 12, bottom: 10),
+                        child: Column(
+                          key: const ValueKey('map-right-controls'),
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _RoundMapButton(
+                              icon: Icons.location_city_rounded,
+                              tooltip: 'Centrar en CABA',
+                              isDark: darkMode,
+                              onPressed: () {
+                                _mapHandle?.flyTo(
+                                  defaultCabaView.lng,
+                                  defaultCabaView.lat,
+                                  zoom: defaultCabaView.zoom,
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            _RoundMapButton(
+                              icon: Icons.my_location_rounded,
+                              tooltip: 'Centrar en mi ubicación',
+                              isDark: darkMode,
+                              loading: _locating,
+                              highlighted: _userLocation != null,
+                              onPressed: _handleCenterOnGps,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (_selectedFeature != null)
                     SelectionSummaryCard(
                       feature: _selectedFeature!,
@@ -531,24 +560,27 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                       holidays: _holidays,
                       onClose: () => _handleSelectFeatures(const []),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: darkMode
-                            ? const Color(0xCC0F172A)
-                            : const Color(0xCCFFFFFF),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        'Datos: GCBA · OpenStreetMap · Mapillary (CC BY-SA 4.0)',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10,
-                          color: theme.colorScheme.onSurfaceVariant,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: darkMode
+                              ? const Color(0xCC0F172A)
+                              : const Color(0xCCFFFFFF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Datos: GCBA · OpenStreetMap · Mapillary (CC BY-SA 4.0)',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
@@ -596,10 +628,14 @@ class _BrandPill extends StatelessWidget {
               color: theme.colorScheme.primary,
             ),
             const SizedBox(width: 6),
-            Text(
-              'Baquía Estacionar',
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+            Flexible(
+              child: Text(
+                'Baquía Estacionar',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
             const SizedBox(width: 8),

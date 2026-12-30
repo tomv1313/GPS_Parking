@@ -17,7 +17,11 @@ import type {
   ViaRestringidaProps,
   ZonaRestringidaProps,
 } from '../types/parking';
-import { formatFeriaWeeklySchedule, type RegimeWindowResult } from '../core/parkingRules';
+import {
+  formatFeriaWeeklySchedule,
+  isSelectedFeatureVisibleInLayers,
+  type RegimeWindowResult,
+} from '../core/parkingRules';
 import type { MapViewport } from '../core/preferences';
 
 let pmtilesProtocol: Protocol | null = null;
@@ -696,8 +700,12 @@ export const ParkingMap = memo(function ParkingMap({
 
   function syncSelectionHighlight(map: maplibregl.Map) {
     if (!styleReadyRef.current) return;
-    const { selectedFeature: feat, highlightSelectedElement: enabled } = propsRef.current;
-    const active = enabled ? feat : null;
+    const {
+      selectedFeature: feat,
+      highlightSelectedElement: enabled,
+      layers: curLayers,
+    } = propsRef.current;
+    const active = enabled && isSelectedFeatureVisibleInLayers(feat, curLayers) ? feat : null;
     const never = (field = 'nombre'): maplibregl.FilterSpecification => [
       '==',
       ['to-string', ['get', field]],
@@ -1803,11 +1811,11 @@ export const ParkingMap = memo(function ParkingMap({
     if (map) syncParkedCarSource(map);
   }, [activeSession?.id, activeSession?.lat, activeSession?.lng]);
 
-  // 3b. Update selection highlight border when selected feature or toggle changes
+  // 3b. Update selection highlight border when selected feature, toggle, or layers change
   useEffect(() => {
     const map = mapRef.current;
     if (map) syncSelectionHighlight(map);
-  }, [selectedFeature, highlightSelectedElement]);
+  }, [selectedFeature, highlightSelectedElement, layers]);
 
   // 4. Reflect reportPickMode immediately on cursor
   useEffect(() => {

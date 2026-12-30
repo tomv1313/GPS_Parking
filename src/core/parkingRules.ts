@@ -1,4 +1,4 @@
-import type { HolidayItem, RuleCode } from '../types/parking';
+import type { HolidayItem, LayerVisibility, RuleCode, SelectedFeature } from '../types/parking';
 
 export const BA_TZ = 'America/Argentina/Buenos_Aires';
 // Argentina has been fixed at UTC-3 year-round (no DST) since 2009.
@@ -1066,4 +1066,36 @@ export function normalizeStreetForBlinkay(rawCalle: string, rawAlt: string): str
     if (m1) numStr = ` ${m1[1]}`;
   }
   return `${nice}${numStr}`.trim();
+}
+
+/**
+ * Returns true if the selected map feature belongs to a currently visible layer
+ * (and passes the `onlyMapillaryAlerts` filter when active).
+ */
+export function isSelectedFeatureVisibleInLayers(
+  selected: SelectedFeature,
+  layers: LayerVisibility,
+): boolean {
+  if (!selected) return false;
+  switch (selected.type) {
+    case 'vereda':
+      return layers.veredas && (!layers.onlyMapillaryAlerts || Number(selected.props.mcnf || 0) === 2);
+    case 'bus':
+      return layers.busZones;
+    case 'garage':
+      return layers.garages;
+    case 'cajon':
+      return layers.cajones;
+    case 'entorno':
+      return layers.entornos;
+    case 'zona_restringida':
+    case 'via_restringida':
+      return layers.zonasRestringidas;
+    case 'extra_urbano':
+      return layers.extrasUrbanos;
+    case 'mapillary':
+      return layers.mapillary;
+    case 'report':
+      return layers.community;
+  }
 }
