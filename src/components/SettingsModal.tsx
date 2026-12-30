@@ -4,12 +4,14 @@ import {
   ArrowUp,
   Bell,
   Car,
+  ChevronRight,
   CloudDownload,
   CloudUpload,
   Compass,
   Copy,
   Download,
   ExternalLink,
+  HelpCircle,
   Home,
   Maximize2,
   Minimize2,
@@ -22,6 +24,7 @@ import {
   Trash2,
   Upload,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -185,15 +188,12 @@ export function SettingsModal({
   onNotify,
   onClose,
 }: SettingsModalProps) {
+  type ParkingSettingsTab = 'vehicle' | 'alerts' | 'interface' | 'account' | 'about';
+  const [activeTab, setActiveTab] = useState<ParkingSettingsTab>('vehicle');
   const [searchQuery, setSearchQuery] = useState('');
   const [cloudBusy, setCloudBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
-
-  const matches = (keywords: string[]) => {
-    const q = normSearch(searchQuery.trim());
-    if (!q) return true;
-    return normSearch(keywords.join(' ')).includes(q);
-  };
+  const drawerRef = useRef<HTMLDivElement | null>(null);
 
   const toggleChipVisible = (k: LayerChipKey) => {
     const exists = settings.visibleLayerChips.includes(k);
@@ -272,99 +272,146 @@ export function SettingsModal({
   const fmtRadius = (m: number) =>
     m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
 
-  const showAppearance = matches([
-    t(lang, 'settingsCatAppearance'),
-    t(lang, 'languageTitle'),
-    t(lang, 'themeModeTitle'),
-    t(lang, 'amoledBlackTitle'),
-    t(lang, 'uiScaleTitle'),
-    t(lang, 'highContrastTitle'),
-    t(lang, 'colorblindTitle'),
-    t(lang, 'highlightSelectedTitle'),
-    t(lang, 'reducedMotionTitle'),
-    t(lang, 'fullscreenTitle'),
-    t(lang, 'keepScreenOnTitle'),
-    t(lang, 'autoDimTitle'),
-    t(lang, 'preferredNavAppTitle'),
-    t(lang, 'chipsOrderTitle', { visible: settings.visibleLayerChips.length, total: ALL_LAYER_CHIP_KEYS.length }),
-    'idioma language theme dark light amoled contrast scale chips order fullscreen screen wake oled dim waze google maps osmand',
-  ]);
+  const searchCatalog: Array<{
+    id: string;
+    tab: ParkingSettingsTab;
+    sectionLabel: string;
+    title: string;
+    desc: string;
+    keywords: string;
+  }> = [
+    {
+      id: 'vehicle-nav',
+      tab: 'vehicle',
+      sectionLabel: t(lang, 'settingsTabVehicle'),
+      title: `${t(lang, 'vehicleProfileTitle')} · ${t(lang, 'preferredNavAppTitle')}`,
+      desc: `${t(lang, 'applyVehicleProfileTitle')}, Google Maps / Waze / Organic Maps / OsmAnd`,
+      keywords: 'vehiculo vehicle auto moto utilitario carga navegador google maps waze organic osmand',
+    },
+    {
+      id: 'ideal-budget-weather',
+      tab: 'vehicle',
+      sectionLabel: t(lang, 'settingsTabVehicle'),
+      title: `${t(lang, 'idealParkingTitle')} · ${t(lang, 'blinkayBudgetTitle')}`,
+      desc: `${t(lang, 'preferFreeTitle')}, ${t(lang, 'avoidNightCrimeTitle')}, ${t(lang, 'weatherThresholdsTitle')}`,
+      keywords: 'gratis free medido blinkay presupuesto budget tope delito crime noche lluvia rain viento wind',
+    },
+    {
+      id: 'miba-nearby-map',
+      tab: 'vehicle',
+      sectionLabel: t(lang, 'settingsTabVehicle'),
+      title: `${t(lang, 'residentMibaTitle')} · ${t(lang, 'nearbyTitle')}`,
+      desc: `${t(lang, 'coordFormatTitle')}, ${t(lang, 'mapOrientationTitle')}`,
+      keywords: 'residente miba 300m radio cercano nearby coordenadas decimal dms brujula norte orientacion',
+    },
+    {
+      id: 'alerts-profiles',
+      tab: 'alerts',
+      sectionLabel: t(lang, 'settingsTabAlerts'),
+      title: `${t(lang, 'alertProfileTitle')} · ${t(lang, 'testAlarmBtn')}`,
+      desc: `${t(lang, 'alarmToneTitle')}, ${t(lang, 'vibrationPatternTitle')}, ${t(lang, 'vibrationOnlyTitle')}`,
+      keywords: 'perfil profile suave medio intenso probar test tono vibracion sonido alarma',
+    },
+    {
+      id: 'alerts-reminders',
+      tab: 'alerts',
+      sectionLabel: t(lang, 'settingsTabAlerts'),
+      title: `${t(lang, 'remAutoToggle')} · ${t(lang, 'escalatedRemindersTitle')}`,
+      desc: `${t(lang, 'nightBeforeAlertTitle')}, ${t(lang, 'btCarReminderTitle')}, ${t(lang, 'autoCalendarIcsTitle')}`,
+      keywords: 'recordatorio reminder preaviso doble noche feria fiab bluetooth foto nota calendario ics confirmar',
+    },
+    {
+      id: 'alerts-tts',
+      tab: 'alerts',
+      sectionLabel: t(lang, 'settingsTabAlerts'),
+      title: `${t(lang, 'ttsAlertsTitle')} · ${t(lang, 'ttsSpeechRateTitle')}`,
+      desc: `${t(lang, 'ttsAudioDuckingTitle')}, ${t(lang, 'ttsAudioChannelTitle')}`,
+      keywords: 'tts voz voice velocidad speech rate ducking atenuar canal audio',
+    },
+    {
+      id: 'ui-theme-lang',
+      tab: 'interface',
+      sectionLabel: t(lang, 'settingsTabInterface'),
+      title: `${t(lang, 'languageTitle')} · ${t(lang, 'themeModeTitle')} · ${t(lang, 'amoledBlackTitle')}`,
+      desc: `${t(lang, 'uiScaleTitle')}, ${t(lang, 'highContrastTitle')}, ${t(lang, 'colorblindTitle')}`,
+      keywords: 'idioma language espanol english portugues tema theme oscuro claro amoled daltonismo okabe contraste escala',
+    },
+    {
+      id: 'ui-screen-chips',
+      tab: 'interface',
+      sectionLabel: t(lang, 'settingsTabInterface'),
+      title: `${t(lang, 'keepScreenOnTitle')} · ${t(lang, 'autoDimTitle')}`,
+      desc: `${t(lang, 'fullscreenTitle')}, ${t(lang, 'highlightSelectedTitle')}, chips (${settings.visibleLayerChips.length}/${ALL_LAYER_CHIP_KEYS.length})`,
+      keywords: 'pantalla screen encendida oled dim atenuar completa fullscreen chips capas ochavas portones reservas orden',
+    },
+    {
+      id: 'account-cloud',
+      tab: 'account',
+      sectionLabel: t(lang, 'settingsTabAccount'),
+      title: `${t(lang, 'cloudBackupTitle')} · ${t(lang, 'offlineModeTitle')}`,
+      desc: `${t(lang, 'wifiOnlyTitle')}, ${t(lang, 'searchHistorySettingTitle')}`,
+      keywords: 'cuenta google nube cloud backup restaurar restore offline sin conexion wifi historial',
+    },
+    {
+      id: 'account-cache-json',
+      tab: 'account',
+      sectionLabel: t(lang, 'settingsTabAccount'),
+      title: `${t(lang, 'storageCacheTitle')} · ${t(lang, 'quickDiagnosticsTitle')}`,
+      desc: t(lang, 'jsonBackupTitle'),
+      keywords: 'cache almacenamiento storage limpiar diagnostico reloj json exportar importar reset restablecer',
+    },
+    {
+      id: 'about-contacts-privacy',
+      tab: 'about',
+      sectionLabel: t(lang, 'settingsTabAbout'),
+      title: `${t(lang, 'cabaUsefulTitle')} · ${t(lang, 'privacySectionTitle')}`,
+      desc: t(lang, 'legalSectionTitle'),
+      keywords: '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacidad legal mapillary gcba',
+    },
+    {
+      id: 'about-rate-ecosystem',
+      tab: 'about',
+      sectionLabel: t(lang, 'settingsTabAbout'),
+      title: `${t(lang, 'rateUsTitle')} · ${t(lang, 'rateAndEcosystemTitle')}`,
+      desc: t(lang, 'repeatGuideBtn'),
+      keywords: 'valorar valoranos rate review baquia radar alarma estacionar ecosistema guia guide tutorial',
+    },
+  ];
 
-  const showAlerts = matches([
-    t(lang, 'settingsCatAlerts'),
-    t(lang, 'remAutoToggle'),
-    t(lang, 'escalatedRemindersTitle'),
-    t(lang, 'nightBeforeAlertTitle'),
-    t(lang, 'btCarReminderTitle'),
-    t(lang, 'promptNotePhotoTitle'),
-    t(lang, 'autoCalendarIcsTitle'),
-    t(lang, 'alertProfileTitle'),
-    t(lang, 'alarmToneTitle'),
-    t(lang, 'vibrationPatternTitle'),
-    t(lang, 'vibrationOnlyTitle'),
-    t(lang, 'soundAlertsTitle'),
-    t(lang, 'hapticAlertsTitle'),
-    t(lang, 'ttsAlertsTitle'),
-    t(lang, 'ttsSpeechRateTitle'),
-    t(lang, 'ttsAudioDuckingTitle'),
-    t(lang, 'ttsAudioChannelTitle'),
-    t(lang, 'confirmFinishTitle'),
-    t(lang, 'testAlarmBtn'),
-    'alarm reminder blinkay tone vibrate tts voice sound test bluetooth ducking ics calendar photo note fiab night',
-  ]);
+  const normQuery = normSearch(searchQuery.trim());
+  const filteredHits = !normQuery
+    ? []
+    : searchCatalog.filter((hit) => {
+        const hay = normSearch(`${hit.title} ${hit.desc} ${hit.sectionLabel} ${hit.keywords}`);
+        return normQuery
+          .split(/\s+/)
+          .filter(Boolean)
+          .every((tok) => hay.includes(tok));
+      });
 
-  const showVehicleMap = matches([
-    t(lang, 'settingsCatVehicleMap'),
-    t(lang, 'vehicleProfileTitle'),
-    t(lang, 'applyVehicleProfileTitle'),
-    t(lang, 'idealParkingTitle'),
-    t(lang, 'preferFreeTitle'),
-    t(lang, 'avoidNightCrimeTitle'),
-    t(lang, 'weatherThresholdsTitle'),
-    t(lang, 'blinkayBudgetTitle'),
-    t(lang, 'residentMibaTitle'),
-    t(lang, 'nearbyTitle'),
-    t(lang, 'coordFormatTitle'),
-    t(lang, 'mapOrientationTitle'),
-    'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading rain wind budget blinkay crime free',
-  ]);
+  const jumpToTab = (tab: ParkingSettingsTab) => {
+    setActiveTab(tab);
+    setSearchQuery('');
+    drawerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  const showCloudOffline = matches([
-    t(lang, 'settingsCatCloudOffline'),
-    t(lang, 'cloudBackupTitle'),
-    t(lang, 'searchHistorySettingTitle'),
-    t(lang, 'offlineModeTitle'),
-    t(lang, 'wifiOnlyTitle'),
-    t(lang, 'storageCacheTitle'),
-    t(lang, 'quickDiagnosticsTitle'),
-    t(lang, 'jsonBackupTitle'),
-    'cloud backup restore history offline wifi data saver cache storage diagnostics json export import reset',
-  ]);
-
-  const showContactsLegal = matches([
-    t(lang, 'settingsCatEmergencyLegal'),
-    t(lang, 'cabaUsefulTitle'),
-    t(lang, 'rateAndEcosystemTitle'),
-    t(lang, 'rateUsTitle'),
-    t(lang, 'repeatGuideBtn'),
-    t(lang, 'privacySectionTitle'),
-    t(lang, 'legalSectionTitle'),
-    '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba valorar rate baquia radar alarma tutorial guia',
-  ]);
-
-  const hasAny = showAppearance || showAlerts || showVehicleMap || showCloudOffline || showContactsLegal;
+  const showVehicleMap = activeTab === 'vehicle';
+  const showAlerts = activeTab === 'alerts';
+  const showAppearance = activeTab === 'interface';
+  const showCloudOffline = activeTab === 'account';
+  const showContactsLegal = activeTab === 'about';
 
   return (
     <div
-      className="modal-backdrop"
+      className="settings-drawer-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={t(lang, 'settingsTitle')}
       onClick={onClose}
     >
       <div
-        className="modal-card modal-card-wide"
-        style={{ maxHeight: '88vh', overflowY: 'auto' }}
+        ref={drawerRef}
+        className="settings-drawer-panel"
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -382,34 +429,140 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Live search across all settings */}
-        <div style={{ position: 'relative', margin: '10px 0 8px' }}>
-          <Search
-            size={14}
-            style={{
-              position: 'absolute',
-              left: 10,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              color: 'var(--muted)',
-              pointerEvents: 'none',
+        {/* Always-reachable quick tools strip matching Baquía Radar */}
+        <div className="quick-tools-strip" aria-label={t(lang, 'quickToolsLabel')}>
+          <button
+            type="button"
+            className={`quick-tool-btn ${settings.offlineMode ? 'active' : ''}`}
+            onClick={() => onChange({ offlineMode: !settings.offlineMode })}
+          >
+            <WifiOff size={13} />
+            {t(lang, 'offlineModeTitle').split(' ')[0]} {settings.offlineMode ? 'ON' : ''}
+          </button>
+          <button
+            type="button"
+            className={`quick-tool-btn ${isFullscreen ? 'active' : ''}`}
+            onClick={onToggleFullscreen}
+          >
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            {isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
+          </button>
+          <button
+            type="button"
+            className={`quick-tool-btn ${settings.nearbyEnabled ? 'active' : ''}`}
+            onClick={() => onChange({ nearbyEnabled: !settings.nearbyEnabled })}
+          >
+            <Compass size={13} />
+            {fmtRadius(settings.nearbyRadiusMeters)}
+          </button>
+          <button
+            type="button"
+            className="quick-tool-btn"
+            onClick={onTestAlarm}
+          >
+            <Volume2 size={13} />
+            {t(lang, 'testAlarmBtn')}
+          </button>
+          <button
+            type="button"
+            className="quick-tool-btn"
+            onClick={() => {
+              if (onRepeatQuickGuide) {
+                onRepeatQuickGuide();
+              } else {
+                onNotify(t(lang, 'quickGuideTitle'), t(lang, 'quickGuideBody'), 'info');
+              }
             }}
-          />
-          <input
-            type="search"
-            className="input"
-            style={{ width: '100%', paddingLeft: 30 }}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t(lang, 'settingsSearchHint')}
-          />
+          >
+            <HelpCircle size={13} />
+            {t(lang, 'repeatGuideBtn')}
+          </button>
         </div>
 
-        {!hasAny && (
-          <div style={{ textAlign: 'center', padding: '24px 8px', color: 'var(--muted)', fontSize: 13 }}>
-            {t(lang, 'settingsSearchEmpty', { query: searchQuery.trim() })}
+        {/* Live search across all tabs with 1-tap jump */}
+        <div style={{ position: 'relative' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: 10,
+                color: 'var(--muted)',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              type="search"
+              className="input"
+              style={{ width: '100%', paddingLeft: 30, paddingRight: searchQuery ? 28 : 10 }}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t(lang, 'settingsSearchHint')}
+              aria-label={t(lang, 'settingsSearchHint')}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="btn chip"
+                style={{ position: 'absolute', right: 4, padding: '2px 5px', border: 'none' }}
+                onClick={() => setSearchQuery('')}
+                aria-label={t(lang, 'close')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
-        )}
+          {normQuery && (
+            <div className="settings-search-hits">
+              {filteredHits.length === 0 ? (
+                <div style={{ padding: '8px 6px', fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>
+                  {t(lang, 'settingsSearchEmpty', { query: searchQuery.trim() })}
+                </div>
+              ) : (
+                filteredHits.map((hit) => (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    className="settings-search-hit-btn"
+                    onClick={() => jumpToTab(hit.tab)}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700 }}>{hit.title}</div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {hit.sectionLabel} · {hit.desc}
+                      </div>
+                    </div>
+                    <ChevronRight size={14} style={{ flexShrink: 0, color: 'var(--muted)' }} />
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 5-tab navigation bar matching Baquía Radar Web */}
+        <div className="settings-tabs settings-tabs-5" role="tablist" aria-label={t(lang, 'settingsTitle')}>
+          {(
+            [
+              ['vehicle', t(lang, 'settingsTabVehicle')],
+              ['alerts', t(lang, 'settingsTabAlerts')],
+              ['interface', t(lang, 'settingsTabInterface')],
+              ['account', t(lang, 'settingsTabAccount')],
+              ['about', t(lang, 'settingsTabAbout')],
+            ] as Array<[ParkingSettingsTab, string]>
+          ).map(([tabId, label]) => (
+            <button
+              key={tabId}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tabId}
+              className={`settings-tab-btn ${activeTab === tabId ? 'active' : ''}`}
+              onClick={() => setActiveTab(tabId)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
         {/* 1. APPEARANCE, LANGUAGE & INTERFACE */}
         {showAppearance && (

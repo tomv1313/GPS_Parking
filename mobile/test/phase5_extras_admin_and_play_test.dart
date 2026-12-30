@@ -539,11 +539,13 @@ void main() {
           ),
         );
 
-        // Search "pantalla" -> scroll to fullscreen tile
+        // Search "pantalla" -> open Appearance sub-page -> scroll to fullscreen tile
         await tester.enterText(
           find.byKey(const ValueKey('settings-search-input')),
           'pantalla',
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
         final listScrollable = find.descendant(
           of: find.byType(ListView),
@@ -560,11 +562,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(fullscreenToggled, isTrue);
 
-        // Search "privacidad" -> scroll to /privacy button
+        // Fullscreen tile popped back to Hub -> search "privacidad" -> open Contacts & Privacy sub-page
         await tester.enterText(
           find.byKey(const ValueKey('settings-search-input')),
           'privacidad',
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
         final privacyBtn = find.byKey(const ValueKey('settings-privacy-policy-btn'));
         await tester.scrollUntilVisible(

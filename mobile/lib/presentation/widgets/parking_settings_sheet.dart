@@ -166,6 +166,14 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   bool _syncingClock = false;
   bool _cloudBusy = false;
   bool _testingAlarm = false;
+  final ValueNotifier<int> _rev = ValueNotifier<int>(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    if (!mounted) return;
+    super.setState(fn);
+    _rev.value++;
+  }
 
   @override
   void initState() {
@@ -178,6 +186,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   @override
   void dispose() {
+    _rev.dispose();
     _searchController.dispose();
     _btDeviceController.dispose();
     super.dispose();
@@ -348,21 +357,19 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     return raw
         .toLowerCase()
         .replaceAll('á', 'a')
+        .replaceAll('à', 'a')
+        .replaceAll('â', 'a')
+        .replaceAll('ã', 'a')
         .replaceAll('é', 'e')
+        .replaceAll('ê', 'e')
         .replaceAll('í', 'i')
         .replaceAll('ó', 'o')
-        .replaceAll('ú', 'u')
-        .replaceAll('ã', 'a')
+        .replaceAll('ô', 'o')
         .replaceAll('õ', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ü', 'u')
         .replaceAll('ç', 'c')
         .replaceAll('ñ', 'n');
-  }
-
-  bool _matchesQuery(List<String> keywords) {
-    final q = _normSearch(_searchQuery.trim());
-    if (q.isEmpty) return true;
-    final joined = _normSearch(keywords.join(' '));
-    return joined.contains(q);
   }
 
   void _toggleVisibleChip(LayerChipKey chip) {
@@ -617,113 +624,267 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     }
   }
 
+  String _cloudOfflineSummary(ParkingStrings tr) {
+    final accountLabel = widget.authSession != null
+        ? widget.authSession!.bestDisplayName
+        : tr.s('offlineModeTitle').split(' ').first;
+    final conn = _offlineMode ? 'Offline' : 'Online';
+    final wifi = _wifiOnlyHeavyDownloads ? 'Wi-Fi' : 'Wi-Fi/4G';
+    return '$accountLabel · $conn · $wifi';
+  }
+
+  String _alertsSummary(ParkingStrings tr) {
+    final prof = switch (_alertProfile) {
+      AlertProfile.soft => tr.s('alertProfileSoft'),
+      AlertProfile.medium => tr.s('alertProfileMedium'),
+      AlertProfile.intense => tr.s('alertProfileIntense'),
+    };
+    final rem = _remEnabled ? '${_remLeadMin}m' : 'OFF';
+    final mode = _vibrationOnly ? tr.s('vibrationOnlyTitle').split(' ').first : prof;
+    return '$mode · ${tr.s('defaultStayTitle').split(' ').first} ${_stayHours}h · $rem';
+  }
+
+  String _vehicleMapSummary(ParkingStrings tr) {
+    final veh = switch (_vehicleProfile) {
+      VehicleProfile.car => tr.s('vehicleCar'),
+      VehicleProfile.moto => tr.s('vehicleMoto'),
+      VehicleProfile.utility => tr.s('vehicleUtility'),
+    };
+    final orient = _mapOrientation == MapOrientation.headingUp
+        ? tr.s('mapOrientHeading')
+        : tr.s('mapOrientNorth');
+    final miba = _residentMibaEnabled ? 'MiBA 300 m' : _fmtRadius(_nearbyRadiusMeters);
+    return '$veh · $miba · $orient';
+  }
+
+  String _appearanceSummary(ParkingStrings tr) {
+    final themeLabel = switch (_themeMode) {
+      ThemeModePref.system => tr.s('themeSystem'),
+      ThemeModePref.light => tr.s('themeLight'),
+      ThemeModePref.dark =>
+        _amoledBlack ? '${tr.s('themeDark')} AMOLED' : tr.s('themeDark'),
+    };
+    final langLabel = switch (_languagePref) {
+      AppLanguagePreference.system => tr.s('langSystem'),
+      AppLanguagePreference.es => 'Español',
+      AppLanguagePreference.en => 'English',
+      AppLanguagePreference.pt => 'Português',
+    };
+    return '$themeLabel · $langLabel · ${_visibleLayerChips.length}/${LayerChipKey.values.length} chips';
+  }
+
+  String _contactsPrivacySummary(ParkingStrings tr) {
+    return '147 · 911 · 107 · ${tr.s('privacySectionTitle')}';
+  }
+
+  void _openSection(BuildContext context, _ParkingSettingsSection section) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _ParkingSettingsCategoryPage(
+          rev: _rev,
+          titleBuilder: () {
+            final tr = ParkingStrings(_effectiveLang);
+            return switch (section) {
+              _ParkingSettingsSection.cloudOffline => tr.s('catCloudOffline'),
+              _ParkingSettingsSection.alerts => tr.s('catAlerts'),
+              _ParkingSettingsSection.vehicleMap => tr.s('catVehicleMap'),
+              _ParkingSettingsSection.appearance => tr.s('catAppearance'),
+              _ParkingSettingsSection.contactsPrivacy => tr.s('catContactsLegal'),
+              _ParkingSettingsSection.aboutEcosystem => tr.s('catAboutEcosystem'),
+            };
+          },
+          childrenBuilder: (ctx) {
+            final theme = Theme.of(ctx);
+            final tr = ParkingStrings(_effectiveLang);
+            return switch (section) {
+              _ParkingSettingsSection.cloudOffline =>
+                _buildCloudOfflineChildren(ctx, theme, tr),
+              _ParkingSettingsSection.alerts =>
+                _buildAlertsChildren(ctx, theme, tr),
+              _ParkingSettingsSection.vehicleMap =>
+                _buildVehicleMapChildren(ctx, theme, tr),
+              _ParkingSettingsSection.appearance =>
+                _buildAppearanceChildren(ctx, theme, tr),
+              _ParkingSettingsSection.contactsPrivacy =>
+                _buildContactsPrivacyChildren(ctx, theme, tr),
+              _ParkingSettingsSection.aboutEcosystem =>
+                _buildAboutEcosystemChildren(ctx, theme, tr),
+            };
+          },
+        ),
+      ),
+    );
+  }
+
+  List<_ParkingSearchEntry> _buildSearchCatalog(ParkingStrings tr) {
+    return <_ParkingSearchEntry>[
+      // 1. Account, Cloud & Offline
+      _ParkingSearchEntry(
+        title: tr.s('cloudBackupTitle'),
+        description: tr.s('cloudBackupSub'),
+        sectionTitle: tr.s('catCloudOffline'),
+        icon: Icons.cloud_done_outlined,
+        keywords: 'google cuenta conta login account nube cloud backup restaurar restore',
+        section: _ParkingSettingsSection.cloudOffline,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('offlineModeTitle')} · ${tr.s('wifiOnlyTitle')}',
+        description: '${tr.s('officialClockTitle')}, ${tr.s('searchHistoryTitle')}',
+        sectionTitle: tr.s('catCloudOffline'),
+        icon: Icons.wifi_off_outlined,
+        keywords: 'offline sin conexion wifi datos ahorro reloj clock art historial history',
+        section: _ParkingSettingsSection.cloudOffline,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('storageCacheTitle')} · ${tr.s('quickDiagnosticsTitle')}',
+        description: '${tr.s('clearCacheBtn')}, ${tr.s('jsonBackupTitle')}',
+        sectionTitle: tr.s('catCloudOffline'),
+        icon: Icons.cleaning_services_outlined,
+        keywords: 'cache almacenamiento storage limpiar clear diagnostico diagnostics permisos json exportar importar reset',
+        section: _ParkingSettingsSection.cloudOffline,
+      ),
+      // 2. Alerts & Reminders
+      _ParkingSearchEntry(
+        title: '${tr.s('alertProfileTitle')} · ${tr.s('testAlarmBtn')}',
+        description: '${tr.s('alarmToneTitle')}, ${tr.s('vibrationPatternTitle')}, ${tr.s('vibrationOnlyTitle')}',
+        sectionTitle: tr.s('catAlerts'),
+        icon: Icons.tune_rounded,
+        keywords: 'perfil profile suave medio intenso probar test testar tono tone vibracion vibration sonido sound alarma',
+        section: _ParkingSettingsSection.alerts,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('autoReminderTitle')} · ${tr.s('escalatedRemindersTitle')}',
+        description: '${tr.s('defaultStayTitle')}, ${tr.s('defaultLeadTitle')}, ${tr.s('nightBeforeAlertTitle')}',
+        sectionTitle: tr.s('catAlerts'),
+        icon: Icons.notifications_active_outlined,
+        keywords: 'recordatorio reminder preaviso doble alarma estadia stay horas minutos noche feria fiab avenida',
+        section: _ParkingSettingsSection.alerts,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('ttsAlertsTitle')} · ${tr.s('ttsSpeechRateTitle')}',
+        description: '${tr.s('ttsAudioDuckingTitle')}, ${tr.s('ttsAudioChannelTitle')}',
+        sectionTitle: tr.s('catAlerts'),
+        icon: Icons.record_voice_over_outlined,
+        keywords: 'tts voz voice velocidad speech rate ducking atenuar musica canal channel audio',
+        section: _ParkingSettingsSection.alerts,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('btCarReminderTitle')} · ${tr.s('promptNotePhotoTitle')}',
+        description: '${tr.s('autoCalendarIcsTitle')}, ${tr.s('confirmFinishTitle')}, ${tr.s('androidPermissionsTitle')}',
+        sectionTitle: tr.s('catAlerts'),
+        icon: Icons.bluetooth_connected_rounded,
+        keywords: 'bluetooth auto carro desconectar nota foto photo calendario ics confirmar salir permisos android',
+        section: _ParkingSettingsSection.alerts,
+      ),
+      // 3. Vehicle, Filters & Map
+      _ParkingSearchEntry(
+        title: '${tr.s('vehicleProfileTitle')} · ${tr.s('preferredNavAppTitle')}',
+        description: '${tr.s('applyVehicleProfileTitle')}, Google Maps / Waze / Organic Maps / OsmAnd',
+        sectionTitle: tr.s('catVehicleMap'),
+        icon: Icons.directions_car_outlined,
+        keywords: 'vehiculo vehicle auto moto utilitario carga navegador navigation google maps waze organic osmand',
+        section: _ParkingSettingsSection.vehicleMap,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('idealParkingTitle')} · ${tr.s('blinkayBudgetTitle')}',
+        description: '${tr.s('preferFreeTitle')}, ${tr.s('avoidNightCrimeTitle')}, ${tr.s('weatherThresholdsTitle')}',
+        sectionTitle: tr.s('catVehicleMap'),
+        icon: Icons.shield_outlined,
+        keywords: 'gratis free medido blinkay presupuesto budget tope delito crime noche clima lluvia rain viento wind',
+        section: _ParkingSettingsSection.vehicleMap,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('residentMibaTitle')} · ${tr.s('nearbyFilterTitle')}',
+        description: '${tr.s('coordFormatTitle')}, ${tr.s('mapOrientationTitle')}',
+        sectionTitle: tr.s('catVehicleMap'),
+        icon: Icons.home_outlined,
+        keywords: 'residente miba 300m domicilio radio cercano nearby coordenadas decimal dms brujula orientacion norte',
+        section: _ParkingSettingsSection.vehicleMap,
+      ),
+      // 4. Appearance, Language & Interface
+      _ParkingSearchEntry(
+        title: '${tr.s('languageTitle')} · ${tr.s('themeModeTitle')} · ${tr.s('amoledTitle')}',
+        description: '${tr.s('uiScaleTitle')}, ${tr.s('highContrastTitle')}, ${tr.s('colorblindTitle')}',
+        sectionTitle: tr.s('catAppearance'),
+        icon: Icons.palette_outlined,
+        keywords: 'idioma language espanol english portugues tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
+        section: _ParkingSettingsSection.appearance,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('keepScreenOnTitle')} · ${tr.s('autoDimTitle')}',
+        description: '${tr.s('fullscreenSettingTitle')}, ${tr.s('backExitTitle')}, ${tr.s('reducedMotionTitle')}',
+        sectionTitle: tr.s('catAppearance'),
+        icon: Icons.brightness_6_outlined,
+        keywords: 'pantalla screen encendida wake lock oled dim atenuar completa fullscreen atras back salir movimiento',
+        section: _ParkingSettingsSection.appearance,
+      ),
+      _ParkingSearchEntry(
+        title: tr.s('visibleChipsTitle'),
+        description: '${tr.s('highlightSelectedTitle')} · ${_visibleLayerChips.length}/${LayerChipKey.values.length}',
+        sectionTitle: tr.s('catAppearance'),
+        icon: Icons.layers_outlined,
+        keywords: 'chips capas layers orden order ochavas portones driveways reservas resaltar highlight',
+        section: _ParkingSettingsSection.appearance,
+      ),
+      // 5. Contacts & Privacy
+      _ParkingSearchEntry(
+        title: tr.s('cabaUsefulTitle'),
+        description: tr.s('cabaUsefulSub'),
+        sectionTitle: tr.s('catContactsLegal'),
+        icon: Icons.emergency_outlined,
+        keywords: '147 911 107 103 grua acarreo whatsapp same policia defensa civil emergencia telefono',
+        section: _ParkingSettingsSection.contactsPrivacy,
+      ),
+      _ParkingSearchEntry(
+        title: '${tr.s('privacySectionTitle')} · ${tr.s('legalSectionTitle')}',
+        description: tr.s('privacyPolicyBtn'),
+        sectionTitle: tr.s('catContactsLegal'),
+        icon: Icons.privacy_tip_outlined,
+        keywords: 'privacidad privacy politica fuentes legal mapillary gcba osm atribucion',
+        section: _ParkingSettingsSection.contactsPrivacy,
+      ),
+      // 6. About & Ecosystem
+      _ParkingSearchEntry(
+        title: '${tr.s('rateUsTitle')} · ${tr.s('ecosystemAppsTitle')}',
+        description: tr.s('repeatGuideBtn'),
+        sectionTitle: tr.s('catAboutEcosystem'),
+        icon: Icons.apps_rounded,
+        keywords: 'valorar valoranos rate review play store baquia radar alarma estacionar ecosistema guia guide tutorial',
+        section: _ParkingSettingsSection.aboutEcosystem,
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final lang = _effectiveLang;
     final tr = ParkingStrings(lang);
 
-    final showAppearance = _matchesQuery([
-      tr.s('catAppearance'),
-      tr.s('languageTitle'),
-      tr.s('themeModeTitle'),
-      tr.s('amoledTitle'),
-      tr.s('keepScreenOnTitle'),
-      tr.s('autoDimTitle'),
-      tr.s('uiScaleTitle'),
-      tr.s('highContrastTitle'),
-      tr.s('colorblindTitle'),
-      tr.s('highlightSelectedTitle'),
-      tr.s('reducedMotionTitle'),
-      tr.s('fullscreenSettingTitle'),
-      tr.s('backExitTitle'),
-      tr.s('visibleChipsTitle'),
-      'idioma language theme dark light amoled oled dim pantalla screen wake lock contrast scale chips order fullscreen back exit',
-    ]);
-
-    final showAlerts = _matchesQuery([
-      tr.s('catAlerts'),
-      tr.s('autoReminderTitle'),
-      tr.s('defaultStayTitle'),
-      tr.s('defaultLeadTitle'),
-      tr.s('escalatedRemindersTitle'),
-      tr.s('nightBeforeAlertTitle'),
-      tr.s('btCarReminderTitle'),
-      tr.s('promptNotePhotoTitle'),
-      tr.s('autoCalendarIcsTitle'),
-      tr.s('alertProfileTitle'),
-      tr.s('alarmToneTitle'),
-      tr.s('vibrationPatternTitle'),
-      tr.s('vibrationOnlyTitle'),
-      tr.s('soundAlertsTitle'),
-      tr.s('hapticAlertsTitle'),
-      tr.s('ttsAlertsTitle'),
-      tr.s('ttsSpeechRateTitle'),
-      tr.s('ttsAudioDuckingTitle'),
-      tr.s('ttsAudioChannelTitle'),
-      tr.s('confirmFinishTitle'),
-      tr.s('testAlarmBtn'),
-      tr.s('androidPermissionsTitle'),
-      'alarm reminder blinkay tone vibrate tts voice ducking channel bluetooth photo ics calendar night feria sound test notification exact',
-    ]);
-
-    final showVehicleMap = _matchesQuery([
-      tr.s('catVehicleMap'),
-      tr.s('vehicleProfileTitle'),
-      tr.s('applyVehicleProfileTitle'),
-      tr.s('preferredNavAppTitle'),
-      tr.s('idealParkingTitle'),
-      tr.s('preferFreeTitle'),
-      tr.s('avoidNightCrimeTitle'),
-      tr.s('weatherThresholdsTitle'),
-      tr.s('blinkayBudgetTitle'),
-      tr.s('residentMibaTitle'),
-      tr.s('nearbyFilterTitle'),
-      tr.s('coordFormatTitle'),
-      tr.s('mapOrientationTitle'),
-      'auto moto utilitario waze google maps organic osmand nav budget blinkay rain wind crime resident miba 300m radio nearby decimal dms compass north heading',
-    ]);
-
-    final showCloudOffline = _matchesQuery([
-      tr.s('catCloudOffline'),
-      tr.s('cloudBackupTitle'),
-      tr.s('wifiOnlyTitle'),
-      tr.s('storageCacheTitle'),
-      tr.s('quickDiagnosticsTitle'),
-      tr.s('searchHistoryTitle'),
-      tr.s('offlineModeTitle'),
-      tr.s('officialClockTitle'),
-      tr.s('jsonBackupTitle'),
-      'google account cloud backup restore wifi data saver cache storage diagnostic history offline art clock json export import reset',
-    ]);
-
-    final showContactsLegal = _matchesQuery([
-      tr.s('catContactsLegal'),
-      tr.s('rateAndEcosystemTitle'),
-      tr.s('rateUsTitle'),
-      tr.s('ecosystemAppsTitle'),
-      tr.s('repeatGuideBtn'),
-      tr.s('cabaUsefulTitle'),
-      tr.s('privacySectionTitle'),
-      tr.s('legalSectionTitle'),
-      'valoranos rate review baquia alarma radar guide guia 147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
-    ]);
-
-    final hasAnySection = showAppearance ||
-        showAlerts ||
-        showVehicleMap ||
-        showCloudOffline ||
-        showContactsLegal;
+    final normQuery = _normSearch(_searchQuery.trim());
+    final searchResults = normQuery.isEmpty
+        ? const <_ParkingSearchEntry>[]
+        : _buildSearchCatalog(tr).where((item) {
+            final haystack = _normSearch(
+              '${item.title} ${item.description} ${item.sectionTitle} ${item.keywords}',
+            );
+            return normQuery
+                .split(RegExp(r'\s+'))
+                .where((tok) => tok.isNotEmpty)
+                .every(haystack.contains);
+          }).toList(growable: false);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(tr.s('settingsScreenTitle')),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-            child: TextField(
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
+          children: [
+            TextField(
               key: const ValueKey('settings-search-input'),
               controller: _searchController,
               decoration: InputDecoration(
@@ -745,33 +906,125 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ),
               onChanged: (v) => setState(() => _searchQuery = v),
             ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-              children: [
-
-          if (!hasAnySection)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Text(
-                  tr.s('settingsNoResults', {'query': _searchQuery.trim()}),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+            const SizedBox(height: 12),
+            if (normQuery.isNotEmpty) ...[
+              if (searchResults.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      tr.s('settingsNoResults', {'query': _searchQuery.trim()}),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
+                )
+              else
+                for (final item in searchResults)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: Icon(item.icon, color: scheme.primary),
+                      title: Text(
+                        item.title,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '${item.sectionTitle} · ${item.description}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _openSection(context, item.section),
+                    ),
+                  ),
+            ] else ...[
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-cloud'),
+                icon: Icons.verified_user_outlined,
+                iconBg: scheme.primaryContainer,
+                iconColor: scheme.onPrimaryContainer,
+                title: tr.s('catCloudOffline'),
+                subtitle: _cloudOfflineSummary(tr),
+                onTap: () =>
+                    _openSection(context, _ParkingSettingsSection.cloudOffline),
+              ),
+              const SizedBox(height: 10),
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-alerts'),
+                icon: Icons.notifications_active_outlined,
+                iconBg: scheme.secondaryContainer,
+                iconColor: scheme.onSecondaryContainer,
+                title: tr.s('catAlerts'),
+                subtitle: _alertsSummary(tr),
+                onTap: () =>
+                    _openSection(context, _ParkingSettingsSection.alerts),
+              ),
+              const SizedBox(height: 10),
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-vehicle'),
+                icon: Icons.directions_car_outlined,
+                iconBg: scheme.tertiaryContainer,
+                iconColor: scheme.onTertiaryContainer,
+                title: tr.s('catVehicleMap'),
+                subtitle: _vehicleMapSummary(tr),
+                onTap: () =>
+                    _openSection(context, _ParkingSettingsSection.vehicleMap),
+              ),
+              const SizedBox(height: 10),
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-appearance'),
+                icon: Icons.palette_outlined,
+                iconBg: scheme.primaryContainer,
+                iconColor: scheme.onPrimaryContainer,
+                title: tr.s('catAppearance'),
+                subtitle: _appearanceSummary(tr),
+                onTap: () =>
+                    _openSection(context, _ParkingSettingsSection.appearance),
+              ),
+              const SizedBox(height: 10),
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-contacts'),
+                icon: Icons.emergency_outlined,
+                iconBg: scheme.errorContainer,
+                iconColor: scheme.onErrorContainer,
+                title: tr.s('catContactsLegal'),
+                subtitle: _contactsPrivacySummary(tr),
+                onTap: () => _openSection(
+                  context,
+                  _ParkingSettingsSection.contactsPrivacy,
                 ),
               ),
-            ),
+              const SizedBox(height: 10),
+              _ParkingSettingsHubTile(
+                key: const ValueKey('settings-hub-about'),
+                icon: Icons.info_outline,
+                iconBg: scheme.surfaceContainerHighest,
+                iconColor: scheme.onSurfaceVariant,
+                title: tr.s('catAboutEcosystem'),
+                subtitle: tr.s('catAboutEcosystemSub'),
+                onTap: () => _openSection(
+                  context,
+                  _ParkingSettingsSection.aboutEcosystem,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
-          // ===================================================================
-          // 1. APPEARANCE, LANGUAGE & INTERFACE
-          // ===================================================================
-          if (showAppearance) ...[
-            _SettingsSectionHeader(
-              icon: Icons.palette_outlined,
-              title: tr.s('catAppearance'),
-            ),
+  // =========================================================================
+  // SUB-PAGE 1: APPEARANCE, LANGUAGE & INTERFACE
+  // =========================================================================
+  List<Widget> _buildAppearanceChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             Text(
               tr.s('languageTitle'),
               style: theme.textTheme.labelMedium?.copyWith(
@@ -1084,7 +1337,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                             onChanged: (_) => _toggleVisibleChip(chip),
                           ),
                           title: Text(
-                            localizeLayerChipLabel(chip, lang),
+                            localizeLayerChipLabel(chip, _effectiveLang),
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontWeight:
                                   visible ? FontWeight.w700 : FontWeight.w400,
@@ -1116,17 +1369,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 ],
               ),
             ),
-            const Divider(height: 28),
-          ],
+    ];
+  }
 
-          // ===================================================================
-          // 2. REMINDERS & ALARMS
-          // ===================================================================
-          if (showAlerts) ...[
-            _SettingsSectionHeader(
-              icon: Icons.notifications_active_outlined,
-              title: tr.s('catAlerts'),
-            ),
+  // =========================================================================
+  // SUB-PAGE 2: REMINDERS & ALARMS
+  // =========================================================================
+  List<Widget> _buildAlertsChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _remEnabled,
@@ -1605,17 +1859,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 ),
               ),
             ),
-            const Divider(height: 28),
-          ],
+    ];
+  }
 
-          // ===================================================================
-          // 3. VEHICLE, RESIDENT MIBA 300M & MAP
-          // ===================================================================
-          if (showVehicleMap) ...[
-            _SettingsSectionHeader(
-              icon: Icons.directions_car_outlined,
-              title: tr.s('catVehicleMap'),
-            ),
+  // =========================================================================
+  // SUB-PAGE 3: VEHICLE, RESIDENT MIBA 300M & MAP
+  // =========================================================================
+  List<Widget> _buildVehicleMapChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             Text(
               tr.s('vehicleProfileTitle'),
               style: theme.textTheme.labelMedium?.copyWith(
@@ -2032,17 +2287,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 _patch(StoredPreferences(mapOrientation: next));
               },
             ),
-            const Divider(height: 28),
-          ],
+    ];
+  }
 
-          // ===================================================================
-          // 4. ACCOUNT, CLOUD BACKUP, SEARCH HISTORY & OFFLINE
-          // ===================================================================
-          if (showCloudOffline) ...[
-            _SettingsSectionHeader(
-              icon: Icons.cloud_sync_outlined,
-              title: tr.s('catCloudOffline'),
-            ),
+  // =========================================================================
+  // SUB-PAGE 4: ACCOUNT, CLOUD BACKUP, SEARCH HISTORY & OFFLINE
+  // =========================================================================
+  List<Widget> _buildCloudOfflineChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             if (widget.onOpenAccount != null) ...[
               Card(
                 margin: EdgeInsets.zero,
@@ -2362,17 +2618,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 ),
               ],
             ),
-            const Divider(height: 28),
-          ],
+    ];
+  }
 
-          // ===================================================================
-          // 5. OFFLINE CABA USEFUL NUMBERS, RATE US, ECOSYSTEM, PRIVACY & LEGAL
-          // ===================================================================
-          if (showContactsLegal) ...[
-            _SettingsSectionHeader(
-              icon: Icons.support_agent_rounded,
-              title: tr.s('catContactsLegal'),
-            ),
+  // =========================================================================
+  // SUB-PAGE 6: ABOUT, RATE US & BAQUIA ECOSYSTEM
+  // =========================================================================
+  List<Widget> _buildAboutEcosystemChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             Card(
               key: const ValueKey('settings-rate-ecosystem-card'),
               margin: const EdgeInsets.only(bottom: 12),
@@ -2523,6 +2780,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 ),
               ),
             ),
+    ];
+  }
+
+  // =========================================================================
+  // SUB-PAGE 5: OFFLINE CABA USEFUL NUMBERS, PRIVACY & LEGAL
+  // =========================================================================
+  List<Widget> _buildContactsPrivacyChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    return [
             Text(
               tr.s('cabaUsefulTitle'),
               style: theme.textTheme.labelLarge?.copyWith(
@@ -2705,42 +2974,116 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 height: 1.45,
               ),
             ),
-          ],
-              ],
-            ),
+    ];
+  }
+}
+
+enum _ParkingSettingsSection {
+  cloudOffline,
+  alerts,
+  vehicleMap,
+  appearance,
+  contactsPrivacy,
+  aboutEcosystem,
+}
+
+class _ParkingSearchEntry {
+  const _ParkingSearchEntry({
+    required this.title,
+    required this.description,
+    required this.sectionTitle,
+    required this.icon,
+    required this.keywords,
+    required this.section,
+  });
+
+  final String title;
+  final String description;
+  final String sectionTitle;
+  final IconData icon;
+  final String keywords;
+  final _ParkingSettingsSection section;
+}
+
+class _ParkingSettingsHubTile extends StatelessWidget {
+  const _ParkingSettingsHubTile({
+    super.key,
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        leading: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: iconBg,
+            borderRadius: BorderRadius.circular(12),
           ),
-        ],
+          child: Icon(icon, color: iconColor),
+        ),
+        title: Text(
+          title,
+          style: Theme.of(context)
+              .textTheme
+              .titleSmall
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
       ),
     );
   }
 }
 
-class _SettingsSectionHeader extends StatelessWidget {
-  const _SettingsSectionHeader({required this.icon, required this.title});
+class _ParkingSettingsCategoryPage extends StatelessWidget {
+  const _ParkingSettingsCategoryPage({
+    required this.rev,
+    required this.titleBuilder,
+    required this.childrenBuilder,
+  });
 
-  final IconData icon;
-  final String title;
+  final ValueNotifier<int> rev;
+  final String Function() titleBuilder;
+  final List<Widget> Function(BuildContext context) childrenBuilder;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              title,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: theme.colorScheme.primary,
-              ),
+    return ValueListenableBuilder<int>(
+      valueListenable: rev,
+      builder: (ctx, _, _) {
+        return Scaffold(
+          appBar: AppBar(title: Text(titleBuilder())),
+          body: SafeArea(
+            top: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+              children: childrenBuilder(ctx),
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

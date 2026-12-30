@@ -571,16 +571,19 @@ void main() {
         expect(nativeCalls, contains('cancelParkingAlarm'));
         expect(find.byKey(const ValueKey('active-session-banner')), findsNothing);
 
-        // 4. Open full Settings screen and verify searchable categories
+        // 4. Open full Settings Hub and verify searchable categorized sub-pages
         await tester.tap(find.byTooltip('Abrir ajustes'));
         await tester.pumpAndSettle();
         expect(find.text('Ajustes · Baquía Estacionar'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-search-input')), findsOneWidget);
+        expect(find.byKey(const ValueKey('settings-hub-appearance')), findsOneWidget);
 
         await tester.enterText(
           find.byKey(const ValueKey('settings-search-input')),
           'daltonismo',
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
         final colorblindTitle = find.text('Paleta apta daltonismo (Okabe-Ito)');
         await tester.scrollUntilVisible(
@@ -593,10 +596,14 @@ void main() {
         );
         expect(colorblindTitle, findsOneWidget);
 
+        await tester.pageBack();
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('settings-search-input')),
           'fuentes',
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
         final legalHeading = find.text('Fuentes y atribución legal');
         await tester.scrollUntilVisible(

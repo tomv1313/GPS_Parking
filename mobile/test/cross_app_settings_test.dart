@@ -200,15 +200,33 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Portuguese UI rendered cleanly
+      // Portuguese UI rendered cleanly with all 6 Baquía Hub tiles
       expect(find.text('Ajustes · Baquía Estacionar'), findsOneWidget);
-
-      // Live search for "alarme" finds Test Alarm button & triggers native testParkingAlarm
-      await tester.enterText(
-        find.byKey(const ValueKey('settings-search-input')),
-        'alarme',
+      expect(find.byKey(const ValueKey('settings-hub-cloud')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-hub-alerts')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-hub-vehicle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-hub-appearance')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-hub-contacts')), findsOneWidget);
+      final aboutTile = find.byKey(const ValueKey('settings-hub-about'));
+      await tester.scrollUntilVisible(
+        aboutTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
       );
+      expect(aboutTile, findsOneWidget);
+
+      // Scroll back up to the search bar and search for "alarme"
+      final searchField = find.byKey(const ValueKey('settings-search-input'));
+      await tester.scrollUntilVisible(
+        searchField,
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.enterText(searchField, 'alarme');
       await tester.pumpAndSettle();
+      await tester.tap(find.byType(ListTile).first);
+      await tester.pumpAndSettle();
+
       final testBtn = find.byKey(const ValueKey('settings-test-alarm-btn'));
       await tester.scrollUntilVisible(
         testBtn,
@@ -223,11 +241,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, contains('testParkingAlarm'));
 
-      // Live search for "147" finds offline CABA useful contacts panel
+      // Return to Hub and search for "147" -> finds offline CABA contacts result
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('settings-search-input')),
         '147',
       );
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsWidgets);
+      await tester.tap(find.byType(ListTile).first);
       await tester.pumpAndSettle();
       expect(find.textContaining('147'), findsWidgets);
     });
