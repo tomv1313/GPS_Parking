@@ -11,16 +11,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 /**
- * Native Android AlarmManager + Notification scheduler for "Estacioné acá"
- * parking reminders. Fires reliably even with the screen off or the app closed.
+ * Native Android AlarmManager + Notification + Vibration + TTS scheduler for
+ * "Estacioné acá" parking reminders. Fires reliably even with the screen off
+ * or the app closed.
  *
  * Google Play compliant:
  * - Uses exact alarms only when granted (graceful fallback to setAndAllowWhileIdle).
@@ -40,6 +51,15 @@ object ParkingAlarmScheduler {
     private const val KEY_ONGOING_BODY = "ongoingBody"
     private const val KEY_SOUND = "soundEnabled"
     private const val KEY_HAPTIC = "hapticEnabled"
+    private const val KEY_ALARM_TONE = "alarmTone"
+    private const val KEY_VIB_PATTERN = "vibrationPattern"
+    private const val KEY_VIB_ONLY = "vibrationOnly"
+    private const val KEY_TTS_ENABLED = "ttsEnabled"
+    private const val KEY_TTS_TEXT = "ttsText"
+    private const val KEY_TTS_LOCALE = "ttsLocale"
+    private const val KEY_MARK_LEFT_LABEL = "markLeftLabel"
+    private const val KEY_OPEN_MAP_LABEL = "openMapLabel"
+    private const val KEY_OPEN_BLINKAY_LABEL = "openBlinkayLabel"
     private const val KEY_IS_METERED = "isMetered"
     private const val KEY_BLINKAY_ADDR = "blinkayAddress"
     private const val KEY_SHOW_ONGOING = "showOngoing"
@@ -59,6 +79,7 @@ object ParkingAlarmScheduler {
 
     const val NOTIFICATION_ID_ALARM = 9101
     const val NOTIFICATION_ID_ONGOING = 9102
+    const val NOTIFICATION_ID_TEST = 9103
 
     private const val BLINKAY_PACKAGE = "com.integrapark.iparkmerel"
     private const val BLINKAY_WEB_URL = "https://webapp.blinkay.app/"
@@ -75,6 +96,15 @@ object ParkingAlarmScheduler {
         val isMetered: Boolean,
         val blinkayAddress: String,
         val showOngoing: Boolean,
+        val alarmTone: String = "default",
+        val vibrationPattern: String = "rapidPulses",
+        val vibrationOnly: Boolean = false,
+        val ttsEnabled: Boolean = false,
+        val ttsText: String = "",
+        val ttsLocale: String = "es-AR",
+        val markLeftLabel: String = "Ya salí",
+        val openMapLabel: String = "Abrir mapa",
+        val openBlinkayLabel: String = "Abrir Blinkay",
     )
 
     data class ScheduleResult(
@@ -180,6 +210,89 @@ object ParkingAlarmScheduler {
         }
     }
 
+    private fun vibrationTimingsFor(pattern: String): LongArray? {
+        return when (pattern) {
+            "off" -> null
+            "gentle" -> longArrayOf(0L, 180L, 140L, 180L)
+            "intense" -> longArrayOf(0L, 420L, 150L, 420L, 150L, 520L)
+            else -> longArrayOf(0L, 160L, 110L, 160L, 110L, 220L) // rapidPulses
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerVibration(context: Context, pattern: String) {
+        val timings = vibrationTimingsFor(pattern) ?: return
+        runCatching {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(timings, -1)
+            }
+        }
+    }
+
+    private fun playToneSample(alarmTone: String) {
+        runCatching {
+            val (toneType, durationMs) = when (alarmTone) {
+                "chime" -> ToneGenerator.TONE_PROP_ACK to 280
+                "bell" -> ToneGenerator.TONE_PROP_BEEP2 to 360
+                "urgent" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 520
+                else -> ToneGenerator.TONE_PROP_BEEP to 300
+            }
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            tg.startTone(toneType, durationMs)
+            Handler(Looper.getMainLooper()).postDelayed(
+                { runCatching { tg.release() } },
+                (durationMs + 220).toLong(),
+            )
+        }
+    }
+
+    private fun speakAnnouncement(context: Context, text: String, localeTag: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val appCtx = context.applicationContext
+        var ttsRef: TextToSpeech? = null
+        val utteranceId = "baquia_parking_tts_${System.currentTimeMillis()}"
+        ttsRef = TextToSpeech(appCtx) { status ->
+            val engine = ttsRef ?: return@TextToSpeech
+            if (status != TextToSpeech.SUCCESS) {
+                runCatching { engine.shutdown() }
+                return@TextToSpeech
+            }
+            runCatching {
+                val locale = Locale.forLanguageTag(localeTag.ifBlank { "es-AR" })
+                val res = engine.setLanguage(locale)
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.getDefault())
+                }
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        runCatching { engine.shutdown() }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        runCatching { engine.shutdown() }
+                    }
+                })
+                engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            }.onFailure {
+                runCatching { engine.shutdown() }
+            }
+        }
+    }
+
     fun scheduleAlarm(context: Context, payload: AlarmPayload): ScheduleResult {
         ensureNotificationChannels(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -193,6 +306,15 @@ object ParkingAlarmScheduler {
             .putString(KEY_ONGOING_BODY, payload.ongoingBody)
             .putBoolean(KEY_SOUND, payload.soundEnabled)
             .putBoolean(KEY_HAPTIC, payload.hapticEnabled)
+            .putString(KEY_ALARM_TONE, payload.alarmTone)
+            .putString(KEY_VIB_PATTERN, payload.vibrationPattern)
+            .putBoolean(KEY_VIB_ONLY, payload.vibrationOnly)
+            .putBoolean(KEY_TTS_ENABLED, payload.ttsEnabled)
+            .putString(KEY_TTS_TEXT, payload.ttsText)
+            .putString(KEY_TTS_LOCALE, payload.ttsLocale)
+            .putString(KEY_MARK_LEFT_LABEL, payload.markLeftLabel)
+            .putString(KEY_OPEN_MAP_LABEL, payload.openMapLabel)
+            .putString(KEY_OPEN_BLINKAY_LABEL, payload.openBlinkayLabel)
             .putBoolean(KEY_IS_METERED, payload.isMetered)
             .putString(KEY_BLINKAY_ADDR, payload.blinkayAddress)
             .putBoolean(KEY_SHOW_ONGOING, payload.showOngoing)
@@ -240,6 +362,52 @@ object ParkingAlarmScheduler {
         )
     }
 
+    @SuppressLint("MissingPermission")
+    fun triggerTestAlarm(
+        context: Context,
+        title: String,
+        body: String,
+        soundEnabled: Boolean,
+        hapticEnabled: Boolean,
+        alarmTone: String,
+        vibrationPattern: String,
+        vibrationOnly: Boolean,
+        ttsEnabled: Boolean,
+        ttsText: String,
+        ttsLocale: String,
+    ): Boolean {
+        ensureNotificationChannels(context)
+        val effectiveSound = soundEnabled && !vibrationOnly
+        val effectiveVib = hapticEnabled && vibrationPattern != "off"
+
+        if (effectiveVib) {
+            triggerVibration(context, vibrationPattern)
+        }
+        if (effectiveSound) {
+            playToneSample(alarmTone)
+        }
+        if (ttsEnabled && !vibrationOnly && ttsText.isNotBlank()) {
+            speakAnnouncement(context, ttsText, ttsLocale)
+        }
+
+        if (hasNotificationPermission(context)) {
+            val channelId = selectAlertChannelId(effectiveSound, effectiveVib)
+            val openAppPi = buildOpenAppPendingIntent(context)
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(openAppPi)
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_TEST, builder.build())
+        }
+        return true
+    }
+
     fun cancelAlarm(context: Context, markDismissedSessionId: String? = null) {
         cancelAlarmManagerOnly(context)
         val nm = NotificationManagerCompat.from(context)
@@ -282,6 +450,15 @@ object ParkingAlarmScheduler {
             ongoingBody = prefs.getString(KEY_ONGOING_BODY, "") ?: "",
             soundEnabled = prefs.getBoolean(KEY_SOUND, true),
             hapticEnabled = prefs.getBoolean(KEY_HAPTIC, true),
+            alarmTone = prefs.getString(KEY_ALARM_TONE, "default") ?: "default",
+            vibrationPattern = prefs.getString(KEY_VIB_PATTERN, "rapidPulses") ?: "rapidPulses",
+            vibrationOnly = prefs.getBoolean(KEY_VIB_ONLY, false),
+            ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, false),
+            ttsText = prefs.getString(KEY_TTS_TEXT, "") ?: "",
+            ttsLocale = prefs.getString(KEY_TTS_LOCALE, "es-AR") ?: "es-AR",
+            markLeftLabel = prefs.getString(KEY_MARK_LEFT_LABEL, "Ya salí") ?: "Ya salí",
+            openMapLabel = prefs.getString(KEY_OPEN_MAP_LABEL, "Abrir mapa") ?: "Abrir mapa",
+            openBlinkayLabel = prefs.getString(KEY_OPEN_BLINKAY_LABEL, "Abrir Blinkay") ?: "Abrir Blinkay",
             isMetered = prefs.getBoolean(KEY_IS_METERED, false),
             blinkayAddress = prefs.getString(KEY_BLINKAY_ADDR, "") ?: "",
             showOngoing = prefs.getBoolean(KEY_SHOW_ONGOING, true),
@@ -304,9 +481,23 @@ object ParkingAlarmScheduler {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_FIRED, true).apply()
 
+        val effectiveSound = payload.soundEnabled && !payload.vibrationOnly
+        val effectiveVib = payload.hapticEnabled && payload.vibrationPattern != "off"
+
+        if (effectiveVib) {
+            triggerVibration(context, payload.vibrationPattern)
+        }
+        if (effectiveSound && payload.alarmTone != "default") {
+            playToneSample(payload.alarmTone)
+        }
+        if (payload.ttsEnabled && !payload.vibrationOnly) {
+            val speech = payload.ttsText.ifBlank { "${payload.title}. ${payload.body}" }
+            speakAnnouncement(context, speech, payload.ttsLocale)
+        }
+
         if (!hasNotificationPermission(context)) return
 
-        val channelId = selectAlertChannelId(payload.soundEnabled, payload.hapticEnabled)
+        val channelId = selectAlertChannelId(effectiveSound, effectiveVib)
         val openAppPi = buildOpenAppPendingIntent(context)
         val markLeftPi = buildMarkLeftPendingIntent(context, payload.sessionId)
 
@@ -320,17 +511,17 @@ object ParkingAlarmScheduler {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(openAppPi)
-            .addAction(0, "Ya salí", markLeftPi)
+            .addAction(0, payload.markLeftLabel, markLeftPi)
 
         if (payload.isMetered) {
             val blinkayPi = buildOpenBlinkayPendingIntent(context)
-            builder.addAction(0, "Abrir Blinkay", blinkayPi)
+            builder.addAction(0, payload.openBlinkayLabel, blinkayPi)
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             var defaults = 0
-            if (payload.soundEnabled) defaults = defaults or Notification.DEFAULT_SOUND
-            if (payload.hapticEnabled) defaults = defaults or Notification.DEFAULT_VIBRATE
+            if (effectiveSound) defaults = defaults or Notification.DEFAULT_SOUND
+            if (effectiveVib) defaults = defaults or Notification.DEFAULT_VIBRATE
             builder.setDefaults(defaults)
         }
 
@@ -354,8 +545,8 @@ object ParkingAlarmScheduler {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPi)
-            .addAction(0, "Abrir mapa", openAppPi)
-            .addAction(0, "Ya salí", markLeftPi)
+            .addAction(0, payload.openMapLabel, openAppPi)
+            .addAction(0, payload.markLeftLabel, markLeftPi)
 
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ONGOING, builder.build())
     }

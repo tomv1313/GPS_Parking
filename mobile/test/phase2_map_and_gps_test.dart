@@ -535,6 +535,8 @@ void main() {
 
   group('ParkingHomeScreen interactive Phase 2 controls', () {
     testWidgets('toggles layers, switches light/dark theme, centers GPS, and shows selected vereda card', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       SharedPreferences.setMockInitialValues({});
 
       bool? observedDarkMode;
@@ -760,7 +762,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Ver leyenda y opciones'));
       await tester.pumpAndSettle();
-      expect(find.text('Referencias del mapa'), findsOneWidget);
+      expect(find.text('Leyenda y capas CABA'), findsOneWidget);
       expect(find.text('Resaltar elemento seleccionado'), findsOneWidget);
 
       // Selection border colors, linear vereda filter fallback without id, and empty-alt single-segment guard
@@ -848,6 +850,8 @@ void main() {
     });
 
     testWidgets('hiding a selected layer clears selection/popup, chips show inline swatches, and GPS button clears Android nav bar', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       SharedPreferences.setMockInitialValues({});
 
       SelectedFeature? observedSelected;

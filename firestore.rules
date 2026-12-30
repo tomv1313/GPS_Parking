@@ -36,6 +36,11 @@ rules_version = '2';
 //   vote: string (required, in ['confirm','gone']),
 //   createdAt: timestamp (required, immutable, == request.time on create),
 //   updatedAt: timestamp (required, == request.time on create/update)
+// - Collection userPreferences (ID: "{uid}") ->
+//   ownerId: string (required, immutable, == auth.uid, 1..128),
+//   preferencesJson: string (required, 2..16384 chars),
+//   version: int (required, 1..10),
+//   updatedAt: timestamp (required, == request.time on create/update)
 //
 // Access Matrix (all collections require verified Google Sign-In: auth != null && email_verified == true):
 // - parkingSessions:
@@ -57,6 +62,11 @@ rules_version = '2';
 //   create: verified user (voteId == reportId + '_' + uid, ownerId == uid, isPublic == true, parent report exists, isPublic, and owner != uid to prevent self-voting);
 //   update: owner only (voteId == reportId + '_' + uid, parent report exists and owner != uid, mutable only: vote, updatedAt);
 //   delete: owner only
+// - userPreferences:
+//   get: owner only (userId == uid); list: denied;
+//   create: owner only (ownerId == uid, valid JSON string 2..16384 chars, version 1..10, updatedAt == request.time);
+//   update: owner only (ownerId immutable, mutable only: preferencesJson, version, updatedAt == request.time);
+//   delete: owner only (userId == uid)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -179,6 +189,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserPreferences(data) {
+      return hasRequiredFields(['ownerId', 'preferencesJson', 'version', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'preferencesJson', 'version', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.preferencesJson is string && data.preferencesJson.size() >= 2 && data.preferencesJson.size() <= 16384
+        && data.version is int && data.version >= 1 && data.version <= 10
+        && data.updatedAt is timestamp;
+    }
+
     match /parkingSessions/{sessionId} {
       allow get: if isOwner(resource.data.ownerId);
       allow list: if isOwner(resource.data.ownerId)
@@ -271,6 +290,21 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.ownerId != request.auth.uid
         && isValidSignReportVote(request.resource.data);
       allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /userPreferences/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidUserPreferences(request.resource.data)
+        && request.resource.data.ownerId == userId
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidUserPreferences(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['preferencesJson', 'version', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(userId);
     }
 
     match /{document=**} {

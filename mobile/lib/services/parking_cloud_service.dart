@@ -1648,11 +1648,108 @@ class ParkingCloudService {
     }
   }
 
+  /// Saves sanitized user preferences JSON into Firestore `userPreferences/{uid}`
+  /// (owner-only, strictly validated by `firestore.rules`).
+  Future<void> savePreferencesBackupToCloud(String preferencesJson) async {
+    final trimmed = preferencesJson.trim();
+    if (trimmed.length < 2 || trimmed.length > 16384) {
+      throw const ParkingCloudException(
+        'INVALID_PREFS',
+        'El tamaño del backup de configuración no es válido.',
+      );
+    }
+    final authSession = await requireValidSession();
+    final writes = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'update': <String, dynamic>{
+          'name': '$firestoreDocumentPrefix/userPreferences/${authSession.uid}',
+          'fields': <String, dynamic>{
+            'ownerId': _fsString(authSession.uid),
+            'preferencesJson': _fsString(trimmed),
+            'version': _fsInt(1),
+          },
+        },
+        'updateTransforms': [
+          <String, dynamic>{
+            'fieldPath': 'updatedAt',
+            'setToServerValue': 'REQUEST_TIME',
+          },
+        ],
+      },
+    ];
+
+    final resp = await _authedRequest(
+      (s) => _client.post(
+        Uri.parse('$firestoreRestBase:commit'),
+        headers: _firestoreHeaders(s.idToken),
+        body: jsonEncode(<String, dynamic>{'writes': writes}),
+      ),
+    );
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw ParkingCloudException(
+        'FIRESTORE_ERROR',
+        'No se pudo guardar el backup en la nube (HTTP ${resp.statusCode}).',
+        statusCode: resp.statusCode,
+      );
+    }
+  }
+
+  /// Loads the user's cloud preferences backup from `userPreferences/{uid}` (or null if none exists).
+  Future<CloudPreferencesBackup?> loadPreferencesBackupFromCloud() async {
+    final authSession = await requireValidSession();
+    final resp = await _authedRequest(
+      (s) => _client.get(
+        Uri.parse(
+          '$firestoreRestBase/userPreferences/${Uri.encodeComponent(authSession.uid)}',
+        ),
+        headers: _firestoreHeaders(s.idToken),
+      ),
+    );
+
+    if (resp.statusCode == 404) return null;
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw ParkingCloudException(
+        'FIRESTORE_ERROR',
+        'No se pudo leer el backup en la nube (HTTP ${resp.statusCode}).',
+        statusCode: resp.statusCode,
+      );
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(resp.body);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! Map<String, dynamic>) return null;
+    final fields = decoded['fields'];
+    if (fields is! Map<String, dynamic>) return null;
+    final json = _readFsString(fields['preferencesJson']);
+    if (json.isEmpty) return null;
+    return CloudPreferencesBackup(
+      preferencesJson: json,
+      version: _readFsInt(fields['version'], fallback: 1),
+      updatedAtMs: _fsTimestampMs(fields['updatedAt']),
+    );
+  }
+
   void dispose() {
     if (_ownsClient) {
       _client.close();
     }
   }
+}
+
+class CloudPreferencesBackup {
+  const CloudPreferencesBackup({
+    required this.preferencesJson,
+    required this.version,
+    required this.updatedAtMs,
+  });
+
+  final String preferencesJson;
+  final int version;
+  final int updatedAtMs;
 }
 
 // -----------------------------------------------------------------------------

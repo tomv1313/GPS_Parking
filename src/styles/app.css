@@ -22,6 +22,16 @@
   --glass: rgba(15, 23, 42, 0.92);
 }
 
+.dark[data-amoled='true'] {
+  --bg: #000000;
+  --fg: #f8fafc;
+  --card: #000000;
+  --card-muted: #0b0b0c;
+  --muted: #94a3b8;
+  --border: #262626;
+  --glass: rgba(0, 0, 0, 0.94);
+}
+
 * {
   box-sizing: border-box;
 }

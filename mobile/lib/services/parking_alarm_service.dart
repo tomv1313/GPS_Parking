@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
+import '../core/i18n/parking_strings.dart';
 import '../core/street_links.dart';
+import '../data/preferences_repository.dart';
 import '../domain/parking_rules.dart';
 
 enum BlinkayLaunchResult {
@@ -148,7 +150,13 @@ class ParkingAlarmService {
     required bool hapticEnabled,
     required int nowMs,
     bool showOngoing = true,
+    AppLang lang = AppLang.es,
+    AlarmTone alarmTone = AlarmTone.defaultTone,
+    VibrationPattern vibrationPattern = VibrationPattern.rapidPulses,
+    bool vibrationOnly = false,
+    bool ttsEnabled = false,
   }) async {
+    final tr = ParkingStrings(lang);
     final target = computeSessionAlarmTarget(session, nowMs: nowMs);
     final isMetered = session.rule == RuleCode.meteredSimple ||
         session.rule == RuleCode.meteredProgressive;
@@ -161,40 +169,105 @@ class ParkingAlarmService {
     final String title;
     final String body;
     final int triggerAtMs;
+    final noteSuffix = session.note.isNotEmpty ? ' · ${session.note}' : '';
 
     if (target != null) {
       triggerAtMs = target.triggerAtMs;
       final leadLabel = fmtDuration(
         math.max(1, ((target.eventAtMs - triggerAtMs) / 60000).round()),
       );
+      final eventTime = fmtArtHM(target.eventAtMs);
       if (target.isRuleChange) {
         title = isMetered
-            ? '🔔 En $leadLabel arranca Blinkay'
-            : '🔔 En $leadLabel pasa a PROHIBIDO';
-        body =
-            '$locationLabel · Cambio de regla a las ${fmtArtHM(target.eventAtMs)} ART${session.note.isNotEmpty ? ' · ${session.note}' : ''}.';
+            ? switch (lang) {
+                AppLang.es => '🔔 En $leadLabel arranca Blinkay',
+                AppLang.en => '🔔 Blinkay starts in $leadLabel',
+                AppLang.pt => '🔔 Blinkay começa em $leadLabel',
+              }
+            : switch (lang) {
+                AppLang.es => '🔔 En $leadLabel pasa a PROHIBIDO',
+                AppLang.en => '🔔 Changes to NO PARKING in $leadLabel',
+                AppLang.pt => '🔔 Passa a PROIBIDO em $leadLabel',
+              };
+        body = switch (lang) {
+          AppLang.es =>
+            '$locationLabel · Cambio de regla a las $eventTime ART$noteSuffix.',
+          AppLang.en =>
+            '$locationLabel · Rule changes at $eventTime ART$noteSuffix.',
+          AppLang.pt =>
+            '$locationLabel · Regra muda às $eventTime ART$noteSuffix.',
+        };
       } else {
         title = isMetered
-            ? '🔔 Tu estadía Blinkay vence en $leadLabel'
-            : '🔔 Tu estadía finaliza en $leadLabel';
-        body =
-            '$locationLabel · Fin estimado ${fmtArtHM(target.eventAtMs)} ART${session.note.isNotEmpty ? ' · ${session.note}' : ''}.';
+            ? switch (lang) {
+                AppLang.es => '🔔 Tu estadía Blinkay vence en $leadLabel',
+                AppLang.en => '🔔 Your Blinkay stay ends in $leadLabel',
+                AppLang.pt => '🔔 Seu período Blinkay vence em $leadLabel',
+              }
+            : switch (lang) {
+                AppLang.es => '🔔 Tu estadía finaliza en $leadLabel',
+                AppLang.en => '🔔 Your stay ends in $leadLabel',
+                AppLang.pt => '🔔 Sua permanência termina em $leadLabel',
+              };
+        body = switch (lang) {
+          AppLang.es =>
+            '$locationLabel · Fin estimado $eventTime ART$noteSuffix.',
+          AppLang.en =>
+            '$locationLabel · Estimated end $eventTime ART$noteSuffix.',
+          AppLang.pt =>
+            '$locationLabel · Fim estimado $eventTime ART$noteSuffix.',
+        };
       }
     } else {
       triggerAtMs = 0;
-      title = 'Recordatorio de estacionamiento';
+      title = switch (lang) {
+        AppLang.es => 'Recordatorio de estacionamiento',
+        AppLang.en => 'Parking reminder',
+        AppLang.pt => 'Lembrete de estacionamento',
+      };
       body = locationLabel;
     }
 
-    final ongoingTitle = '🚗 Auto estacionado · $locationLabel';
+    final ongoingTitle = switch (lang) {
+      AppLang.es => '🚗 Auto estacionado · $locationLabel',
+      AppLang.en => '🚗 Parked car · $locationLabel',
+      AppLang.pt => '🚗 Carro estacionado · $locationLabel',
+    };
     final ongoingParts = <String>[
-      'Desde ${fmtArtHM(session.parkedAtMs)}',
+      switch (lang) {
+        AppLang.es => 'Desde ${fmtArtHM(session.parkedAtMs)}',
+        AppLang.en => 'Since ${fmtArtHM(session.parkedAtMs)}',
+        AppLang.pt => 'Desde ${fmtArtHM(session.parkedAtMs)}',
+      },
       if (target != null)
         target.isRuleChange
-            ? 'Aviso ${fmtArtHM(target.triggerAtMs)} (cambio ${fmtArtHM(target.eventAtMs)})'
-            : 'Aviso ${fmtArtHM(target.triggerAtMs)} (fin ${fmtArtHM(target.eventAtMs)})',
+            ? switch (lang) {
+                AppLang.es =>
+                  'Aviso ${fmtArtHM(target.triggerAtMs)} (cambio ${fmtArtHM(target.eventAtMs)})',
+                AppLang.en =>
+                  'Alert ${fmtArtHM(target.triggerAtMs)} (change ${fmtArtHM(target.eventAtMs)})',
+                AppLang.pt =>
+                  'Aviso ${fmtArtHM(target.triggerAtMs)} (mudança ${fmtArtHM(target.eventAtMs)})',
+              }
+            : switch (lang) {
+                AppLang.es =>
+                  'Aviso ${fmtArtHM(target.triggerAtMs)} (fin ${fmtArtHM(target.eventAtMs)})',
+                AppLang.en =>
+                  'Alert ${fmtArtHM(target.triggerAtMs)} (end ${fmtArtHM(target.eventAtMs)})',
+                AppLang.pt =>
+                  'Aviso ${fmtArtHM(target.triggerAtMs)} (fim ${fmtArtHM(target.eventAtMs)})',
+              },
       if (session.note.isNotEmpty) session.note,
     ];
+
+    final ttsText = '$title. $body'.replaceAll('🔔', '').trim();
+    final markLeftLabel = tr.s('iLeftBtn');
+    final openMapLabel = switch (lang) {
+      AppLang.es => 'Abrir mapa',
+      AppLang.en => 'Open map',
+      AppLang.pt => 'Abrir mapa',
+    };
+    final openBlinkayLabel = tr.s('openBlinkay');
 
     try {
       final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
@@ -208,6 +281,15 @@ class ParkingAlarmService {
           'ongoingBody': ongoingParts.join(' · '),
           'soundEnabled': soundEnabled,
           'hapticEnabled': hapticEnabled,
+          'alarmTone': alarmTone.value,
+          'vibrationPattern': vibrationPattern.value,
+          'vibrationOnly': vibrationOnly,
+          'ttsEnabled': ttsEnabled,
+          'ttsText': ttsText,
+          'ttsLocale': lang.bcp47,
+          'markLeftLabel': markLeftLabel,
+          'openMapLabel': openMapLabel,
+          'openBlinkayLabel': openBlinkayLabel,
           'isMetered': isMetered,
           'blinkayAddress': session.blinkayAddress,
           'showOngoing': showOngoing,
@@ -250,6 +332,40 @@ class ParkingAlarmService {
         eventAtMs: target?.eventAtMs,
         eventIsRuleChange: target?.isRuleChange ?? false,
       );
+    }
+  }
+
+  Future<bool> testAlarm({
+    required AppLang lang,
+    required bool soundEnabled,
+    required bool hapticEnabled,
+    required AlarmTone alarmTone,
+    required VibrationPattern vibrationPattern,
+    required bool vibrationOnly,
+    required bool ttsEnabled,
+  }) async {
+    final tr = ParkingStrings(lang);
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'testParkingAlarm',
+            <String, Object?>{
+              'title': tr.s('testAlarmNotifTitle'),
+              'body': tr.s('testAlarmNotifBody'),
+              'soundEnabled': soundEnabled,
+              'hapticEnabled': hapticEnabled,
+              'alarmTone': alarmTone.value,
+              'vibrationPattern': vibrationPattern.value,
+              'vibrationOnly': vibrationOnly,
+              'ttsEnabled': ttsEnabled,
+              'ttsText': tr.s('testAlarmVoiceText'),
+              'ttsLocale': lang.bcp47,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 
@@ -310,6 +426,22 @@ class ParkingAlarmService {
       return await _methodChannel.invokeMethod<bool>(
             'openExternalUrl',
             <String, Object?>{'url': trimmed},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> dialPhoneNumber(String number) async {
+    final trimmed = number.trim();
+    if (trimmed.isEmpty) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'dialPhoneNumber',
+            <String, Object?>{'number': trimmed},
           ) ??
           false;
     } on MissingPluginException {

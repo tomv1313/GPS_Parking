@@ -25,6 +25,7 @@ const String selectedPointSourceId = 'selected-point';
 const String userGpsSourceId = 'user-gps';
 const String searchAnchorSourceId = 'search-anchor';
 const String nearbyRadiusSourceId = 'nearby-radius';
+const String residentMibaSourceId = 'resident-miba-radius';
 
 /// Bounding box around CABA + Gran Buenos Aires margin matching web `maxBounds`.
 const GeoBox cabaMaxBounds = GeoBox(
@@ -1798,6 +1799,28 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         'line-width': 2.0,
         'line-dasharray': [4, 3],
         'line-opacity': 0.85,
+      },
+    },
+
+    // 12b. Resident MiBA 300 m free metered parking reference ring
+    {
+      'id': 'resident-miba-fill',
+      'type': 'fill',
+      'source': residentMibaSourceId,
+      'paint': {
+        'fill-color': '#10b981',
+        'fill-opacity': 0.11,
+      },
+    },
+    {
+      'id': 'resident-miba-line',
+      'type': 'line',
+      'source': residentMibaSourceId,
+      'paint': {
+        'line-color': '#059669',
+        'line-width': 2.4,
+        'line-dasharray': [5, 3],
+        'line-opacity': 0.9,
       },
     },
 

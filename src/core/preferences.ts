@@ -1,8 +1,13 @@
 /**
- * Local preference persistence (theme, stay duration, reminder lead minutes, nearby radius filter,
- * accessibility, visible layer chips, offline mode, and last CABA map viewport).
+ * Local preference & search-history persistence (theme/AMOLED, language, UI scale,
+ * accessibility, back-exit behavior, visible & ordered layer chips, alert profiles,
+ * tone/vibration/TTS, vehicle profile & Resident MiBA 300m anchor, coordinate format,
+ * map orientation, offline mode, and last CABA map viewport).
+ *
+ * Kept at 100% JSON parity with `mobile/lib/data/preferences_repository.dart`.
  */
 import { ALL_LAYER_CHIP_KEYS, type LayerChipKey } from '../types/parking.ts';
+import type { AppLanguagePreference, CoordinateFormat } from './i18n.ts';
 
 export interface MapViewport {
   lng: number;
@@ -12,21 +17,59 @@ export interface MapViewport {
 
 export type UiScale = 'normal' | 'large' | 'xlarge';
 export type NearbyAnchorMode = 'auto' | 'gps' | 'search' | 'center';
+export type ThemeModePref = 'system' | 'light' | 'dark';
+export type BackExitBehavior = 'doubleTap' | 'confirmDialog' | 'instant';
+export type AlertProfile = 'soft' | 'medium' | 'intense';
+export type AlarmTone = 'default' | 'chime' | 'bell' | 'urgent';
+export type VibrationPattern = 'off' | 'gentle' | 'rapidPulses' | 'intense';
+export type VehicleProfile = 'car' | 'moto' | 'utility';
+export type MapOrientation = 'northUp' | 'headingUp';
+
+export interface SearchHistoryItem {
+  label: string;
+  sub?: string;
+  lat: number;
+  lng: number;
+  savedAtMs: number;
+}
 
 export interface StoredPreferences {
+  // Appearance & language
   darkMode?: boolean;
+  themeMode?: ThemeModePref;
+  amoledBlack?: boolean;
+  language?: AppLanguagePreference;
+  backExitBehavior?: BackExitBehavior;
+  // Parking stay & reminders
   stayHours?: number;
   remEnabled?: boolean;
   remLeadMin?: number;
+  alertProfile?: AlertProfile;
+  alarmTone?: AlarmTone;
+  vibrationPattern?: VibrationPattern;
+  vibrationOnly?: boolean;
+  ttsAlerts?: boolean;
+  confirmFinishSession?: boolean;
   mapView?: MapViewport;
   // Nearby distance filter (adapted from Baquía Radar)
   nearbyEnabled?: boolean;
   nearbyRadiusMeters?: number;
   nearbyAnchor?: NearbyAnchorMode;
-  // Layer chip customization
+  // Vehicle profile & Resident MiBA 300 m home anchor
+  vehicleProfile?: VehicleProfile;
+  residentMibaEnabled?: boolean;
+  residentMibaLat?: number;
+  residentMibaLng?: number;
+  residentMibaLabel?: string;
+  // Map presentation & search history
+  coordinateFormat?: CoordinateFormat;
+  mapOrientation?: MapOrientation;
+  saveSearchHistory?: boolean;
+  // Layer chip customization (visibility + custom order)
   visibleLayerChips?: LayerChipKey[];
+  layerChipOrder?: LayerChipKey[];
   layerChipsVersion?: number;
-  // Accessibility & alerts (adapted from Baquía Radar)
+  // Accessibility & alerts (adapted from Baquía Radar / Alarm)
   uiScale?: UiScale;
   highContrast?: boolean;
   colorblindFriendly?: boolean;
@@ -39,6 +82,8 @@ export interface StoredPreferences {
 }
 
 const PREFS_KEY = 'baquia_prefs_v1';
+const SEARCH_HISTORY_KEY = 'baquia_search_history_v1';
+const MAX_SEARCH_HISTORY = 12;
 const CURRENT_CHIPS_VERSION = 3;
 const V2_NEW_CHIPS: LayerChipKey[] = ['entornos', 'zonasRestringidas', 'extrasUrbanos'];
 const V3_NEW_CHIPS: LayerChipKey[] = [
@@ -52,15 +97,79 @@ const V3_NEW_CHIPS: LayerChipKey[] = [
   'arboladoRiesgo',
   'estadiosAcarreo',
 ];
+
 const VALID_CHIP_SET = new Set<LayerChipKey>(ALL_LAYER_CHIP_KEYS);
 const VALID_SCALES = new Set<UiScale>(['normal', 'large', 'xlarge']);
 const VALID_ANCHORS = new Set<NearbyAnchorMode>(['auto', 'gps', 'search', 'center']);
+const VALID_THEME_MODES = new Set<ThemeModePref>(['system', 'light', 'dark']);
+const VALID_LANGUAGES = new Set<AppLanguagePreference>(['system', 'es', 'en', 'pt']);
+const VALID_BACK_EXITS = new Set<BackExitBehavior>(['doubleTap', 'confirmDialog', 'instant']);
+const VALID_ALERT_PROFILES = new Set<AlertProfile>(['soft', 'medium', 'intense']);
+const VALID_ALARM_TONES = new Set<AlarmTone>(['default', 'chime', 'bell', 'urgent']);
+const VALID_VIBRATION_PATTERNS = new Set<VibrationPattern>(['off', 'gentle', 'rapidPulses', 'intense']);
+const VALID_VEHICLE_PROFILES = new Set<VehicleProfile>(['car', 'moto', 'utility']);
+const VALID_COORD_FORMATS = new Set<CoordinateFormat>(['decimal', 'dms']);
+const VALID_MAP_ORIENTATIONS = new Set<MapOrientation>(['northUp', 'headingUp']);
 
 export const DEFAULT_CABA_VIEW: MapViewport = {
   lng: -58.4027,
   lat: -34.5917,
   zoom: 15,
 };
+
+export function alertProfilePreset(profile: AlertProfile): Pick<
+  StoredPreferences,
+  | 'alertProfile'
+  | 'alarmTone'
+  | 'vibrationPattern'
+  | 'vibrationOnly'
+  | 'soundAlerts'
+  | 'hapticAlerts'
+  | 'ttsAlerts'
+> {
+  if (profile === 'soft') {
+    return {
+      alertProfile: 'soft',
+      alarmTone: 'chime',
+      vibrationPattern: 'gentle',
+      vibrationOnly: false,
+      soundAlerts: true,
+      hapticAlerts: true,
+      ttsAlerts: false,
+    };
+  }
+  if (profile === 'intense') {
+    return {
+      alertProfile: 'intense',
+      alarmTone: 'urgent',
+      vibrationPattern: 'intense',
+      vibrationOnly: false,
+      soundAlerts: true,
+      hapticAlerts: true,
+      ttsAlerts: true,
+    };
+  }
+  return {
+    alertProfile: 'medium',
+    alarmTone: 'default',
+    vibrationPattern: 'rapidPulses',
+    vibrationOnly: false,
+    soundAlerts: true,
+    hapticAlerts: true,
+    ttsAlerts: false,
+  };
+}
+
+function isInsideCaba(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -34.72 &&
+    lat <= -34.51 &&
+    lng >= -58.55 &&
+    lng <= -58.32
+  );
+}
 
 function clampViewport(v: unknown): MapViewport | undefined {
   if (!v || typeof v !== 'object') return undefined;
@@ -69,7 +178,7 @@ function clampViewport(v: unknown): MapViewport | undefined {
   const lat = Number(obj.lat);
   const zoom = Number(obj.zoom);
   if (!Number.isFinite(lng) || !Number.isFinite(lat) || !Number.isFinite(zoom)) return undefined;
-  if (lat < -34.72 || lat > -34.51 || lng < -58.55 || lng > -58.32) return undefined;
+  if (!isInsideCaba(lat, lng)) return undefined;
   return {
     lng: Number(lng.toFixed(5)),
     lat: Number(lat.toFixed(5)),
@@ -82,6 +191,20 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   const p = raw as Record<string, unknown>;
   const out: StoredPreferences = {};
   if (typeof p.darkMode === 'boolean') out.darkMode = p.darkMode;
+  if (typeof p.themeMode === 'string' && VALID_THEME_MODES.has(p.themeMode as ThemeModePref)) {
+    out.themeMode = p.themeMode as ThemeModePref;
+  }
+  if (typeof p.amoledBlack === 'boolean') out.amoledBlack = p.amoledBlack;
+  if (typeof p.language === 'string' && VALID_LANGUAGES.has(p.language as AppLanguagePreference)) {
+    out.language = p.language as AppLanguagePreference;
+  }
+  if (
+    typeof p.backExitBehavior === 'string' &&
+    VALID_BACK_EXITS.has(p.backExitBehavior as BackExitBehavior)
+  ) {
+    out.backExitBehavior = p.backExitBehavior as BackExitBehavior;
+  }
+
   if (typeof p.stayHours === 'number' && Number.isFinite(p.stayHours) && p.stayHours >= 1 && p.stayHours <= 24) {
     out.stayHours = Math.round(p.stayHours);
   }
@@ -89,6 +212,22 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   if (typeof p.remLeadMin === 'number' && Number.isFinite(p.remLeadMin) && p.remLeadMin >= 5 && p.remLeadMin <= 720) {
     out.remLeadMin = Math.round(p.remLeadMin);
   }
+  if (typeof p.alertProfile === 'string' && VALID_ALERT_PROFILES.has(p.alertProfile as AlertProfile)) {
+    out.alertProfile = p.alertProfile as AlertProfile;
+  }
+  if (typeof p.alarmTone === 'string' && VALID_ALARM_TONES.has(p.alarmTone as AlarmTone)) {
+    out.alarmTone = p.alarmTone as AlarmTone;
+  }
+  if (
+    typeof p.vibrationPattern === 'string' &&
+    VALID_VIBRATION_PATTERNS.has(p.vibrationPattern as VibrationPattern)
+  ) {
+    out.vibrationPattern = p.vibrationPattern as VibrationPattern;
+  }
+  if (typeof p.vibrationOnly === 'boolean') out.vibrationOnly = p.vibrationOnly;
+  if (typeof p.ttsAlerts === 'boolean') out.ttsAlerts = p.ttsAlerts;
+  if (typeof p.confirmFinishSession === 'boolean') out.confirmFinishSession = p.confirmFinishSession;
+
   const mv = clampViewport(p.mapView);
   if (mv) out.mapView = mv;
 
@@ -100,34 +239,68 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
     out.nearbyAnchor = p.nearbyAnchor as NearbyAnchorMode;
   }
 
+  if (
+    typeof p.vehicleProfile === 'string' &&
+    VALID_VEHICLE_PROFILES.has(p.vehicleProfile as VehicleProfile)
+  ) {
+    out.vehicleProfile = p.vehicleProfile as VehicleProfile;
+  }
+  if (typeof p.residentMibaEnabled === 'boolean') out.residentMibaEnabled = p.residentMibaEnabled;
+  if (typeof p.residentMibaLat === 'number' && typeof p.residentMibaLng === 'number') {
+    if (isInsideCaba(p.residentMibaLat, p.residentMibaLng)) {
+      out.residentMibaLat = Number(p.residentMibaLat.toFixed(5));
+      out.residentMibaLng = Number(p.residentMibaLng.toFixed(5));
+      if (typeof p.residentMibaLabel === 'string' && p.residentMibaLabel.trim().length > 0) {
+        out.residentMibaLabel = p.residentMibaLabel.trim().slice(0, 120);
+      }
+    }
+  }
+
+  if (
+    typeof p.coordinateFormat === 'string' &&
+    VALID_COORD_FORMATS.has(p.coordinateFormat as CoordinateFormat)
+  ) {
+    out.coordinateFormat = p.coordinateFormat as CoordinateFormat;
+  }
+  if (
+    typeof p.mapOrientation === 'string' &&
+    VALID_MAP_ORIENTATIONS.has(p.mapOrientation as MapOrientation)
+  ) {
+    out.mapOrientation = p.mapOrientation as MapOrientation;
+  }
+  if (typeof p.saveSearchHistory === 'boolean') out.saveSearchHistory = p.saveSearchHistory;
+
   const savedVer = typeof p.layerChipsVersion === 'number' ? p.layerChipsVersion : 1;
   if (Array.isArray(p.visibleLayerChips)) {
     const seen = new Set<LayerChipKey>();
-    const chips: LayerChipKey[] = [];
     for (const item of p.visibleLayerChips) {
-      if (typeof item === 'string' && VALID_CHIP_SET.has(item as LayerChipKey) && !seen.has(item as LayerChipKey)) {
+      if (typeof item === 'string' && VALID_CHIP_SET.has(item as LayerChipKey)) {
         seen.add(item as LayerChipKey);
-        chips.push(item as LayerChipKey);
       }
     }
     if (savedVer < 2) {
-      for (const added of V2_NEW_CHIPS) {
-        if (!seen.has(added)) {
-          seen.add(added);
-          chips.push(added);
-        }
-      }
+      for (const added of V2_NEW_CHIPS) seen.add(added);
     }
     if (savedVer < 3) {
-      for (const added of V3_NEW_CHIPS) {
-        if (!seen.has(added)) {
-          seen.add(added);
-          chips.push(added);
-        }
-      }
+      for (const added of V3_NEW_CHIPS) seen.add(added);
     }
     out.visibleLayerChips = ALL_LAYER_CHIP_KEYS.filter((k) => seen.has(k));
     out.layerChipsVersion = CURRENT_CHIPS_VERSION;
+  }
+
+  if (Array.isArray(p.layerChipOrder)) {
+    const seen = new Set<LayerChipKey>();
+    const ordered: LayerChipKey[] = [];
+    for (const item of p.layerChipOrder) {
+      if (typeof item === 'string' && VALID_CHIP_SET.has(item as LayerChipKey) && !seen.has(item as LayerChipKey)) {
+        seen.add(item as LayerChipKey);
+        ordered.push(item as LayerChipKey);
+      }
+    }
+    for (const k of ALL_LAYER_CHIP_KEYS) {
+      if (!seen.has(k)) ordered.push(k);
+    }
+    out.layerChipOrder = ordered;
   }
 
   if (typeof p.uiScale === 'string' && VALID_SCALES.has(p.uiScale as UiScale)) {
@@ -155,17 +328,44 @@ export function loadPreferences(): StoredPreferences {
   }
 }
 
-export function savePreferencesPatch(patch: Partial<StoredPreferences>): void {
+export function savePreferencesPatch(
+  patch: Partial<StoredPreferences> & { clearResidentMiba?: boolean },
+): void {
   try {
     const current = loadPreferences();
-    const withVer =
-      patch.visibleLayerChips !== undefined
-        ? { ...patch, layerChipsVersion: CURRENT_CHIPS_VERSION }
-        : patch;
-    const merged: StoredPreferences = sanitizePreferences({ ...current, ...withVer });
+    const { clearResidentMiba, ...restPatch } = patch;
+    const base: Record<string, unknown> = { ...current, ...restPatch };
+    if (clearResidentMiba) {
+      delete base.residentMibaLat;
+      delete base.residentMibaLng;
+      delete base.residentMibaLabel;
+      base.residentMibaEnabled = false;
+    }
+    if (patch.visibleLayerChips !== undefined) {
+      base.layerChipsVersion = CURRENT_CHIPS_VERSION;
+    }
+    const merged: StoredPreferences = sanitizePreferences(base);
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(merged));
   } catch {
     // ignore storage quota or private mode failures
+  }
+}
+
+export function replaceAllPreferences(prefs: StoredPreferences): StoredPreferences {
+  const sanitized = sanitizePreferences(prefs);
+  try {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify(sanitized));
+  } catch {
+    // ignore
+  }
+  return sanitized;
+}
+
+export function clearAllPreferences(): void {
+  try {
+    window.localStorage.removeItem(PREFS_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -194,4 +394,67 @@ export function parseImportedPreferencesJson(text: string): StoredPreferences {
     throw new Error('El archivo no contiene preferencias válidas de Baquía Estacionar.');
   }
   return sanitized;
+}
+
+export function loadSearchHistory(): SearchHistoryItem[] {
+  try {
+    const raw = window.localStorage.getItem(SEARCH_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const items: SearchHistoryItem[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 120) : '';
+      const lat = Number(obj.lat);
+      const lng = Number(obj.lng);
+      const savedAtMs = Number(obj.savedAtMs) || Date.now();
+      if (!label || !isInsideCaba(lat, lng)) continue;
+      items.push({
+        label,
+        sub: typeof obj.sub === 'string' && obj.sub.trim() ? obj.sub.trim().slice(0, 120) : undefined,
+        lat: Number(lat.toFixed(5)),
+        lng: Number(lng.toFixed(5)),
+        savedAtMs,
+      });
+      if (items.length >= MAX_SEARCH_HISTORY) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export function addSearchHistoryEntry(entry: Omit<SearchHistoryItem, 'savedAtMs'>): SearchHistoryItem[] {
+  if (!entry.label.trim() || !isInsideCaba(entry.lat, entry.lng)) {
+    return loadSearchHistory();
+  }
+  const cleanLabel = entry.label.trim().slice(0, 120);
+  const key = cleanLabel.toLowerCase();
+  const prev = loadSearchHistory().filter((item) => item.label.toLowerCase() !== key);
+  const next: SearchHistoryItem[] = [
+    {
+      label: cleanLabel,
+      sub: entry.sub?.trim() ? entry.sub.trim().slice(0, 120) : undefined,
+      lat: Number(entry.lat.toFixed(5)),
+      lng: Number(entry.lng.toFixed(5)),
+      savedAtMs: Date.now(),
+    },
+    ...prev,
+  ].slice(0, MAX_SEARCH_HISTORY);
+  try {
+    window.localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function clearSearchHistory(): void {
+  try {
+    window.localStorage.removeItem(SEARCH_HISTORY_KEY);
+  } catch {
+    // ignore
+  }
 }

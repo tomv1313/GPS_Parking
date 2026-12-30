@@ -1,0 +1,235 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gps_parking/core/i18n/parking_strings.dart';
+import 'package:gps_parking/data/preferences_repository.dart';
+import 'package:gps_parking/domain/parking_rules.dart';
+import 'package:gps_parking/presentation/widgets/parking_settings_sheet.dart';
+import 'package:gps_parking/services/official_clock_service.dart';
+import 'package:gps_parking/services/parking_alarm_service.dart';
+import 'package:gps_parking/services/parking_cloud_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('Cross-App 15 Settings — Preferences & Search History', () {
+    test('PreferencesRepository round-trips all 15 settings and deduplicates layerChipOrder', () async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = await PreferencesRepository.open();
+
+      final saved = await repo.savePatch(
+        const StoredPreferences(
+          themeMode: ThemeModePref.dark,
+          amoledBlack: true,
+          language: AppLanguagePreference.pt,
+          backExitBehavior: BackExitBehavior.confirmDialog,
+          uiScale: UiScale.xlarge,
+          highContrast: true,
+          alertProfile: AlertProfile.intense,
+          alarmTone: AlarmTone.urgent,
+          vibrationPattern: VibrationPattern.intense,
+          vibrationOnly: false,
+          ttsAlerts: true,
+          confirmFinishSession: false,
+          vehicleProfile: VehicleProfile.moto,
+          residentMibaEnabled: true,
+          residentMibaLat: -34.5917,
+          residentMibaLng: -58.4027,
+          residentMibaLabel: 'Recoleta',
+          coordinateFormat: CoordinateFormat.dms,
+          mapOrientation: MapOrientation.headingUp,
+          saveSearchHistory: true,
+          layerChipOrder: [LayerChipKey.cajones, LayerChipKey.veredas],
+        ),
+      );
+
+      final loaded = repo.load();
+      expect(loaded.themeMode, ThemeModePref.dark);
+      expect(loaded.amoledBlack, isTrue);
+      expect(loaded.language, AppLanguagePreference.pt);
+      expect(loaded.backExitBehavior, BackExitBehavior.confirmDialog);
+      expect(loaded.uiScale, UiScale.xlarge);
+      expect(loaded.highContrast, isTrue);
+      expect(loaded.alertProfile, AlertProfile.intense);
+      expect(loaded.alarmTone, AlarmTone.urgent);
+      expect(loaded.vibrationPattern, VibrationPattern.intense);
+      expect(loaded.ttsAlerts, isTrue);
+      expect(loaded.confirmFinishSession, isFalse);
+      expect(loaded.vehicleProfile, VehicleProfile.moto);
+      expect(loaded.residentMibaEnabled, isTrue);
+      expect(loaded.residentMibaLabel, 'Recoleta');
+      expect(loaded.coordinateFormat, CoordinateFormat.dms);
+      expect(loaded.mapOrientation, MapOrientation.headingUp);
+      expect(loaded.layerChipOrder?.first, LayerChipKey.cajones);
+      expect(loaded.layerChipOrder?.length, LayerChipKey.values.length);
+      expect(saved.layerChipOrder?.length, isNotNull);
+
+      // JSON export / import preserves all settings
+      final jsonText = exportPreferencesJson(loaded);
+      final parsed = parseImportedPreferencesJson(jsonText);
+      expect(parsed.language, AppLanguagePreference.pt);
+      expect(parsed.amoledBlack, isTrue);
+      expect(parsed.vehicleProfile, VehicleProfile.moto);
+      expect(parsed.coordinateFormat, CoordinateFormat.dms);
+      expect(parsed.mapOrientation, MapOrientation.headingUp);
+    });
+
+    test('PreferencesRepository search history caps at 12 deduplicated CABA entries and clears cleanly', () async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = await PreferencesRepository.open();
+
+      for (var i = 0; i < 15; i++) {
+        await repo.addSearchHistoryEntry(
+          label: 'Calle $i',
+          lat: -34.59 - (i * 0.001),
+          lng: -58.40,
+        );
+      }
+      final list = repo.loadSearchHistory();
+      expect(list.length, 12);
+      expect(list.first.label, 'Calle 14');
+
+      // Re-adding an existing item promotes it to top without duplicating
+      await repo.addSearchHistoryEntry(
+        label: 'Calle 5',
+        lat: -34.595,
+        lng: -58.40,
+      );
+      final promoted = repo.loadSearchHistory();
+      expect(promoted.length, 12);
+      expect(promoted.first.label, 'Calle 5');
+
+      await repo.clearSearchHistory();
+      expect(repo.loadSearchHistory(), isEmpty);
+    });
+
+    test('ParkingCloudService saves and restores userPreferences/{uid} backup over Firestore REST', () async {
+      String? savedBody;
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path.endsWith(':commit')) {
+          savedBody = req.body;
+          return http.Response(jsonEncode({'writeResults': []}), 200);
+        }
+        if (req.method == 'GET' && req.url.path.contains('/userPreferences/u-123')) {
+          return http.Response(
+            jsonEncode({
+              'fields': {
+                'ownerId': {'stringValue': 'u-123'},
+                'preferencesJson': {'stringValue': '{"language":"en","amoledBlack":true}'},
+                'version': {'integerValue': '1'},
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final futureExp = DateTime.now().millisecondsSinceEpoch + 3600000;
+      SharedPreferences.setMockInitialValues({
+        ParkingCloudService.authSessionStorageKey: jsonEncode({
+          'uid': 'u-123',
+          'email': 'driver@example.com',
+          'displayName': 'Driver',
+          'idToken': 'valid-token',
+          'refreshToken': 'refresh-tok',
+          'expiresAtMs': futureExp,
+        }),
+      });
+      final svc = ParkingCloudService(
+        baseUrl: 'https://gps-parking.example.com',
+        httpClient: client,
+      );
+      await svc.loadSession();
+
+      await svc.savePreferencesBackupToCloud('{"language":"en","amoledBlack":true}');
+      expect(savedBody, contains('preferencesJson'));
+      expect(savedBody, contains('u-123'));
+
+      final restored = await svc.loadPreferencesBackupFromCloud();
+      expect(restored?.preferencesJson, '{"language":"en","amoledBlack":true}');
+      expect(restored?.version, 1);
+    });
+  });
+
+  group('Cross-App 15 Settings — ParkingSettingsScreen UI & i18n', () {
+    const stubClock = ClockStatus(
+      source: ClockSource.device,
+      syncedAtMonotonicMs: 0,
+      syncedEpochMs: 0,
+      skewMs: 0,
+      hasSignificantSkew: false,
+    );
+    const channel = MethodChannel('ar.com.hqsolutions.estacionar/native');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    testWidgets('supports live accent-insensitive search, PT-BR UI, Test Alarm, and offline CABA contacts', (tester) async {
+      final calls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return true;
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParkingSettingsScreen(
+            darkMode: true,
+            lang: AppLang.pt,
+            prefs: const StoredPreferences(
+              language: AppLanguagePreference.pt,
+              amoledBlack: true,
+            ),
+            hasGps: true,
+            hasSearchAnchor: false,
+            clockStatus: stubClock,
+            alarmService: ParkingAlarmService(),
+            onApplyPatch: (_) {},
+            onImportAll: (_) {},
+            onResetDefaults: () async {},
+            onSyncClock: () async => stubClock,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Portuguese UI rendered cleanly
+      expect(find.text('Ajustes · Baquía Estacionar'), findsOneWidget);
+
+      // Live search for "alarme" finds Test Alarm button & triggers native testParkingAlarm
+      await tester.enterText(
+        find.byKey(const ValueKey('settings-search-input')),
+        'alarme',
+      );
+      await tester.pumpAndSettle();
+      final testBtn = find.byKey(const ValueKey('settings-test-alarm-btn'));
+      await tester.scrollUntilVisible(
+        testBtn,
+        300,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(testBtn, findsOneWidget);
+      await tester.tap(testBtn);
+      await tester.pumpAndSettle();
+      expect(calls, contains('testParkingAlarm'));
+
+      // Live search for "147" finds offline CABA useful contacts panel
+      await tester.enterText(
+        find.byKey(const ValueKey('settings-search-input')),
+        '147',
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('147'), findsWidgets);
+    });
+  });
+}

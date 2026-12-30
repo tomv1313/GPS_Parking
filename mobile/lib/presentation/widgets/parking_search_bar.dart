@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
+import '../../data/preferences_repository.dart';
 import '../../domain/models/parking_models.dart';
 import '../../services/geocode_service.dart';
 
 /// Top CABA search bar with instant local `barrios_index.json` autocomplete,
-/// bounded Nominatim address submit, and removable destination anchor chip.
+/// persisted recent searches history, bounded Nominatim address submit, and
+/// removable destination anchor chip (fully localized in ES / EN / PT).
 class ParkingSearchBar extends StatefulWidget {
   const ParkingSearchBar({
     super.key,
@@ -17,6 +20,10 @@ class ParkingSearchBar extends StatefulWidget {
     this.searchAnchor,
     this.onClearAnchor,
     this.onTapAnchor,
+    this.searchHistory = const [],
+    this.onSelectHistory,
+    this.onClearHistory,
+    this.lang = AppLang.es,
   });
 
   final List<BarrioIndexItem> barrios;
@@ -28,6 +35,10 @@ class ParkingSearchBar extends StatefulWidget {
   final ParkingSearchAnchor? searchAnchor;
   final VoidCallback? onClearAnchor;
   final VoidCallback? onTapAnchor;
+  final List<SearchHistoryItem> searchHistory;
+  final ValueChanged<SearchHistoryItem>? onSelectHistory;
+  final VoidCallback? onClearHistory;
+  final AppLang lang;
 
   @override
   State<ParkingSearchBar> createState() => _ParkingSearchBarState();
@@ -74,6 +85,13 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
     widget.onSelectBarrio(barrio);
   }
 
+  void _pickHistory(SearchHistoryItem item) {
+    _controller.text = item.label;
+    _focusNode.unfocus();
+    setState(() => _showSuggestions = false);
+    widget.onSelectHistory?.call(item);
+  }
+
   void _clearInput() {
     _controller.clear();
     setState(() {});
@@ -83,12 +101,22 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(widget.lang);
     final query = _controller.text.trim();
     final suggestions = _showSuggestions
         ? filterBarrios(widget.barrios, query, limit: 6)
         : const <BarrioIndexItem>[];
     final showAddressRow =
         _showSuggestions && query.length >= 3 && !widget.searching;
+
+    final filteredHistory = _showSuggestions && widget.searchHistory.isNotEmpty
+        ? (query.isEmpty
+            ? widget.searchHistory.take(5).toList(growable: false)
+            : widget.searchHistory
+                .where((h) => h.label.toLowerCase().contains(query.toLowerCase()))
+                .take(3)
+                .toList(growable: false))
+        : const <SearchHistoryItem>[];
 
     final surfaceColor =
         widget.darkMode ? const Color(0xF00F172A) : const Color(0xF7FFFFFF);
@@ -128,8 +156,8 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                       isDense: true,
                       border: InputBorder.none,
                       hintText: widget.offlineMode
-                          ? 'Buscar barrio CABA (offline)...'
-                          : 'Calle, altura o barrio CABA...',
+                          ? tr.s('searchHintOffline')
+                          : tr.s('searchHintOnline'),
                       hintStyle: theme.textTheme.bodyMedium?.copyWith(
                         fontSize: 13,
                         color: theme.colorScheme.onSurfaceVariant,
@@ -152,14 +180,14 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                     widget.searchAnchor != null)
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 17),
-                    tooltip: 'Limpiar búsqueda',
+                    tooltip: tr.s('clearSearchTooltip'),
                     visualDensity: VisualDensity.compact,
                     onPressed: _clearInput,
                   )
                 else
                   IconButton(
                     icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                    tooltip: 'Buscar dirección o barrio',
+                    tooltip: tr.s('submitSearchTooltip'),
                     visualDensity: VisualDensity.compact,
                     onPressed: _submitCurrent,
                   ),
@@ -223,7 +251,10 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
               ),
             ),
           ),
-        if (_showSuggestions && (suggestions.isNotEmpty || showAddressRow))
+        if (_showSuggestions &&
+            (filteredHistory.isNotEmpty ||
+                suggestions.isNotEmpty ||
+                showAddressRow))
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Material(
@@ -234,7 +265,7 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                 side: BorderSide(color: borderColor),
               ),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
+                constraints: const BoxConstraints(maxHeight: 270),
                 child: ListView(
                   shrinkWrap: true,
                   padding: const EdgeInsets.symmetric(vertical: 4),
@@ -251,21 +282,89 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                           color: const Color(0xFFF97316),
                         ),
                         title: Text(
-                          'Buscar "$query" en CABA',
+                          tr.s('searchInCaba', {'query': query}),
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         subtitle: Text(
                           widget.offlineMode
-                              ? 'Usará caché local si existe (sin conexión)'
-                              : 'Dirección / esquina vía OpenStreetMap',
+                              ? tr.s('searchOfflineCacheNote')
+                              : tr.s('searchOnlineOsmNote'),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                         onTap: _submitCurrent,
                       ),
+                    if (filteredHistory.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 4, 8, 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                tr.s('recentSearches'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            if (widget.onClearHistory != null)
+                              TextButton(
+                                onPressed: widget.onClearHistory,
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 0,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  tr.s('clearHistory'),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      for (final h in filteredHistory)
+                        ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          leading: Icon(
+                            Icons.history_rounded,
+                            size: 17,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          title: Text(
+                            h.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: h.sub != null && h.sub!.isNotEmpty
+                              ? Text(
+                                  h.sub!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                )
+                              : null,
+                          onTap: () => _pickHistory(h),
+                        ),
+                      if (suggestions.isNotEmpty) const Divider(height: 6),
+                    ],
                     for (final b in suggestions)
                       ListTile(
                         dense: true,
@@ -282,7 +381,16 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                           ),
                         ),
                         subtitle: Text(
-                          'Comuna ${b.comuna} · ${b.veredas} cuadras${b.medido > 0 ? ' · ${b.medido} medidas' : ''}',
+                          b.medido > 0
+                              ? tr.s('barrioSubtitleMetered', {
+                                  'comuna': b.comuna,
+                                  'blocks': b.veredas,
+                                  'metered': b.medido,
+                                })
+                              : tr.s('barrioSubtitleSimple', {
+                                  'comuna': b.comuna,
+                                  'blocks': b.veredas,
+                                }),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

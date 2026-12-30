@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../services/parking_cloud_service.dart';
 
 /// Bottom sheet for optional Google Account 1-tap browser login
 /// (`baquiaparking://auth?code=...`), manual 6-character code fallback,
-/// cloud session/community sync controls, and sign-out.
+/// cloud session/community sync controls, and sign-out — localized in ES/EN/PT.
 class AccountCloudSheet extends StatefulWidget {
   const AccountCloudSheet({
     super.key,
@@ -17,6 +18,7 @@ class AccountCloudSheet extends StatefulWidget {
     required this.onSignOut,
     this.reasonMessage,
     this.onOpenPrivacyPolicy,
+    this.lang = AppLang.es,
   });
 
   final ParkingAuthSession? session;
@@ -28,6 +30,7 @@ class AccountCloudSheet extends StatefulWidget {
   final Future<void> Function() onRefreshCommunity;
   final Future<void> Function() onSignOut;
   final VoidCallback? onOpenPrivacyPolicy;
+  final AppLang lang;
 
   @override
   State<AccountCloudSheet> createState() => _AccountCloudSheetState();
@@ -61,11 +64,11 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
     }
   }
 
-  Future<void> _handleManualSubmit() async {
+  Future<void> _handleManualSubmit(ParkingStrings tr) async {
     if (_busy) return;
     final raw = _codeController.text.trim();
     if (raw.isEmpty) {
-      setState(() => _errorText = 'Pegá el código de 6 caracteres de la web.');
+      setState(() => _errorText = tr.s('pasteCodeError'));
       return;
     }
     setState(() {
@@ -88,6 +91,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(widget.lang);
     final session = widget.session;
 
     return SafeArea(
@@ -128,16 +132,16 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                       children: [
                         Text(
                           session != null
-                              ? 'Cuenta Google conectada'
-                              : 'Cuenta Google y Nube (opcional)',
+                              ? tr.s('accountConnectedTitle')
+                              : tr.s('accountOptionalTitle'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         Text(
                           session != null
-                              ? 'Sincronización con Baquía Estacionar (gps-parking-db)'
-                              : 'El mapa offline y tus alarmas locales funcionan sin iniciar sesión',
+                              ? tr.s('accountConnectedSub')
+                              : tr.s('accountOptionalSub'),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -147,6 +151,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
+                    tooltip: tr.s('close'),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -174,10 +179,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
               const SizedBox(height: 12),
               if (session == null) ...[
                 Text(
-                  'Conectá tu cuenta de Google en 1 toque para:\n'
-                  '• Ver y votar reportes de carteles de la Comunidad\n'
-                  '• Publicar avisos de señales nuevas en la calle\n'
-                  '• Sincronizar dónde estacionaste entre Web y Android',
+                  tr.s('accountBenefitsBullets'),
                   style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
                 ),
                 const SizedBox(height: 14),
@@ -198,8 +200,8 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                       : const Icon(Icons.login_rounded, size: 18),
                   label: Text(
                     widget.offlineMode
-                        ? 'Desactivá Modo sin conexión para ingresar'
-                        : 'Iniciar sesión con Google (1-tap)',
+                        ? tr.s('disableOfflineToSignIn')
+                        : tr.s('googleSignIn1Tap'),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -209,8 +211,8 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                       setState(() => _showManualCode = !_showManualCode),
                   child: Text(
                     _showManualCode
-                        ? 'Ocultar ingreso manual de código'
-                        : '¿No volvió solo? Ingresar código de 6 caracteres',
+                        ? tr.s('hideManualCode')
+                        : tr.s('enterManualCodePrompt'),
                   ),
                 ),
                 if (_showManualCode) ...[
@@ -225,21 +227,22 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                           textCapitalization: TextCapitalization.characters,
                           maxLength: 6,
                           decoration: InputDecoration(
-                            labelText: 'Código de respaldo (6 caracteres)',
+                            labelText: tr.s('backupCodeLabel'),
                             hintText: 'EJ: 4K9M2X',
                             border: const OutlineInputBorder(),
                             isDense: true,
                             counterText: '',
                             errorText: _errorText,
                           ),
-                          onSubmitted: (_) => _handleManualSubmit(),
+                          onSubmitted: (_) => _handleManualSubmit(tr),
                         ),
                       ),
                       const SizedBox(width: 8),
                       FilledButton.tonal(
                         key: const ValueKey('manual-auth-code-submit'),
-                        onPressed: _busy ? null : _handleManualSubmit,
-                        child: const Text('Vincular'),
+                        onPressed:
+                            _busy ? null : () => _handleManualSubmit(tr),
+                        child: Text(tr.s('linkBtn')),
                       ),
                     ],
                   ),
@@ -273,8 +276,10 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                     ),
                     subtitle: Text(
                       session.email != null && session.email!.isNotEmpty
-                          ? '${session.email!} · Alias público: ${session.safePublicAuthorName}'
-                          : 'Alias público: ${session.safePublicAuthorName}',
+                          ? '${session.email!} · ${tr.s('publicAliasLabel', {'alias': session.safePublicAuthorName})}'
+                          : tr.s('publicAliasLabel', {
+                              'alias': session.safePublicAuthorName,
+                            }),
                       style: theme.textTheme.labelSmall,
                     ),
                   ),
@@ -297,7 +302,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                               }
                             },
                       icon: const Icon(Icons.sync_rounded, size: 16),
-                      label: const Text('Sincronizar mi auto'),
+                      label: Text(tr.s('syncMyCarBtn')),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('cloud-refresh-community-btn'),
@@ -312,7 +317,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                               }
                             },
                       icon: const Icon(Icons.people_alt_outlined, size: 16),
-                      label: const Text('Actualizar Comunidad'),
+                      label: Text(tr.s('refreshCommunityBtn')),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('cloud-sign-out-btn'),
@@ -333,7 +338,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                         foregroundColor: theme.colorScheme.error,
                       ),
                       icon: const Icon(Icons.logout_rounded, size: 16),
-                      label: const Text('Cerrar sesión'),
+                      label: Text(tr.s('signOut')),
                     ),
                   ],
                 ),
@@ -350,7 +355,7 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                     ),
                     icon: const Icon(Icons.privacy_tip_outlined, size: 15),
-                    label: const Text('Política de Privacidad (/privacy)'),
+                    label: Text(tr.s('privacyPolicyBtn')),
                   ),
                 ),
               ],

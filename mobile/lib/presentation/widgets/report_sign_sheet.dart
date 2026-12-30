@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/models/parking_models.dart';
 import '../../services/parking_cloud_service.dart';
 
@@ -46,15 +47,20 @@ class ReportSignSubmission {
 }
 
 /// Bottom sheet to create a community SignReport mirroring Web `ReportModal.tsx`.
+/// Fully localized in ES / EN / PT.
 class ReportSignSheet extends StatefulWidget {
   const ReportSignSheet({
     super.key,
     required this.draft,
     required this.onSubmit,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
   });
 
   final ReportSignDraft draft;
   final Future<String?> Function(ReportSignSubmission submission) onSubmit;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
 
   @override
   State<ReportSignSheet> createState() => _ReportSignSheetState();
@@ -92,30 +98,15 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
     super.dispose();
   }
 
-  static String _scheduleLabel(SignReportSchedule s) {
-    switch (s) {
-      case SignReportSchedule.always24h:
-        return '24 horas';
-      case SignReportSchedule.weekdays7to21:
-        return 'Hábiles 7–21 h';
-      case SignReportSchedule.metered:
-        return 'Medido (8–20 / Sáb 8–13)';
-      case SignReportSchedule.other:
-        return 'Otro horario';
-    }
-  }
-
-  Future<void> _handleSubmit() async {
+  Future<void> _handleSubmit(ParkingStrings tr) async {
     if (_submitting) return;
     final street = _streetCtrl.text.trim();
     if (street.isEmpty) {
-      setState(() => _errorText = 'Indicá al menos el nombre de la calle.');
+      setState(() => _errorText = tr.s('reportStreetRequired'));
       return;
     }
     if (!isWithinCabaFirestoreBounds(widget.draft.lat, widget.draft.lng)) {
-      setState(
-        () => _errorText = 'El punto elegido está fuera del límite de CABA.',
-      );
+      setState(() => _errorText = tr.s('reportOutsideCaba'));
       return;
     }
 
@@ -152,6 +143,12 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(widget.lang);
+    final coords = formatCoordinates(
+      widget.draft.lat,
+      widget.draft.lng,
+      format: widget.coordinateFormat,
+    );
     return SafeArea(
       top: false,
       child: Padding(
@@ -184,13 +181,13 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Reportar cartel o novedad',
+                          tr.s('reportSheetTitle'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         Text(
-                          'Visible para toda la comunidad · ${widget.draft.lat.toStringAsFixed(5)}, ${widget.draft.lng.toStringAsFixed(5)}',
+                          tr.s('reportSheetSub', {'coords': coords}),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -200,6 +197,7 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
+                    tooltip: tr.s('close'),
                     onPressed: _submitting
                         ? null
                         : () => Navigator.of(context).pop(false),
@@ -211,16 +209,19 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                 key: const ValueKey('report-category-field'),
                 initialValue: _category,
                 isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Tipo de señal / novedad',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: tr.s('reportCategoryLabel'),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
                 items: [
                   for (final cat in SignReportCategory.values)
                     DropdownMenuItem(
                       value: cat,
-                      child: Text(cat.label, overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        localizeReportCategory(cat, widget.lang),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onChanged: _submitting
@@ -238,10 +239,10 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                       key: const ValueKey('report-street-field'),
                       controller: _streetCtrl,
                       maxLength: 120,
-                      decoration: const InputDecoration(
-                        labelText: 'Calle *',
+                      decoration: InputDecoration(
+                        labelText: tr.s('reportStreetLabel'),
                         hintText: 'Ej: Agüero',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                         counterText: '',
                       ),
@@ -254,10 +255,10 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                       controller: _alturaCtrl,
                       maxLength: 40,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Altura',
+                      decoration: InputDecoration(
+                        labelText: tr.s('reportAlturaLabel'),
                         hintText: '1600',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                         counterText: '',
                       ),
@@ -272,15 +273,24 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _lado,
                       isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Mano / Vereda',
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        labelText: tr.s('reportSideLabel'),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                       ),
-                      items: const [
-                        DropdownMenuItem(value: '', child: Text('Sin especificar')),
-                        DropdownMenuItem(value: 'I', child: Text('Izquierda')),
-                        DropdownMenuItem(value: 'D', child: Text('Derecha')),
+                      items: [
+                        DropdownMenuItem(
+                          value: '',
+                          child: Text(tr.s('sideUnspecified')),
+                        ),
+                        DropdownMenuItem(
+                          value: 'I',
+                          child: Text(tr.s('sideLeft')),
+                        ),
+                        DropdownMenuItem(
+                          value: 'D',
+                          child: Text(tr.s('sideRight')),
+                        ),
                       ],
                       onChanged: _submitting
                           ? null
@@ -292,10 +302,10 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                     child: TextField(
                       controller: _barrioCtrl,
                       maxLength: 60,
-                      decoration: const InputDecoration(
-                        labelText: 'Barrio',
+                      decoration: InputDecoration(
+                        labelText: tr.s('reportNeighborhoodLabel'),
                         hintText: 'Palermo',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                         counterText: '',
                       ),
@@ -307,16 +317,16 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
               DropdownButtonFormField<SignReportSchedule>(
                 initialValue: _schedule,
                 isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Horario',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: tr.s('reportScheduleLabel'),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
                 items: [
                   for (final s in SignReportSchedule.values)
                     DropdownMenuItem(
                       value: s,
-                      child: Text(_scheduleLabel(s)),
+                      child: Text(localizeReportSchedule(s, widget.lang)),
                     ),
                 ],
                 onChanged: _submitting
@@ -332,10 +342,10 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                 maxLength: 280,
                 maxLines: 3,
                 minLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Detalle breve (opcional)',
-                  hintText: 'Ej: Cartel nuevo en poste a mitad de cuadra, frente al 2542.',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: tr.s('reportDetailLabel'),
+                  hintText: tr.s('reportDetailHint'),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
@@ -357,12 +367,12 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                     onPressed: _submitting
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Cancelar'),
+                    child: Text(tr.s('cancel')),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
                     key: const ValueKey('report-submit-btn'),
-                    onPressed: _submitting ? null : _handleSubmit,
+                    onPressed: _submitting ? null : () => _handleSubmit(tr),
                     icon: _submitting
                         ? const SizedBox(
                             width: 15,
@@ -374,7 +384,9 @@ class _ReportSignSheetState extends State<ReportSignSheet> {
                           )
                         : const Icon(Icons.send_rounded, size: 16),
                     label: Text(
-                      _submitting ? 'Publicando…' : 'Publicar reporte',
+                      _submitting
+                          ? tr.s('publishingReport')
+                          : tr.s('publishReportBtn'),
                     ),
                   ),
                 ],

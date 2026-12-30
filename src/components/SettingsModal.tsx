@@ -1,36 +1,67 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
-  Accessibility,
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  Car,
+  CloudDownload,
+  CloudUpload,
   Compass,
+  Copy,
   Download,
-  HelpCircle,
+  ExternalLink,
+  Home,
   Maximize2,
   Minimize2,
+  Palette,
+  Phone,
   RotateCcw,
+  Search,
+  ShieldCheck,
   Sliders,
+  Trash2,
   Upload,
-  WifiOff,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
   ALL_LAYER_CHIP_KEYS,
-  LAYER_CHIP_LABELS,
   type LayerChipKey,
 } from '../types/parking';
 import {
+  CABA_USEFUL_CONTACTS,
+  formatCoordinates,
+  localizeLayerChipLabel,
+  t,
+  type AppLang,
+  type AppLanguagePreference,
+  type CoordinateFormat,
+} from '../core/i18n';
+import {
+  alertProfilePreset,
   exportPreferencesJson,
   parseImportedPreferencesJson,
+  type AlarmTone,
+  type AlertProfile,
+  type MapOrientation,
   type NearbyAnchorMode,
   type StoredPreferences,
+  type ThemeModePref,
   type UiScale,
+  type VehicleProfile,
+  type VibrationPattern,
 } from '../core/preferences';
 import { LayerSwatch } from './LayerSwatch';
 
 export interface ParkingSettingsState {
+  themeMode: ThemeModePref;
+  amoledBlack: boolean;
+  language: AppLanguagePreference;
   nearbyEnabled: boolean;
   nearbyRadiusMeters: number;
   nearbyAnchor: NearbyAnchorMode;
   visibleLayerChips: LayerChipKey[];
+  layerChipOrder: LayerChipKey[];
   uiScale: UiScale;
   highContrast: boolean;
   colorblindFriendly: boolean;
@@ -38,38 +69,87 @@ export interface ParkingSettingsState {
   reducedMotion: boolean;
   hapticAlerts: boolean;
   soundAlerts: boolean;
+  alertProfile: AlertProfile;
+  alarmTone: AlarmTone;
+  vibrationPattern: VibrationPattern;
+  vibrationOnly: boolean;
+  ttsAlerts: boolean;
+  confirmFinishSession: boolean;
+  stayHours: number;
+  remEnabled: boolean;
+  remLeadMin: number;
+  vehicleProfile: VehicleProfile;
+  residentMibaEnabled: boolean;
+  residentMibaLat?: number;
+  residentMibaLng?: number;
+  residentMibaLabel?: string;
+  coordinateFormat: CoordinateFormat;
+  mapOrientation: MapOrientation;
+  saveSearchHistory: boolean;
   offlineMode: boolean;
 }
 
 interface SettingsModalProps {
   settings: ParkingSettingsState;
+  lang: AppLang;
   hasGps: boolean;
   hasSearchAnchor: boolean;
   isFullscreen: boolean;
-  onChange: (patch: Partial<ParkingSettingsState>) => void;
+  isSignedIn: boolean;
+  searchHistoryCount: number;
+  onChange: (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => void;
   onImportAll: (prefs: StoredPreferences) => void;
+  onResetDefaults: () => void;
   onToggleFullscreen: () => void;
+  onSetResidentMibaHere: () => void;
+  onBackupToCloud: () => Promise<void>;
+  onRestoreFromCloud: () => Promise<void>;
+  onClearSearchHistory: () => void;
+  onTestAlarm: () => void;
   onNotify: (title: string, body: string, tone?: 'info' | 'warn' | 'danger' | 'ok') => void;
   onClose: () => void;
 }
 
-type SettingsTab = 'radius' | 'interface' | 'offline';
-
 const RADIUS_PRESETS = [200, 400, 600, 1000, 1500, 2000];
+const STAY_PRESETS = [1, 2, 3, 4, 6, 8, 12];
+const LEAD_PRESETS = [10, 15, 20, 30, 45, 60];
+
+function normSearch(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 export function SettingsModal({
   settings,
+  lang,
   hasGps,
   hasSearchAnchor,
   isFullscreen,
+  isSignedIn,
+  searchHistoryCount,
   onChange,
   onImportAll,
+  onResetDefaults,
   onToggleFullscreen,
+  onSetResidentMibaHere,
+  onBackupToCloud,
+  onRestoreFromCloud,
+  onClearSearchHistory,
+  onTestAlarm,
   onNotify,
   onClose,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTab>('radius');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const matches = (keywords: string[]) => {
+    const q = normSearch(searchQuery.trim());
+    if (!q) return true;
+    return normSearch(keywords.join(' ')).includes(q);
+  };
 
   const toggleChipVisible = (k: LayerChipKey) => {
     const exists = settings.visibleLayerChips.includes(k);
@@ -77,6 +157,15 @@ export function SettingsModal({
       ? settings.visibleLayerChips.filter((x) => x !== k)
       : ALL_LAYER_CHIP_KEYS.filter((x) => x === k || settings.visibleLayerChips.includes(x));
     onChange({ visibleLayerChips: next });
+  };
+
+  const moveChip = (index: number, delta: number) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= settings.layerChipOrder.length) return;
+    const next = [...settings.layerChipOrder];
+    const [moved] = next.splice(index, 1);
+    next.splice(nextIndex, 0, moved);
+    onChange({ layerChipOrder: next });
   };
 
   const handleExport = () => {
@@ -88,7 +177,7 @@ export function SettingsModal({
     a.download = 'baquia-estacionar-config.json';
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('Configuración exportada', 'Se descargó baquia-estacionar-config.json.', 'ok');
+    onNotify(t(lang, 'exportJsonBtn'), t(lang, 'jsonCopiedToast'), 'ok');
   };
 
   const handleImport = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -97,11 +186,11 @@ export function SettingsModal({
     try {
       const parsed = parseImportedPreferencesJson(await file.text());
       onImportAll(parsed);
-      onNotify('Configuración importada', 'Tus preferencias se aplicaron correctamente.', 'ok');
+      onNotify(t(lang, 'importJsonBtn'), t(lang, 'jsonImportedToast'), 'ok');
     } catch (err) {
       onNotify(
-        'Error al importar',
-        err instanceof Error ? err.message : 'Archivo JSON inválido.',
+        t(lang, 'importJsonBtn'),
+        err instanceof Error ? err.message : 'JSON error',
         'danger',
       );
     } finally {
@@ -109,331 +198,848 @@ export function SettingsModal({
     }
   };
 
-  const fmtRadius = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`);
+  const handleCloudBackup = async () => {
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    try {
+      await onBackupToCloud();
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudRestore = async () => {
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    try {
+      await onRestoreFromCloud();
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const copyContact = (title: string, number: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(number).catch(() => {});
+    }
+    onNotify(title, t(lang, 'copiedToast', { label: title, value: number }), 'ok');
+  };
+
+  const fmtRadius = (m: number) =>
+    m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
+
+  const showAppearance = matches([
+    t(lang, 'settingsCatAppearance'),
+    t(lang, 'languageTitle'),
+    t(lang, 'themeModeTitle'),
+    t(lang, 'amoledBlackTitle'),
+    t(lang, 'uiScaleTitle'),
+    t(lang, 'highContrastTitle'),
+    t(lang, 'colorblindTitle'),
+    t(lang, 'highlightSelectedTitle'),
+    t(lang, 'reducedMotionTitle'),
+    t(lang, 'fullscreenTitle'),
+    t(lang, 'chipsOrderTitle', { visible: settings.visibleLayerChips.length, total: ALL_LAYER_CHIP_KEYS.length }),
+    'idioma language theme dark light amoled contrast scale chips order fullscreen',
+  ]);
+
+  const showAlerts = matches([
+    t(lang, 'settingsCatAlerts'),
+    t(lang, 'remAutoToggle'),
+    t(lang, 'alertProfileTitle'),
+    t(lang, 'alarmToneTitle'),
+    t(lang, 'vibrationPatternTitle'),
+    t(lang, 'vibrationOnlyTitle'),
+    t(lang, 'soundAlertsTitle'),
+    t(lang, 'hapticAlertsTitle'),
+    t(lang, 'ttsAlertsTitle'),
+    t(lang, 'confirmFinishTitle'),
+    t(lang, 'testAlarmBtn'),
+    'alarm reminder blinkay tone vibrate tts voice sound test',
+  ]);
+
+  const showVehicleMap = matches([
+    t(lang, 'settingsCatVehicleMap'),
+    t(lang, 'vehicleProfileTitle'),
+    t(lang, 'residentMibaTitle'),
+    t(lang, 'nearbyTitle'),
+    t(lang, 'coordFormatTitle'),
+    t(lang, 'mapOrientationTitle'),
+    'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading',
+  ]);
+
+  const showCloudOffline = matches([
+    t(lang, 'settingsCatCloudOffline'),
+    t(lang, 'cloudBackupTitle'),
+    t(lang, 'searchHistorySettingTitle'),
+    t(lang, 'offlineModeTitle'),
+    t(lang, 'jsonBackupTitle'),
+    'cloud backup restore history offline json export import reset',
+  ]);
+
+  const showContactsLegal = matches([
+    t(lang, 'settingsCatEmergencyLegal'),
+    t(lang, 'cabaUsefulTitle'),
+    t(lang, 'privacySectionTitle'),
+    t(lang, 'legalSectionTitle'),
+    '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
+  ]);
+
+  const hasAny = showAppearance || showAlerts || showVehicleMap || showCloudOffline || showContactsLegal;
 
   return (
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Ajustes de Baquía Estacionar"
+      aria-label={t(lang, 'settingsTitle')}
       onClick={onClose}
     >
-      <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-card modal-card-wide"
+        style={{ maxHeight: '88vh', overflowY: 'auto' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sliders size={16} color="var(--accent)" />
             <div>
-              <strong style={{ fontSize: 15 }}>Ajustes · Baquía Estacionar</strong>
+              <strong style={{ fontSize: 15 }}>{t(lang, 'settingsTitle')}</strong>
               <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                Guardado localmente en este dispositivo (sin consumo de nube)
+                {t(lang, 'appSubtitleCaba')}
               </div>
             </div>
           </div>
-          <button type="button" className="btn chip" onClick={onClose} aria-label="Cerrar ajustes">
+          <button type="button" className="btn chip" onClick={onClose} aria-label={t(lang, 'close')}>
             <X size={14} />
           </button>
         </div>
 
-        <div className="settings-tabs" role="tablist">
-          {(
-            [
-              ['radius', 'Radio y Mapa'],
-              ['interface', 'Interfaz y Accesib.'],
-              ['offline', 'Offline y Guía'],
-            ] as Array<[SettingsTab, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`settings-tab-btn ${tab === id ? 'active' : ''}`}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Live search across all settings */}
+        <div style={{ position: 'relative', margin: '10px 0 8px' }}>
+          <Search
+            size={14}
+            style={{
+              position: 'absolute',
+              left: 10,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: 'var(--muted)',
+              pointerEvents: 'none',
+            }}
+          />
+          <input
+            type="search"
+            className="input"
+            style={{ width: '100%', paddingLeft: 30 }}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t(lang, 'settingsSearchHint')}
+          />
         </div>
 
-        {tab === 'radius' && (
-          <>
-            <div className="settings-section">
-              <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Compass size={14} color="#0ea5e9" />
-                Mostrar solo dentro de una distancia
-              </strong>
-              <div className="choice-grid cols-2">
-                <button
-                  type="button"
-                  className={`choice-card ${!settings.nearbyEnabled ? 'selected' : ''}`}
-                  aria-pressed={!settings.nearbyEnabled}
-                  onClick={() => onChange({ nearbyEnabled: false })}
-                >
-                  <strong>Todo CABA</strong>
-                  <span>Sin límite de distancia</span>
-                </button>
-                <button
-                  type="button"
-                  className={`choice-card ${settings.nearbyEnabled ? 'selected' : ''}`}
-                  aria-pressed={settings.nearbyEnabled}
-                  onClick={() => onChange({ nearbyEnabled: true })}
-                >
-                  <strong>Solo cercanos</strong>
-                  <span>Hasta {fmtRadius(settings.nearbyRadiusMeters)}</span>
-                </button>
-              </div>
-
-              {settings.nearbyEnabled && (
-                <>
-                  <div>
-                    <label className="field-label" htmlFor="parking-radius-slider">
-                      Radio visible: <strong>{fmtRadius(settings.nearbyRadiusMeters)}</strong>
-                    </label>
-                    <input
-                      id="parking-radius-slider"
-                      type="range"
-                      min={100}
-                      max={3000}
-                      step={50}
-                      style={{ width: '100%', accentColor: 'var(--accent)' }}
-                      value={settings.nearbyRadiusMeters}
-                      onChange={(e) => onChange({ nearbyRadiusMeters: Number(e.target.value) })}
-                    />
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                      {RADIUS_PRESETS.map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          className={`btn chip ${settings.nearbyRadiusMeters === m ? 'primary' : ''}`}
-                          onClick={() => onChange({ nearbyRadiusMeters: m })}
-                        >
-                          {fmtRadius(m)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="field-label">Punto de referencia del radio</span>
-                    <div className="choice-grid cols-2">
-                      {(
-                        [
-                          ['auto', 'Automático', 'Destino → GPS → Centro'],
-                          ['gps', 'Mi GPS', hasGps ? 'GPS activo' : 'Esperando GPS'],
-                          ['search', 'Destino buscado', hasSearchAnchor ? 'Dirección fijada' : 'Buscá una calle'],
-                          ['center', 'Centro del mapa', 'Se mueve al desplazar'],
-                        ] as Array<[NearbyAnchorMode, string, string]>
-                      ).map(([mode, title, sub]) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          className={`choice-card ${settings.nearbyAnchor === mode ? 'selected' : ''}`}
-                          aria-pressed={settings.nearbyAnchor === mode}
-                          onClick={() => onChange({ nearbyAnchor: mode })}
-                        >
-                          <strong>{title}</strong>
-                          <span>{sub}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
-              <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                Filtra localmente en tu dispositivo las veredas, paradas, garajes, cajones, carteles y reportes fuera del radio elegido y dibuja un anillo celeste de referencia.
-              </div>
-            </div>
-
-            <div className="settings-section">
-              <strong style={{ fontSize: 13 }}>Alertas de recordatorio</strong>
-              <label className="toggle-row">
-                <div>
-                  <strong>Sonido de aviso (Web Audio)</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Emite un tono breve cuando dispara el recordatorio de cambio de horario
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.soundAlerts}
-                  onChange={(e) => onChange({ soundAlerts: e.target.checked })}
-                />
-              </label>
-              <label className="toggle-row">
-                <div>
-                  <strong>Vibración háptica</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Pulso de vibración al sonar un aviso en celulares compatibles
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.hapticAlerts}
-                  onChange={(e) => onChange({ hapticAlerts: e.target.checked })}
-                />
-              </label>
-            </div>
-          </>
+        {!hasAny && (
+          <div style={{ textAlign: 'center', padding: '24px 8px', color: 'var(--muted)', fontSize: 13 }}>
+            {t(lang, 'settingsSearchEmpty', { query: searchQuery.trim() })}
+          </div>
         )}
 
-        {tab === 'interface' && (
-          <>
-            <div className="settings-section">
-              <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Accessibility size={14} color="var(--accent)" />
-                Accesibilidad y lectura en calle
-              </strong>
-              <div>
-                <span className="field-label">Tamaño de texto y botones</span>
-                <div className="choice-grid">
-                  {(
-                    [
-                      ['normal', 'Normal', '100 %'],
-                      ['large', 'Grande', '112 %'],
-                      ['xlarge', 'Muy grande', '124 %'],
-                    ] as Array<[UiScale, string, string]>
-                  ).map(([scale, title, sub]) => (
-                    <button
-                      key={scale}
-                      type="button"
-                      className={`choice-card ${settings.uiScale === scale ? 'selected' : ''}`}
-                      aria-pressed={settings.uiScale === scale}
-                      onClick={() => onChange({ uiScale: scale })}
-                    >
-                      <strong>{title}</strong>
-                      <span>{sub}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+        {/* 1. APPEARANCE, LANGUAGE & INTERFACE */}
+        {showAppearance && (
+          <div className="settings-section">
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Palette size={14} color="var(--accent)" /> {t(lang, 'settingsCatAppearance')}
+            </strong>
 
-              <label className="toggle-row">
-                <div>
-                  <strong>Alto contraste (WCAG AAA)</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Bordes reforzados y contraste máximo al rayo del sol
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.highContrast}
-                  onChange={(e) => onChange({ highContrast: e.target.checked })}
-                />
-              </label>
-
-              <label className="toggle-row">
-                <div>
-                  <strong>Paleta apta daltonismo (Okabe-Ito)</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Reemplaza verde/rojo por azul/bermellón en las veredas para evitar confusiones
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.colorblindFriendly}
-                  onChange={(e) => onChange({ colorblindFriendly: e.target.checked })}
-                />
-              </label>
-
-              <label className="toggle-row">
-                <div>
-                  <strong>Resaltar elemento seleccionado en el mapa</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Dibuja un reborde oscuro (tema claro) o blanco (tema oscuro) alrededor del elemento mostrado en la ficha
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.highlightSelectedElement}
-                  onChange={(e) => onChange({ highlightSelectedElement: e.target.checked })}
-                />
-              </label>
-
-              <label className="toggle-row">
-                <div>
-                  <strong>Reducir animaciones</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Desactiva transiciones y vuelos animados de cámara
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.reducedMotion}
-                  onChange={(e) => onChange({ reducedMotion: e.target.checked })}
-                />
-              </label>
-            </div>
-
-            <div className="settings-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <strong style={{ fontSize: 13 }}>
-                  Chips visibles en el mapa ({settings.visibleLayerChips.length}/{ALL_LAYER_CHIP_KEYS.length})
-                </strong>
-                <button
-                  type="button"
-                  className="btn chip"
-                  onClick={() => onChange({ visibleLayerChips: [...ALL_LAYER_CHIP_KEYS] })}
-                >
-                  <RotateCcw size={11} /> Todos
-                </button>
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                Ocultá chips que no usás para despejar la barra móvil (no apaga la capa si estaba activa).
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-                {ALL_LAYER_CHIP_KEYS.map((k) => (
-                  <label key={k} className="toggle-row" style={{ padding: '3px 4px' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <LayerSwatch chip={k} colorblindFriendly={settings.colorblindFriendly} />
-                      {LAYER_CHIP_LABELS[k]}
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={settings.visibleLayerChips.includes(k)}
-                      onChange={() => toggleChipVisible(k)}
-                    />
-                  </label>
+            <div>
+              <span className="field-label">{t(lang, 'languageTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['system', t(lang, 'langSystem')],
+                    ['es', t(lang, 'langEs')],
+                    ['en', t(lang, 'langEn')],
+                    ['pt', t(lang, 'langPt')],
+                  ] as Array<[AppLanguagePreference, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.language === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ language: val })}
+                  >
+                    {lbl}
+                  </button>
                 ))}
               </div>
             </div>
-          </>
+
+            <div>
+              <span className="field-label">{t(lang, 'themeModeTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['system', t(lang, 'themeSystem')],
+                    ['light', t(lang, 'themeLight')],
+                    ['dark', t(lang, 'themeDark')],
+                  ] as Array<[ThemeModePref, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.themeMode === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ themeMode: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'amoledBlackTitle')}</strong>
+                <small>{t(lang, 'amoledBlackSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.amoledBlack}
+                onChange={(e) => onChange({ amoledBlack: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <span className="field-label">{t(lang, 'uiScaleTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['normal', t(lang, 'uiScaleNormal')],
+                    ['large', t(lang, 'uiScaleLarge')],
+                    ['xlarge', t(lang, 'uiScaleXlarge')],
+                  ] as Array<[UiScale, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.uiScale === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ uiScale: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'highContrastTitle')}</strong>
+                <small>{t(lang, 'highContrastSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.highContrast}
+                onChange={(e) => onChange({ highContrast: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'colorblindTitle')}</strong>
+                <small>{t(lang, 'colorblindSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.colorblindFriendly}
+                onChange={(e) => onChange({ colorblindFriendly: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'highlightSelectedTitle')}</strong>
+                <small>{t(lang, 'highlightSelectedSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.highlightSelectedElement}
+                onChange={(e) => onChange({ highlightSelectedElement: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'reducedMotionTitle')}</strong>
+                <small>{t(lang, 'reducedMotionSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.reducedMotion}
+                onChange={(e) => onChange({ reducedMotion: e.target.checked })}
+              />
+            </label>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12 }}>
+                <strong>{t(lang, 'fullscreenTitle')}</strong>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'fullscreenSub')}</div>
+              </span>
+              <button
+                type="button"
+                className={`btn chip ${isFullscreen ? 'primary' : ''}`}
+                onClick={() => {
+                  onToggleFullscreen();
+                  onClose();
+                }}
+              >
+                {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                {isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'activate')}
+              </button>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span className="field-label" style={{ marginBottom: 0 }}>
+                  {t(lang, 'chipsOrderTitle', { visible: settings.visibleLayerChips.length, total: ALL_LAYER_CHIP_KEYS.length })}
+                </span>
+                <button
+                  type="button"
+                  className="btn chip"
+                  onClick={() => onChange({ layerChipOrder: [...ALL_LAYER_CHIP_KEYS] })}
+                >
+                  <RotateCcw size={11} /> {t(lang, 'chipsResetOrder')}
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>
+                {t(lang, 'chipsOrderSub')}
+              </div>
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 10,
+                  maxHeight: 220,
+                  overflowY: 'auto',
+                }}
+              >
+                {settings.layerChipOrder.map((chip, idx) => {
+                  const visible = settings.visibleLayerChips.includes(chip);
+                  return (
+                    <div
+                      key={chip}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderTop: idx > 0 ? '1px solid var(--border)' : 'none',
+                        fontSize: 12,
+                      }}
+                    >
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={visible}
+                          onChange={() => toggleChipVisible(chip)}
+                        />
+                        <LayerSwatch chip={chip} colorblindFriendly={settings.colorblindFriendly} />
+                        <span style={{ fontWeight: visible ? 600 : 400 }}>
+                          {localizeLayerChipLabel(chip, lang)}
+                        </span>
+                      </label>
+                      <div style={{ display: 'inline-flex', gap: 3 }}>
+                        <button
+                          type="button"
+                          className="btn chip"
+                          disabled={idx === 0}
+                          aria-label="Up"
+                          onClick={() => moveChip(idx, -1)}
+                        >
+                          <ArrowUp size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn chip"
+                          disabled={idx === settings.layerChipOrder.length - 1}
+                          aria-label="Down"
+                          onClick={() => moveChip(idx, 1)}
+                        >
+                          <ArrowDown size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
 
-        {tab === 'offline' && (
-          <>
-            <div className="settings-section">
-              <label className="toggle-row">
+        {/* 2. REMINDERS & ALARMS */}
+        {showAlerts && (
+          <div className="settings-section">
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Bell size={14} color="#f59e0b" /> {t(lang, 'settingsCatAlerts')}
+            </strong>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'remAutoToggle')}</strong>
+                <small>{t(lang, 'remAutoSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.remEnabled}
+                onChange={(e) => onChange({ remEnabled: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <span className="field-label">{t(lang, 'stayDefaultLabel', { hours: settings.stayHours })}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {STAY_PRESETS.map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    className={`btn chip ${settings.stayHours === h ? 'primary' : ''}`}
+                    onClick={() => onChange({ stayHours: h })}
+                  >
+                    {h} h
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'leadDefaultLabel', { mins: settings.remLeadMin })}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {LEAD_PRESETS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`btn chip ${settings.remLeadMin === m ? 'primary' : ''}`}
+                    onClick={() => onChange({ remLeadMin: m })}
+                  >
+                    {m} min
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'alertProfileTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['soft', t(lang, 'alertProfileSoft')],
+                    ['medium', t(lang, 'alertProfileMedium')],
+                    ['intense', t(lang, 'alertProfileIntense')],
+                  ] as Array<[AlertProfile, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.alertProfile === val ? 'primary' : ''}`}
+                    onClick={() => onChange(alertProfilePreset(val))}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'alarmToneTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['default', t(lang, 'alarmToneDefault')],
+                    ['chime', t(lang, 'alarmToneChime')],
+                    ['bell', t(lang, 'alarmToneBell')],
+                    ['urgent', t(lang, 'alarmToneUrgent')],
+                  ] as Array<[AlarmTone, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.alarmTone === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ alarmTone: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'vibrationPatternTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['off', t(lang, 'vibOff')],
+                    ['gentle', t(lang, 'vibGentle')],
+                    ['rapidPulses', t(lang, 'vibRapid')],
+                    ['intense', t(lang, 'vibIntense')],
+                  ] as Array<[VibrationPattern, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.vibrationPattern === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ vibrationPattern: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'vibrationOnlyTitle')}</strong>
+                <small>{t(lang, 'vibrationOnlySub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.vibrationOnly}
+                onChange={(e) => onChange({ vibrationOnly: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'soundAlertsTitle')}</strong>
+                <small>{t(lang, 'soundAlertsSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={settings.vibrationOnly}
+                checked={settings.soundAlerts}
+                onChange={(e) => onChange({ soundAlerts: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'hapticAlertsTitle')}</strong>
+                <small>{t(lang, 'hapticAlertsSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.hapticAlerts}
+                onChange={(e) => onChange({ hapticAlerts: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'ttsAlertsTitle')}</strong>
+                <small>{t(lang, 'ttsAlertsSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.ttsAlerts}
+                onChange={(e) => onChange({ ttsAlerts: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'confirmFinishTitle')}</strong>
+                <small>{t(lang, 'confirmFinishSettingSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.confirmFinishSession}
+                onChange={(e) => onChange({ confirmFinishSession: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <button type="button" className="btn primary" onClick={onTestAlarm}>
+                <Volume2 size={14} /> {t(lang, 'testAlarmBtn')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 3. VEHICLE, RESIDENT MIBA 300M & MAP */}
+        {showVehicleMap && (
+          <div className="settings-section">
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Car size={14} color="#0ea5e9" /> {t(lang, 'settingsCatVehicleMap')}
+            </strong>
+
+            <div>
+              <span className="field-label">{t(lang, 'vehicleProfileTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['car', t(lang, 'vehicleCar')],
+                    ['moto', t(lang, 'vehicleMoto')],
+                    ['utility', t(lang, 'vehicleUtility')],
+                  ] as Array<[VehicleProfile, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.vehicleProfile === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ vehicleProfile: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'residentMibaTitle')}</strong>
+                <small>{t(lang, 'residentMibaSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.residentMibaEnabled}
+                onChange={(e) => onChange({ residentMibaEnabled: e.target.checked })}
+              />
+            </label>
+
+            {settings.residentMibaEnabled && (
+              <div
+                style={{
+                  padding: 10,
+                  borderRadius: 10,
+                  border: '1px solid rgba(16, 185, 129, 0.45)',
+                  background: 'rgba(16, 185, 129, 0.1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 600 }}>
+                  {settings.residentMibaLat !== undefined && settings.residentMibaLng !== undefined
+                    ? t(lang, 'residentMibaSaved', {
+                        label:
+                          settings.residentMibaLabel ||
+                          formatCoordinates(
+                            settings.residentMibaLat,
+                            settings.residentMibaLng,
+                            settings.coordinateFormat,
+                          ),
+                      })
+                    : t(lang, 'residentMibaUnset')}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button type="button" className="btn chip primary" onClick={onSetResidentMibaHere}>
+                    <Home size={12} /> {t(lang, 'residentMibaSetCurrent')}
+                  </button>
+                  {settings.residentMibaLat !== undefined && (
+                    <button
+                      type="button"
+                      className="btn chip danger"
+                      onClick={() => onChange({ clearResidentMiba: true, residentMibaEnabled: false })}
+                    >
+                      <Trash2 size={12} /> {t(lang, 'residentMibaClear')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'nearbyTitle')}</strong>
+                <small>{t(lang, 'nearbyToggle', { radius: fmtRadius(settings.nearbyRadiusMeters) })}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.nearbyEnabled}
+                onChange={(e) => onChange({ nearbyEnabled: e.target.checked })}
+              />
+            </label>
+
+            {settings.nearbyEnabled && (
+              <>
                 <div>
-                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <WifiOff size={14} color={settings.offlineMode ? '#f59e0b' : 'var(--accent)'} />
-                    Modo sin conexión
-                  </strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Pausa búsquedas online (Nominatim), sincronización de reloj y comunidad; usa solo el mapa vectorial cacheado y los barrios locales.
+                  <input
+                    id="parking-radius-slider"
+                    type="range"
+                    min={100}
+                    max={3000}
+                    step={50}
+                    style={{ width: '100%', accentColor: 'var(--accent)' }}
+                    value={settings.nearbyRadiusMeters}
+                    onChange={(e) => onChange({ nearbyRadiusMeters: Number(e.target.value) })}
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                    {RADIUS_PRESETS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`btn chip ${settings.nearbyRadiusMeters === m ? 'primary' : ''}`}
+                        onClick={() => onChange({ nearbyRadiusMeters: m })}
+                      >
+                        {fmtRadius(m)}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.offlineMode}
-                  onChange={(e) => onChange({ offlineMode: e.target.checked })}
-                />
-              </label>
 
+                <div>
+                  <span className="field-label">{t(lang, 'nearbyAnchorLabel')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {(
+                      [
+                        ['auto', t(lang, 'anchorAuto')],
+                        ['gps', hasGps ? t(lang, 'anchorGps') : t(lang, 'anchorGps')],
+                        ['search', hasSearchAnchor ? t(lang, 'anchorSearch') : t(lang, 'anchorSearch')],
+                        ['center', t(lang, 'anchorCenter')],
+                      ] as Array<[NearbyAnchorMode, string]>
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`btn chip ${settings.nearbyAnchor === val ? 'primary' : ''}`}
+                        onClick={() => onChange({ nearbyAnchor: val })}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div>
+              <span className="field-label">{t(lang, 'coordFormatTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['decimal', t(lang, 'coordDecimal')],
+                    ['dms', t(lang, 'coordDms')],
+                  ] as Array<[CoordinateFormat, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.coordinateFormat === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ coordinateFormat: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'mapOrientationTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['northUp', t(lang, 'mapOrientationNorth')],
+                    ['headingUp', t(lang, 'mapOrientationHeading')],
+                  ] as Array<[MapOrientation, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.mapOrientation === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ mapOrientation: val })}
+                  >
+                    <Compass size={12} /> {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 4. CLOUD BACKUP, SEARCH HISTORY & OFFLINE */}
+        {showCloudOffline && (
+          <div className="settings-section">
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <CloudUpload size={14} color="#10b981" /> {t(lang, 'settingsCatCloudOffline')}
+            </strong>
+
+            <div>
+              <strong style={{ fontSize: 12 }}>{t(lang, 'cloudBackupTitle')}</strong>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>
+                {isSignedIn ? t(lang, 'cloudBackupSub') : t(lang, 'accountAnonDesc')}
+              </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <button type="button" className="btn chip" onClick={onToggleFullscreen}>
-                  {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                  {isFullscreen ? 'Salir pantalla completa' : 'Pantalla completa'}
+                <button
+                  type="button"
+                  className="btn chip primary"
+                  disabled={!isSignedIn || settings.offlineMode || cloudBusy}
+                  onClick={() => void handleCloudBackup()}
+                >
+                  <CloudUpload size={12} /> {t(lang, 'cloudBackupSaveBtn')}
                 </button>
+                <button
+                  type="button"
+                  className="btn chip"
+                  disabled={!isSignedIn || settings.offlineMode || cloudBusy}
+                  onClick={() => void handleCloudRestore()}
+                >
+                  <CloudDownload size={12} /> {t(lang, 'cloudBackupRestoreBtn')}
+                </button>
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'searchHistorySettingTitle')}</strong>
+                <small>{t(lang, 'searchHistorySettingSub', { count: searchHistoryCount })}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.saveSearchHistory}
+                onChange={(e) => onChange({ saveSearchHistory: e.target.checked })}
+              />
+            </label>
+
+            {searchHistoryCount > 0 && (
+              <div>
+                <button type="button" className="btn chip" onClick={onClearSearchHistory}>
+                  <Trash2 size={12} /> {t(lang, 'searchClearHistory')}
+                </button>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'offlineModeTitle')}</strong>
+                <small>{t(lang, 'offlineModeSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.offlineMode}
+                onChange={(e) => onChange({ offlineMode: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <span className="field-label">{t(lang, 'jsonBackupTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 <button type="button" className="btn chip" onClick={handleExport}>
-                  <Download size={12} /> Exportar JSON
+                  <Download size={12} /> {t(lang, 'exportJsonBtn')}
                 </button>
                 <button
                   type="button"
                   className="btn chip"
                   onClick={() => importInputRef.current?.click()}
                 >
-                  <Upload size={12} /> Importar JSON
+                  <Upload size={12} /> {t(lang, 'importJsonBtn')}
+                </button>
+                <button
+                  type="button"
+                  className="btn chip danger"
+                  onClick={() => {
+                    if (window.confirm(t(lang, 'resetConfirmBody'))) {
+                      onResetDefaults();
+                    }
+                  }}
+                >
+                  <RotateCcw size={12} /> {t(lang, 'resetDefaultsBtn')}
                 </button>
                 <input
                   ref={importInputRef}
@@ -444,35 +1050,84 @@ export function SettingsModal({
                 />
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="settings-section" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
-              <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <HelpCircle size={14} color="var(--accent)" />
-                Guía rápida de capas y fuentes
-              </strong>
-              <div>
-                <strong>Entornos (E / + / ! / X / S / $ / D):</strong> muestra establecimientos educativos (±10 m en horario escolar y aviso de posible dársena <em>Sube y Baja</em>, con halo amarillo si Mapillary detectó cartel), centros de salud (±10 m 24 h), comisarías/bomberos (24 h sin cartel ni detención), pasos ferroviarios a nivel (±50 m a cada lado), bocas de Subte (24 h sin cartel), bancos (Lun–Vie 10–15 h) y embajadas/consulados.
+        {/* 5. OFFLINE CABA USEFUL NUMBERS, PRIVACY & LEGAL */}
+        {showContactsLegal && (
+          <div className="settings-section">
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Phone size={14} color="#16a34a" /> {t(lang, 'settingsCatEmergencyLegal')}
+            </strong>
+
+            <div>
+              <strong style={{ fontSize: 12.5 }}>{t(lang, 'cabaUsefulTitle')}</strong>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8 }}>
+                {t(lang, 'cabaUsefulSub')}
               </div>
-              <div>
-                <strong>Centro / Peatonal:</strong> delimita el <strong>Área Ambiental Buenos Aires Centro</strong> (Ley 5.786, Lun–Vie hábiles 11–16 h; el GCBA mantiene actualmente la libre circulación sin trámite REBAC vigente), calles de convivencia/peatonales (24 h sin cartel), carriles exclusivos y puentes/túneles.
-              </div>
-              <div>
-                <strong>Residentes registrados (CABA):</strong> en la Ciudad no existen cuadras públicas exclusivas para residentes (solo reservas domiciliarias individuales por discapacidad, Cap. 7.3). En la zona tarifada, los residentes empadronados vía MiBA estacionan <strong>gratis en un radio de 300 m</strong> de su domicilio, sin reservar lugar fijo (no residentes pueden estacionar pagando por Blinkay).
-              </div>
-              <div>
-                <strong>Ferias / Decks (F / G / B):</strong> 184 <strong>Ferias barriales FIAB</strong> resaltadas en rojo/naranja cuando coinciden con tu día o estadía, decks gastronómicos con permiso GCBA otorgado y estaciones Ecobici sobre calzada.
-              </div>
-              <div>
-                <strong>Carteles calle (antes &ldquo;Carteles IA&rdquo;):</strong> señales reales detectadas en fotos callejeras de <strong>Mapillary (CC BY-SA 4.0)</strong> desde 2023. Si aparecen en una cuadra que el GCBA marca libre, verás el borde naranja punteado (<em>⚠ Solo alertas</em>).
-              </div>
-              <div>
-                <strong>Paradas de colectivo (±10 m):</strong> el padrón oficial del GCBA es del <strong>08/08/2019</strong>; cada parada indica si fue corroborada con Mapillary y/o OpenStreetMap posteriores.
-              </div>
-              <div>
-                <strong>Recordatorio legal (no mapeable metro a metro):</strong> siempre verificá en el lugar ochavas, sendas peatonales, rampas de discapacidad, garajes particulares (+1 m a cada lado en calles angostas), reservas domiciliarias de discapacidad, contenedores de residuos y obras temporales.
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {CABA_USEFUL_CONTACTS.map((c) => (
+                  <div
+                    key={c.id}
+                    style={{
+                      padding: 8,
+                      borderRadius: 10,
+                      border: '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <strong style={{ fontSize: 12 }}>{t(lang, c.titleKey)}</strong>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, c.subtitleKey)}</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 }}>
+                      <a
+                        href={c.href}
+                        target={c.isWhatsApp ? '_blank' : undefined}
+                        rel={c.isWhatsApp ? 'noopener noreferrer' : undefined}
+                        className="btn chip primary"
+                      >
+                        {c.isWhatsApp ? <ExternalLink size={11} /> : <Phone size={11} />}
+                        {c.isWhatsApp ? t(lang, 'whatsappAction') : t(lang, 'callAction')}
+                      </a>
+                      <button
+                        type="button"
+                        className="btn chip"
+                        onClick={() => copyContact(t(lang, c.titleKey), c.number)}
+                      >
+                        <Copy size={11} /> {t(lang, 'copyNumberAction')} ({c.number})
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          </>
+
+            <div style={{ marginTop: 6, padding: 8, borderRadius: 10, border: '1px solid var(--border)' }}>
+              <strong style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <ShieldCheck size={13} color="var(--accent)" /> {t(lang, 'privacySectionTitle')}
+              </strong>
+              <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'pre-line', marginTop: 4 }}>
+                {t(lang, 'privacyBullets')}
+              </div>
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn chip"
+                style={{ marginTop: 6, display: 'inline-flex' }}
+              >
+                {t(lang, 'privacyPolicyBtn')} <ExternalLink size={10} />
+              </a>
+            </div>
+
+            <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+              <strong style={{ color: 'var(--fg)', display: 'block', marginBottom: 4 }}>
+                {t(lang, 'legalSectionTitle')}
+              </strong>
+              {t(lang, 'legalBullets')}
+            </div>
+          </div>
         )}
       </div>
     </div>

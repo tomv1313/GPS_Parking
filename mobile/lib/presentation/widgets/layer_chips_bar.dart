@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/models/parking_models.dart';
 import '../map/parking_map_style.dart';
 
-/// Compact horizontal scrollable bar of all 12 layer visibility chips
-/// (including `⚠ Solo alertas`), each displaying its inline map legend swatch
-/// right next to the layer name.
+/// Compact horizontal scrollable bar of all layer visibility chips
+/// (including `⚠ Solo alertas`), respecting custom order and ES/EN/PT labels.
 class LayerChipsBar extends StatelessWidget {
   const LayerChipsBar({
     super.key,
@@ -14,6 +14,7 @@ class LayerChipsBar extends StatelessWidget {
     this.regimeSnapshot,
     this.colorblindFriendly = false,
     this.visibleChips = LayerChipKey.values,
+    this.lang = AppLang.es,
   });
 
   final LayerVisibility layers;
@@ -21,6 +22,7 @@ class LayerChipsBar extends StatelessWidget {
   final ParkingRegimeSnapshot? regimeSnapshot;
   final bool colorblindFriendly;
   final List<LayerChipKey> visibleChips;
+  final AppLang lang;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +120,7 @@ class LayerChipsBar extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      chip.label,
+                      localizeLayerChipLabel(chip, lang),
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: fgColor,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,

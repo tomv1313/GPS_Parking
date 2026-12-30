@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/parking_alarm_service.dart';
 
@@ -39,6 +40,7 @@ class ParkHereSubmission {
 
 /// Bottom sheet to confirm "Estacioné acá", add an optional note, choose stay
 /// duration and reminder lead time, and schedule a native Android AlarmManager alert.
+/// Fully localized in ES / EN / PT.
 class ParkHereSheet extends StatefulWidget {
   const ParkHereSheet({
     super.key,
@@ -49,6 +51,8 @@ class ParkHereSheet extends StatefulWidget {
     required this.initialReminderEnabled,
     required this.initialReminderLeadMin,
     required this.holidays,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
   });
 
   final ParkHereDraft draft;
@@ -58,6 +62,8 @@ class ParkHereSheet extends StatefulWidget {
   final bool initialReminderEnabled;
   final int initialReminderLeadMin;
   final Map<String, String> holidays;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
 
   @override
   State<ParkHereSheet> createState() => _ParkHereSheetState();
@@ -82,7 +88,11 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
     _streetController = TextEditingController(
       text: formattedAddr.isNotEmpty
           ? formattedAddr
-          : '${widget.draft.lat.toStringAsFixed(5)}, ${widget.draft.lng.toStringAsFixed(5)}',
+          : formatCoordinates(
+              widget.draft.lat,
+              widget.draft.lng,
+              format: widget.coordinateFormat,
+            ),
     );
     _noteController = TextEditingController();
     _stayHours = widget.initialStayHours.clamp(1, 24);
@@ -133,6 +143,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(widget.lang);
     final ev = evaluateVeredaWindow(
       widget.draft.rule,
       widget.startMs,
@@ -185,15 +196,15 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Estacioné acá',
+                          tr.s('parkHereTitle'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         Text(
                           widget.draft.barrio.isNotEmpty
-                              ? '${formatCabaBarrio(widget.draft.barrio)} · Inicio ${fmtArtHM(widget.startMs)} ART'
-                              : 'Inicio ${fmtArtHM(widget.startMs)} ART',
+                              ? '${formatCabaBarrio(widget.draft.barrio)} · ${tr.s('startArtLabel', {'time': fmtArtHM(widget.startMs)})}'
+                              : tr.s('startArtLabel', {'time': fmtArtHM(widget.startMs)}),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -204,17 +215,17 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close_rounded, size: 20),
-                    tooltip: 'Cerrar',
+                    tooltip: tr.s('close'),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _streetController,
-                decoration: const InputDecoration(
-                  labelText: 'Calle / altura o referencia',
-                  prefixIcon: Icon(Icons.place_outlined, size: 18),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: tr.s('streetRefLabel'),
+                  prefixIcon: const Icon(Icons.place_outlined, size: 18),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
@@ -222,16 +233,16 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
               TextField(
                 controller: _noteController,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Nota opcional (ej. portón verde, esquina sur)',
-                  prefixIcon: Icon(Icons.edit_note_rounded, size: 18),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: tr.s('optionalNoteLabel'),
+                  prefixIcon: const Icon(Icons.edit_note_rounded, size: 18),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 12),
               Text(
-                'Duración estimada: $_stayHours h',
+                tr.s('estimatedStayHours', {'hours': _stayHours}),
                 style: theme.textTheme.labelLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -263,8 +274,15 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                   ),
                   child: Text(
                     widget.draft.rule == RuleCode.meteredProgressive
-                        ? 'Tarifa Blinkay Progresiva estimada (${fmtDuration(ev.paidMins)}): \$${formatArsInt(blinkayCost.progresiva)} (${blinkayCost.progresivaSteps})'
-                        : 'Tarifa Blinkay Simple estimada (${fmtDuration(ev.paidMins)}): \$${formatArsInt(blinkayCost.simple)}',
+                        ? tr.s('blinkayProgEstimate', {
+                            'dur': fmtDuration(ev.paidMins),
+                            'amount': formatArsInt(blinkayCost.progresiva),
+                            'steps': blinkayCost.progresivaSteps,
+                          })
+                        : tr.s('blinkaySimpleEstimate', {
+                            'dur': fmtDuration(ev.paidMins),
+                            'amount': formatArsInt(blinkayCost.simple),
+                          }),
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -278,15 +296,24 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                 value: _remEnabled,
                 onChanged: (v) => setState(() => _remEnabled = v),
                 title: Text(
-                  'Alarma nativa Android (AlarmManager)',
+                  tr.s('nativeAlarmSwitchTitle'),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 subtitle: Text(
                   alarmTarget != null
-                      ? 'Aviso ${fmtArtShort(alarmTarget.triggerAtMs, referenceMs: widget.liveNowMs)} (${alarmTarget.isRuleChange ? 'cambio de regla' : 'fin de estadía'} ${fmtArtHM(alarmTarget.eventAtMs)})'
-                      : 'Dispara aun con pantalla apagada o app cerrada',
+                      ? tr.s('alarmPreviewSub', {
+                          'trigger': fmtArtShort(
+                            alarmTarget.triggerAtMs,
+                            referenceMs: widget.liveNowMs,
+                          ),
+                          'kind': alarmTarget.isRuleChange
+                              ? tr.s('ruleChangeKind')
+                              : tr.s('stayEndKind'),
+                          'eventTime': fmtArtHM(alarmTarget.eventAtMs),
+                        })
+                      : tr.s('alarmFallbackSub'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -294,7 +321,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
               ),
               if (_remEnabled) ...[
                 Text(
-                  'Avisar antes: $_remLeadMin min',
+                  tr.s('remindBeforeMin', {'min': _remLeadMin}),
                   style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -319,10 +346,8 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                 dense: true,
                 value: _showOngoing,
                 onChanged: (v) => setState(() => _showOngoing = v),
-                title: const Text('Notificación en curso en la barra'),
-                subtitle: const Text(
-                  'Acceso directo para abrir el mapa o marcar "Ya salí"',
-                ),
+                title: Text(tr.s('ongoingNotifTitle')),
+                subtitle: Text(tr.s('ongoingNotifSub')),
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
@@ -338,8 +363,8 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                 icon: const Icon(Icons.check_rounded),
                 label: Text(
                   _remEnabled
-                      ? 'Guardar auto y activar alarma'
-                      : 'Guardar ubicación del auto',
+                      ? tr.s('saveCarAndAlarmBtn')
+                      : tr.s('saveCarOnlyBtn'),
                 ),
               ),
             ],

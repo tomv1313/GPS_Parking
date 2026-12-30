@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/parking_rules.dart';
 import '../map/parking_map_style.dart';
 
 /// Dynamic map legend & quick visual options bottom sheet.
 /// Mirrors the Web dynamic legend colors/items and lets the user toggle
-/// selected-element map highlighting right away.
+/// selected-element map highlighting right away — 100% localized in ES / EN / PT.
 class ParkingLegendSheet extends StatelessWidget {
   const ParkingLegendSheet({
     super.key,
@@ -16,6 +17,7 @@ class ParkingLegendSheet extends StatelessWidget {
     required this.highlightSelected,
     required this.onHighlightSelectedChanged,
     this.colorblindFriendly = false,
+    this.lang = AppLang.es,
   });
 
   final LayerVisibility layers;
@@ -25,10 +27,12 @@ class ParkingLegendSheet extends StatelessWidget {
   final bool highlightSelected;
   final ValueChanged<bool> onHighlightSelectedChanged;
   final bool colorblindFriendly;
+  final AppLang lang;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(lang);
     final colors = computeDynamicColors(
       regimeSnapshot,
       colorblindFriendly: colorblindFriendly,
@@ -76,13 +80,15 @@ class ParkingLegendSheet extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Referencias del mapa',
+                            tr.s('legendTitle'),
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                           Text(
-                            'Colores dinámicos según ${fmtArtDayTag(nowMs)} ${fmtArtHM(nowMs)} ART',
+                            tr.s('legendSubtitle', {
+                              'when': '${fmtArtDayTag(nowMs)} ${fmtArtHM(nowMs)}',
+                            }),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -93,7 +99,7 @@ class ParkingLegendSheet extends StatelessWidget {
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
                       icon: const Icon(Icons.close_rounded, size: 20),
-                      tooltip: 'Cerrar',
+                      tooltip: tr.s('close'),
                     ),
                   ],
                 ),
@@ -110,13 +116,13 @@ class ParkingLegendSheet extends StatelessWidget {
                       value: highlightSelected,
                       onChanged: onHighlightSelectedChanged,
                       title: Text(
-                        'Resaltar elemento seleccionado',
+                        tr.s('highlightSelectedTitle'),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       subtitle: Text(
-                        'Reborde oscuro (tema claro) o blanco (tema oscuro) sobre el elemento del popup.',
+                        tr.s('highlightSelectedSub'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -124,20 +130,24 @@ class ParkingLegendSheet extends StatelessWidget {
                     ),
                     const Divider(height: 18),
                     _SectionTitle(
-                      title: 'Veredas (estacionamiento en calle)',
+                      title: tr.s('legendSectionCurbs'),
                       inactive: !layers.veredas,
+                      hiddenSuffix: tr.s('layerHiddenSuffix'),
                     ),
                     if (layers.onlyMapillaryAlerts)
-                      const _LegendItem(
-                        swatch: _LineSwatch(color: Color(0xFFF97316), dashed: true),
-                        label: 'Cuadra con cartel Mapillary',
-                        detail: 'Solo veredas con señal de prohibición detectada en calle',
+                      _LegendItem(
+                        swatch: const _LineSwatch(
+                          color: Color(0xFFF97316),
+                          dashed: true,
+                        ),
+                        label: tr.s('legendMapillaryOnlyTitle'),
+                        detail: tr.s('legendMapillaryOnlySub'),
                       )
                     else ...[
                       _LegendItem(
                         swatch: _LineSwatch(color: _hex(colors.free24Color)),
-                        label: 'Libre 24 h',
-                        detail: 'Estacionamiento permitido todo el día (gratis)',
+                        label: tr.s('legendFree24Title'),
+                        detail: tr.s('legendFree24Sub'),
                       ),
                       if (!aveWin.nowActive || !medWin.nowActive)
                         _LegendItem(
@@ -145,8 +155,8 @@ class ParkingLegendSheet extends StatelessWidget {
                             color: _hex(colors.freeTempColor),
                             dashed: true,
                           ),
-                          label: 'Libre temporal',
-                          detail: 'Habilitado ahora, con restricción o tarifa en otro horario',
+                          label: tr.s('legendFreeTempTitle'),
+                          detail: tr.s('legendFreeTempSub'),
                         ),
                       if (aveWin.crossesIntoActive && aveWin.firstOnMs != null)
                         _LegendItem(
@@ -154,21 +164,25 @@ class ParkingLegendSheet extends StatelessWidget {
                             color: Color(0xFFF97316),
                             dashed: true,
                           ),
-                          label:
-                              'Av. prohibida desde ${fmtArtShort(aveWin.firstOnMs!, referenceMs: nowMs)}',
-                          detail: 'Tu estadía cruza el inicio de la restricción en avenidas',
+                          label: tr.s('legendAveFromTitle', {
+                            'when': fmtArtShort(
+                              aveWin.firstOnMs!,
+                              referenceMs: nowMs,
+                            ),
+                          }),
+                          detail: tr.s('legendAveFromSub'),
                         )
                       else if (aveWin.nowActive)
                         _LegendItem(
                           swatch: _LineSwatch(color: _hex(colors.aveColor)),
-                          label: 'Avenida · Prohibido 7–21 h',
-                          detail: 'Días hábiles 07:00–21:00 h (libre noches, sáb., dom. y feriados)',
+                          label: tr.s('legendAveActiveTitle'),
+                          detail: tr.s('legendAveActiveSub'),
                         ),
                       if (medWin.nowActive) ...[
-                        const _LegendItem(
-                          swatch: _LineSwatch(color: Color(0xFF3B82F6)),
-                          label: 'Medido · Tarifa Simple (Blinkay)',
-                          detail: 'Lun–Vie 08–20 h · Sáb 08–13 h',
+                        _LegendItem(
+                          swatch: const _LineSwatch(color: Color(0xFF3B82F6)),
+                          label: tr.s('legendMeteredSimpleTitle'),
+                          detail: tr.s('legendMeteredSimpleSub'),
                         ),
                         _LegendItem(
                           swatch: _LineSwatch(
@@ -176,34 +190,39 @@ class ParkingLegendSheet extends StatelessWidget {
                                 ? const Color(0xFFCC79A7)
                                 : const Color(0xFF8B5CF6),
                           ),
-                          label: 'Medido · Tarifa Progresiva (Blinkay)',
-                          detail: 'Aumenta +30 % por hora adicional',
+                          label: tr.s('legendMeteredProgTitle'),
+                          detail: tr.s('legendMeteredProgSub'),
                         ),
-                      ] else if (medWin.crossesIntoActive && medWin.firstOnMs != null)
+                      ] else if (medWin.crossesIntoActive &&
+                          medWin.firstOnMs != null)
                         _LegendItem(
                           swatch: const _LineSwatch(
                             color: Color(0xFFC026D3),
                             dashed: true,
                           ),
-                          label:
-                              'Medido arranca ${fmtArtShort(medWin.firstOnMs!, referenceMs: nowMs)}',
-                          detail: 'Tu estadía cruza el inicio del horario tarifado',
+                          label: tr.s('legendMeteredStartsTitle', {
+                            'when': fmtArtShort(
+                              medWin.firstOnMs!,
+                              referenceMs: nowMs,
+                            ),
+                          }),
+                          detail: tr.s('legendMeteredStartsSub'),
                         ),
                       _LegendItem(
                         swatch: _LineSwatch(color: _hex(colors.prohib24Color)),
-                        label: 'Prohibido 24 h',
-                        detail: 'Prohibido estacionar todos los días y horarios',
+                        label: tr.s('legendProhib24Title'),
+                        detail: tr.s('legendProhib24Sub'),
                       ),
                     ],
                     const SizedBox(height: 14),
-                    const _SectionTitle(title: 'Transporte y restricciones viales'),
+                    _SectionTitle(title: tr.s('legendSectionTransport')),
                     _LegendItem(
                       swatch: const _LineSwatch(
                         color: Color(0xFFBE123C),
                         borderColor: Color(0xFFFDE047),
                       ),
-                      label: 'Parada de colectivo (±10 m)',
-                      detail: 'Prohibido estacionar 24 h (Art. 7.1.9)',
+                      label: tr.s('legendBusTitle'),
+                      detail: tr.s('legendBusSub'),
                       dimmed: !layers.busZones,
                     ),
                     _LegendItem(
@@ -212,8 +231,8 @@ class ParkingLegendSheet extends StatelessWidget {
                         borderColor: Color(0xFFFACC15),
                         dashed: true,
                       ),
-                      label: 'Paso ferroviario a nivel (±50 m)',
-                      detail: 'Prohibido estacionar a ambos lados (Art. 7.1.9 b)',
+                      label: tr.s('legendRailTitle'),
+                      detail: tr.s('legendRailSub'),
                       dimmed: !layers.entornos,
                     ),
                     _LegendItem(
@@ -221,14 +240,14 @@ class ParkingLegendSheet extends StatelessWidget {
                         color: Color(0xFF06B6D4),
                         dashed: true,
                       ),
-                      label: 'Ciclovía',
-                      detail: 'Prohibido estacionar junto a la bicisenda',
+                      label: tr.s('legendBikeTitle'),
+                      detail: tr.s('legendBikeSub'),
                       dimmed: !layers.ciclovias,
                     ),
                     _LegendItem(
                       swatch: const _LineSwatch(color: Color(0xFFF43F5E)),
-                      label: 'Metrobus',
-                      detail: 'Corredor exclusivo (CABA)',
+                      label: tr.s('legendMetrobusTitle'),
+                      detail: tr.s('legendMetrobusSub'),
                       dimmed: !layers.metrobus,
                     ),
                     _LegendItem(
@@ -238,8 +257,8 @@ class ParkingLegendSheet extends StatelessWidget {
                             : const Color(0xFFA855F7),
                         dashed: true,
                       ),
-                      label: 'Centro / Peatonales / Convivencia',
-                      detail: 'Área Ambiental Ley 5.786, convivencia (solo dársenas) y carriles',
+                      label: tr.s('legendRestrictedTitle'),
+                      detail: tr.s('legendRestrictedSub'),
                       dimmed: !layers.zonasRestringidas,
                     ),
                     _LegendItem(
@@ -250,21 +269,20 @@ class ParkingLegendSheet extends StatelessWidget {
                                 ? const Color(0xFFF97316)
                                 : _hex(colors.freeTempColor),
                       ),
-                      label: 'Cajón Azul / Taxis / Motos',
-                      detail: 'Carga y descarga, paradas de taxi y reservas',
+                      label: tr.s('legendBaysTitle'),
+                      detail: tr.s('legendBaysSub'),
                       dimmed: !layers.cajones,
                     ),
                     const SizedBox(height: 14),
-                    const _SectionTitle(title: 'Entornos, ferias, garajes y carteles'),
+                    _SectionTitle(title: tr.s('legendSectionPOIs')),
                     _LegendItem(
                       swatch: const _DotSwatch(
                         color: Color(0xFFD97706),
                         borderColor: Color(0xFFFDE047),
                         letter: 'E',
                       ),
-                      label: 'Entornos (E / + / ! / X / S / \$ / D)',
-                      detail:
-                          'E Escuela · + Salud · ! Comisaría/Bomberos · X Paso a nivel · S Subte · \$ Banco · D Embajada',
+                      label: tr.s('legendEntornosTitle'),
+                      detail: tr.s('legendEntornosSub'),
                       dimmed: !layers.entornos,
                     ),
                     _LegendItem(
@@ -273,8 +291,8 @@ class ParkingLegendSheet extends StatelessWidget {
                         borderColor: Color(0xFFFEF08A),
                         dashed: true,
                       ),
-                      label: 'Ferias Barriales FIAB (cuadra)',
-                      detail: 'Rojo: activa · Naranja: inicia en tu estadía · Gris: otro día',
+                      label: tr.s('legendFairsTitle'),
+                      detail: tr.s('legendFairsSub'),
                       dimmed: !layers.extrasUrbanos,
                     ),
                     _LegendItem(
@@ -282,8 +300,8 @@ class ParkingLegendSheet extends StatelessWidget {
                         color: Color(0xFFB45309),
                         letter: 'G',
                       ),
-                      label: 'Decks gastronómicos (G) y Ecobici (B)',
-                      detail: 'Calzada ocupada permanentemente por deck o estación',
+                      label: tr.s('legendDecksTitle'),
+                      detail: tr.s('legendDecksSub'),
                       dimmed: !layers.extrasUrbanos,
                     ),
                     _LegendItem(
@@ -291,24 +309,26 @@ class ParkingLegendSheet extends StatelessWidget {
                         color: Color(0xFF0284C7),
                         letter: 'P',
                       ),
-                      label: 'Garaje comercial (P)',
-                      detail: 'Estacionamientos pagos off-street',
+                      label: tr.s('legendGaragesTitle'),
+                      detail: tr.s('legendGaragesSub'),
                       dimmed: !layers.garages,
                     ),
                     _LegendItem(
                       swatch: const _DotSwatch(color: Color(0xFFF97316)),
-                      label: 'Cartel en calle (Mapillary)',
-                      detail: 'Señales relevadas automáticamente (CC BY-SA 4.0)',
+                      label: tr.s('legendMapillaryTitle'),
+                      detail: tr.s('legendMapillarySub'),
                       dimmed: !layers.mapillary,
                     ),
                     const SizedBox(height: 14),
-                    const _SectionTitle(title: 'Capas de contexto urbano y seguridad'),
+                    _SectionTitle(title: tr.s('legendSectionUrbanContext')),
                     _LegendItem(
                       swatch: const _LineSwatch(color: Color(0xFFDC2626)),
-                      label:
-                          'Delito automotor (${regimeSnapshot.isNightTime ? 'noche 20–05 h' : 'día 06–19 h'})',
-                      detail:
-                          'Grilla 200 m de robo/hurto automotor (GCBA 2024–2025) con color dinámico día/noche',
+                      label: tr.s('legendCrimeTitle', {
+                        'window': regimeSnapshot.isNightTime
+                            ? tr.s('nightWindowLabel')
+                            : tr.s('dayWindowLabel'),
+                      }),
+                      detail: tr.s('legendCrimeSub'),
                       dimmed: !layers.delitoAutomotor,
                     ),
                     _LegendItem(
@@ -316,9 +336,8 @@ class ParkingLegendSheet extends StatelessWidget {
                         color: Color(0xFF0284C7),
                         dashed: true,
                       ),
-                      label: 'Zonas inundables / riesgo hídrico',
-                      detail:
-                          'Plano 7.2.8.3.1 GCBA y sectores críticos de anegamiento por precipitación',
+                      label: tr.s('legendFloodTitle'),
+                      detail: tr.s('legendFloodSub'),
                       dimmed: !layers.riesgoHidrico,
                     ),
                     _LegendItem(
@@ -326,14 +345,14 @@ class ParkingLegendSheet extends StatelessWidget {
                         color: Color(0xFFDC2626),
                         dashed: true,
                       ),
-                      label: 'Cortes y obras viales',
-                      detail: 'Tramos en obra registrados en OSM (verificá vallado y desvíos)',
+                      label: tr.s('legendRoadworksTitle'),
+                      detail: tr.s('legendRoadworksSub'),
                       dimmed: !layers.cortesTransito,
                     ),
                     _LegendItem(
                       swatch: const _DotSwatch(color: Color(0xFF475569)),
-                      label: 'Contenedores en calzada (zoom ≥ 15)',
-                      detail: 'Gris: residuos húmedos · Verde: reciclables (dejar margen para camión)',
+                      label: tr.s('legendBinsTitle'),
+                      detail: tr.s('legendBinsSub'),
                       dimmed: !layers.contenedores,
                     ),
                     _LegendItem(
@@ -342,14 +361,14 @@ class ParkingLegendSheet extends StatelessWidget {
                         borderColor: Color(0xFFCCFBF1),
                         letter: 'P',
                       ),
-                      label: 'Playas públicas concesionadas (P)',
-                      detail: 'Estacionamientos concesionados de movilidad sustentable GCBA',
+                      label: tr.s('legendPublicLotsTitle'),
+                      detail: tr.s('legendPublicLotsSub'),
                       dimmed: !layers.playasPublicas,
                     ),
                     _LegendItem(
                       swatch: const _DotSwatch(color: Color(0xFFC026D3)),
-                      label: 'Cámaras fijas de control vehicular',
-                      detail: 'Fiscalización electrónica (analítica de video, cinemómetros y pesados)',
+                      label: tr.s('legendCamerasTitle'),
+                      detail: tr.s('legendCamerasSub'),
                       dimmed: !layers.camarasControl,
                     ),
                     _LegendItem(
@@ -358,14 +377,14 @@ class ParkingLegendSheet extends StatelessWidget {
                         borderColor: Color(0xFFFEF08A),
                         letter: '⚡',
                       ),
-                      label: 'Cargadores eléctricos (EV)',
-                      detail: 'Catálogo EV Baquía extendido (OSM + YPF, Chargebox, Shell y garajes EV)',
+                      label: tr.s('legendEvTitle'),
+                      detail: tr.s('legendEvSub'),
                       dimmed: !layers.cargadoresEv,
                     ),
                     _LegendItem(
                       swatch: const _LineSwatch(color: Color(0xFF15803D)),
-                      label: 'Arbolado de gran porte',
-                      detail: 'Celdas 140 m con árboles ≥ 12 m o DAP ≥ 45 cm (sombra / riesgo de ramas)',
+                      label: tr.s('legendTreesTitle'),
+                      detail: tr.s('legendTreesSub'),
                       dimmed: !layers.arboladoRiesgo,
                     ),
                     _LegendItem(
@@ -374,8 +393,8 @@ class ParkingLegendSheet extends StatelessWidget {
                         borderColor: Color(0xFFFEF08A),
                         letter: 'G',
                       ),
-                      label: 'Estadios (±320 m) y Playas de acarreo (G)',
-                      detail: 'Polos de eventos masivos (★) y playas oficiales de retiro de grúa 24 h (G)',
+                      label: tr.s('legendStadiumsTitle'),
+                      detail: tr.s('legendStadiumsSub'),
                       dimmed: !layers.estadiosAcarreo,
                     ),
                   ],
@@ -390,10 +409,15 @@ class ParkingLegendSheet extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle({required this.title, this.inactive = false});
+  const _SectionTitle({
+    required this.title,
+    this.inactive = false,
+    this.hiddenSuffix = '',
+  });
 
   final String title;
   final bool inactive;
+  final String hiddenSuffix;
 
   @override
   Widget build(BuildContext context) {
@@ -401,7 +425,7 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
-        inactive ? '$title (capa oculta)' : title,
+        inactive ? '$title$hiddenSuffix' : title,
         style: theme.textTheme.labelLarge?.copyWith(
           fontWeight: FontWeight.w800,
           color: theme.colorScheme.primary,

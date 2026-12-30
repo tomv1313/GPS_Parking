@@ -41,7 +41,6 @@ import {
   type ClockStatus,
 } from './core/officialClock';
 import {
-  RULE_LABELS,
   artDateTimeToEpochMs,
   buildHolidayMap,
   calcBlinkayCost,
@@ -68,11 +67,30 @@ import {
 import { LayerSwatch } from './components/LayerSwatch';
 import {
   DEFAULT_CABA_VIEW,
+  addSearchHistoryEntry,
+  clearAllPreferences,
+  clearSearchHistory,
+  exportPreferencesJson,
   loadPreferences,
+  loadSearchHistory,
+  parseImportedPreferencesJson,
   savePreferencesPatch,
+  type AlarmTone,
   type MapViewport,
+  type SearchHistoryItem,
   type StoredPreferences,
+  type VibrationPattern,
 } from './core/preferences';
+import {
+  localizeLayerChipLabel,
+  localizeParkingText,
+  localizeReportCategory,
+  localizeReportSchedule,
+  localizeRuleLabel,
+  resolveAppLang,
+  t,
+  type AppLang,
+} from './core/i18n';
 import barriosJson from './data/barrios_index.json';
 import feriadosJson from './data/feriados_ar.json';
 import {
@@ -83,11 +101,10 @@ import {
 } from './firebase/lazyClient';
 import {
   ALL_LAYER_CHIP_KEYS,
-  CATEGORY_LABELS,
-  LAYER_CHIP_LABELS,
   type BarrioIndexItem,
   type EntornoKind,
   type HolidayItem,
+  type LayerChipKey,
   type LayerVisibility,
   type ParkingSession,
   type RuleCode,
@@ -101,6 +118,27 @@ const ReportModal = lazy(() => import('./components/ReportModal'));
 const MapillaryValidationCard = lazy(() => import('./components/MapillaryValidationCard'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
 const ADMIN_EMAIL = 'tomasvullo@gmail.com';
+
+function tr(lang: AppLang, copy: Record<AppLang, string>): string {
+  switch (lang) {
+    case 'en':
+      return copy.en;
+    case 'pt':
+      return copy.pt;
+    case 'es':
+      return copy.es;
+  }
+}
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 interface ToastItem {
   id: number;
@@ -261,39 +299,113 @@ function fmtRadiusShort(meters: number): string {
     : `${meters} m`;
 }
 
-function playReminderFeedback(soundEnabled: boolean, hapticEnabled: boolean): void {
-  if (hapticEnabled && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+function playReminderFeedback(opts: {
+  soundEnabled: boolean;
+  hapticEnabled: boolean;
+  alarmTone?: AlarmTone;
+  vibrationPattern?: VibrationPattern;
+  vibrationOnly?: boolean;
+  ttsEnabled?: boolean;
+  ttsText?: string;
+  lang?: AppLang;
+}): void {
+  const {
+    soundEnabled,
+    hapticEnabled,
+    alarmTone = 'default',
+    vibrationPattern = 'rapidPulses',
+    vibrationOnly = false,
+    ttsEnabled = false,
+    ttsText,
+    lang = 'es',
+  } = opts;
+
+  if (
+    hapticEnabled &&
+    vibrationPattern !== 'off' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.vibrate === 'function'
+  ) {
     try {
-      navigator.vibrate([140, 70, 140]);
+      const pattern =
+        vibrationPattern === 'gentle'
+          ? [120, 90, 120]
+          : vibrationPattern === 'intense'
+            ? [320, 110, 320, 110, 420]
+            : [140, 70, 140, 70, 180];
+      navigator.vibrate(pattern);
     } catch {
       // ignore unsupported vibration
     }
   }
-  if (!soundEnabled || typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(784, now);
-    osc.frequency.setValueAtTime(1046, now + 0.12);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.3);
-    window.setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 500);
-  } catch {
-    // ignore autoplay restriction
+
+  if (!vibrationOnly && soundEnabled && typeof window !== 'undefined') {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        let dur = 0.32;
+        if (alarmTone === 'chime') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.14);
+          osc.frequency.setValueAtTime(783.99, now + 0.28);
+          dur = 0.48;
+        } else if (alarmTone === 'bell') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.setValueAtTime(1174.66, now + 0.14);
+          dur = 0.42;
+        } else if (alarmTone === 'urgent') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(987.77, now);
+          osc.frequency.setValueAtTime(1318.51, now + 0.11);
+          osc.frequency.setValueAtTime(987.77, now + 0.22);
+          osc.frequency.setValueAtTime(1318.51, now + 0.33);
+          dur = 0.48;
+        } else {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(784, now);
+          osc.frequency.setValueAtTime(1046, now + 0.12);
+          dur = 0.32;
+        }
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(alarmTone === 'urgent' ? 0.18 : 0.14, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+        window.setTimeout(() => {
+          ctx.close().catch(() => {});
+        }, 700);
+      }
+    } catch {
+      // ignore autoplay restriction
+    }
+  }
+
+  if (
+    !vibrationOnly &&
+    ttsEnabled &&
+    ttsText &&
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window
+  ) {
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(ttsText);
+      utter.lang = tr(lang, { es: 'es-AR', en: 'en-US', pt: 'pt-BR' });
+      utter.rate = 1.02;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore speech synthesis errors
+    }
   }
 }
 
@@ -348,38 +460,84 @@ export function App() {
   const [initialPrefs] = useState(() => loadPreferences());
   const initialMapViewRef = useRef<MapViewport>(initialPrefs.mapView ?? DEFAULT_CABA_VIEW);
 
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof initialPrefs.darkMode === 'boolean') {
-      return initialPrefs.darkMode;
-    }
-    if (typeof window === 'undefined') return true;
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  // Local device settings (adapted from Baquía Radar: nearby radius, accessibility, visible chips, offline)
-  const [appSettings, setAppSettings] = useState<ParkingSettingsState>(() => ({
-    nearbyEnabled: initialPrefs.nearbyEnabled ?? false,
-    nearbyRadiusMeters: initialPrefs.nearbyRadiusMeters ?? 500,
-    nearbyAnchor: initialPrefs.nearbyAnchor ?? 'auto',
-    visibleLayerChips: initialPrefs.visibleLayerChips ?? [...ALL_LAYER_CHIP_KEYS],
-    uiScale: initialPrefs.uiScale ?? 'normal',
-    highContrast: initialPrefs.highContrast ?? false,
-    colorblindFriendly: initialPrefs.colorblindFriendly ?? false,
-    highlightSelectedElement: initialPrefs.highlightSelectedElement ?? true,
-    reducedMotion: initialPrefs.reducedMotion ?? false,
-    hapticAlerts: initialPrefs.hapticAlerts ?? true,
-    soundAlerts: initialPrefs.soundAlerts ?? true,
-    offlineMode: initialPrefs.offlineMode ?? false,
-  }));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const buildSettingsFromPrefs = useCallback(
+    (prefs: StoredPreferences): ParkingSettingsState => ({
+      themeMode:
+        prefs.themeMode ??
+        (typeof prefs.darkMode === 'boolean' ? (prefs.darkMode ? 'dark' : 'light') : 'system'),
+      amoledBlack: prefs.amoledBlack ?? false,
+      language: prefs.language ?? 'system',
+      nearbyEnabled: prefs.nearbyEnabled ?? false,
+      nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? 500,
+      nearbyAnchor: prefs.nearbyAnchor ?? 'auto',
+      visibleLayerChips: prefs.visibleLayerChips ?? [...ALL_LAYER_CHIP_KEYS],
+      layerChipOrder: prefs.layerChipOrder ?? [...ALL_LAYER_CHIP_KEYS],
+      uiScale: prefs.uiScale ?? 'normal',
+      highContrast: prefs.highContrast ?? false,
+      colorblindFriendly: prefs.colorblindFriendly ?? false,
+      highlightSelectedElement: prefs.highlightSelectedElement ?? true,
+      reducedMotion: prefs.reducedMotion ?? false,
+      hapticAlerts: prefs.hapticAlerts ?? true,
+      soundAlerts: prefs.soundAlerts ?? true,
+      alertProfile: prefs.alertProfile ?? 'medium',
+      alarmTone: prefs.alarmTone ?? 'default',
+      vibrationPattern: prefs.vibrationPattern ?? 'rapidPulses',
+      vibrationOnly: prefs.vibrationOnly ?? false,
+      ttsAlerts: prefs.ttsAlerts ?? false,
+      confirmFinishSession: prefs.confirmFinishSession ?? true,
+      stayHours: prefs.stayHours ?? 3,
+      remEnabled: prefs.remEnabled ?? true,
+      remLeadMin: prefs.remLeadMin ?? 30,
+      vehicleProfile: prefs.vehicleProfile ?? 'car',
+      residentMibaEnabled: prefs.residentMibaEnabled ?? false,
+      residentMibaLat: prefs.residentMibaLat,
+      residentMibaLng: prefs.residentMibaLng,
+      residentMibaLabel: prefs.residentMibaLabel,
+      coordinateFormat: prefs.coordinateFormat ?? 'decimal',
+      mapOrientation: prefs.mapOrientation ?? 'northUp',
+      saveSearchHistory: prefs.saveSearchHistory ?? true,
+      offlineMode: prefs.offlineMode ?? false,
+    }),
+    [],
+  );
+
+  // Local device settings (100% parity with Flutter Android + Baquía Alarm / Radar)
+  const [appSettings, setAppSettings] = useState<ParkingSettingsState>(() =>
+    buildSettingsFromPrefs(initialPrefs),
+  );
   const appSettingsRef = useRef(appSettings);
   appSettingsRef.current = appSettings;
+
+  const darkMode =
+    appSettings.themeMode === 'dark' ||
+    (appSettings.themeMode === 'system' && systemPrefersDark);
+  const lang: AppLang = useMemo(
+    () => resolveAppLang(appSettings.language),
+    [appSettings.language],
+  );
+  const langRef = useRef<AppLang>(lang);
+  langRef.current = lang;
+
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [legendOpen, setLegendOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Reference anchors for the nearby radius filter
+  // Reference anchors for the nearby radius filter & Resident MiBA
   const [gpsCenter, setGpsCenter] = useState<{ lng: number; lat: number } | null>(null);
   const [searchAnchor, setSearchAnchor] = useState<{ lng: number; lat: number; label: string } | null>(null);
   const [mapCenter, setMapCenter] = useState<{ lng: number; lat: number }>(() => ({
@@ -392,11 +550,9 @@ export function App() {
   const [liveNowMs, setLiveNowMs] = useState<number>(() => getOfficialNowMs());
   const [timeMode, setTimeMode] = useState<'live' | 'custom'>('live');
   const [customStartMs, setCustomStartMs] = useState<number>(() => getOfficialNowMs());
-  const [stayHours, setStayHours] = useState<number>(() => initialPrefs.stayHours ?? 3);
-
-  // Configurable Reminder (opt-in + user lead minutes, persisted locally)
-  const [remEnabled, setRemEnabled] = useState<boolean>(() => initialPrefs.remEnabled ?? true);
-  const [remLeadMin, setRemLeadMin] = useState<number>(() => initialPrefs.remLeadMin ?? 30);
+  const stayHours = appSettings.stayHours;
+  const remEnabled = appSettings.remEnabled;
+  const remLeadMin = appSettings.remLeadMin;
 
   // Map layers & interaction
   const [layers, setLayers] = useState<LayerVisibility>(DEFAULT_LAYERS);
@@ -416,9 +572,10 @@ export function App() {
     typeof window !== 'undefined' ? window.innerWidth <= 920 : false,
   );
 
-  // Address / Barrio Search
+  // Address / Barrio Search + local search history (up to 12 items)
   const [searchText, setSearchText] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>(() => loadSearchHistory());
   const searchAbortRef = useRef<AbortController | null>(null);
   const lastNominatimAtRef = useRef<number>(0);
   const nominatimBackoffUntilRef = useRef<number>(0);
@@ -463,45 +620,129 @@ export function App() {
       const id = toastSeqRef.current++;
       setToasts((prev) => [...prev.slice(-2), { id, title, body, tone, actionHref, actionLabel }]);
       window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
+        setToasts((prev) => prev.filter((item) => item.id !== id));
       }, 6500);
     },
     [],
   );
 
-  const updateAppSettings = useCallback((patch: Partial<ParkingSettingsState>) => {
-    setAppSettings((prev) => {
-      const next = { ...prev, ...patch };
-      savePreferencesPatch(next);
-      return next;
-    });
+  const updateAppSettings = useCallback(
+    (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => {
+      const { clearResidentMiba, ...rest } = patch;
+      if (rest.vehicleProfile === 'moto' || rest.vehicleProfile === 'utility') {
+        setLayers((prev) => (prev.cajones ? prev : { ...prev, cajones: true }));
+      }
+      setAppSettings((prev) => {
+        const next: ParkingSettingsState = {
+          ...prev,
+          ...rest,
+          ...(clearResidentMiba
+            ? {
+                residentMibaEnabled: false,
+                residentMibaLat: undefined,
+                residentMibaLng: undefined,
+                residentMibaLabel: undefined,
+              }
+            : {}),
+        };
+        const darkPatch =
+          rest.themeMode === 'dark'
+            ? { darkMode: true }
+            : rest.themeMode === 'light'
+              ? { darkMode: false }
+              : {};
+        savePreferencesPatch({ ...next, ...darkPatch });
+        return next;
+      });
+    },
+    [],
+  );
+
+  const setStayHours = useCallback(
+    (hours: number) => updateAppSettings({ stayHours: hours }),
+    [updateAppSettings],
+  );
+  const setRemEnabled = useCallback(
+    (enabled: boolean) => updateAppSettings({ remEnabled: enabled }),
+    [updateAppSettings],
+  );
+  const setRemLeadMin = useCallback(
+    (mins: number) => updateAppSettings({ remLeadMin: mins }),
+    [updateAppSettings],
+  );
+
+  const handleImportPreferences = useCallback(
+    (prefs: StoredPreferences) => {
+      setAppSettings((prev) => {
+        const merged: StoredPreferences = { ...prev, ...prefs };
+        const next = buildSettingsFromPrefs(merged);
+        savePreferencesPatch(merged);
+        return next;
+      });
+    },
+    [buildSettingsFromPrefs],
+  );
+
+  const handleResetDefaults = useCallback(() => {
+    clearAllPreferences();
+    setAppSettings(buildSettingsFromPrefs({}));
+  }, [buildSettingsFromPrefs]);
+
+  const handleClearSearchHistory = useCallback(() => {
+    clearSearchHistory();
+    setSearchHistory([]);
   }, []);
 
-  const handleImportPreferences = useCallback((prefs: StoredPreferences) => {
-    if (typeof prefs.darkMode === 'boolean') setDarkMode(prefs.darkMode);
-    if (typeof prefs.stayHours === 'number') setStayHours(prefs.stayHours);
-    if (typeof prefs.remEnabled === 'boolean') setRemEnabled(prefs.remEnabled);
-    if (typeof prefs.remLeadMin === 'number') setRemLeadMin(prefs.remLeadMin);
-    setAppSettings((prev) => {
-      const next: ParkingSettingsState = {
-        nearbyEnabled: prefs.nearbyEnabled ?? prev.nearbyEnabled,
-        nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? prev.nearbyRadiusMeters,
-        nearbyAnchor: prefs.nearbyAnchor ?? prev.nearbyAnchor,
-        visibleLayerChips: prefs.visibleLayerChips ?? prev.visibleLayerChips,
-        uiScale: prefs.uiScale ?? prev.uiScale,
-        highContrast: prefs.highContrast ?? prev.highContrast,
-        colorblindFriendly: prefs.colorblindFriendly ?? prev.colorblindFriendly,
-        highlightSelectedElement:
-          prefs.highlightSelectedElement ?? prev.highlightSelectedElement,
-        reducedMotion: prefs.reducedMotion ?? prev.reducedMotion,
-        hapticAlerts: prefs.hapticAlerts ?? prev.hapticAlerts,
-        soundAlerts: prefs.soundAlerts ?? prev.soundAlerts,
-        offlineMode: prefs.offlineMode ?? prev.offlineMode,
-      };
-      savePreferencesPatch({ ...prefs, ...next });
-      return next;
+  const recordSearchHistory = useCallback(
+    (label: string, lat: number, lng: number, sub?: string) => {
+      if (!appSettingsRef.current.saveSearchHistory) return;
+      const updated = addSearchHistoryEntry({ label, lat, lng, sub });
+      setSearchHistory(updated);
+    },
+    [],
+  );
+
+  const handleSetResidentMibaHere = useCallback(() => {
+    const anchor = searchAnchor ?? (gpsCenter ? { ...gpsCenter, label: 'GPS' } : { ...mapCenter, label: 'CABA' });
+    updateAppSettings({
+      residentMibaEnabled: true,
+      residentMibaLat: anchor.lat,
+      residentMibaLng: anchor.lng,
+      residentMibaLabel: anchor.label,
     });
-  }, []);
+    pushToast(
+      t(langRef.current, 'residentMibaTitle'),
+      t(langRef.current, 'residentMibaSaved', { label: anchor.label }),
+      'ok',
+    );
+  }, [gpsCenter, mapCenter, pushToast, searchAnchor, updateAppSettings]);
+
+  const handleTestAlarm = useCallback(() => {
+    const s = appSettingsRef.current;
+    const currentLang = langRef.current;
+    const speech = t(currentLang, 'testAlarmSpeech', { mins: s.remLeadMin });
+    playReminderFeedback({
+      soundEnabled: s.soundAlerts,
+      hapticEnabled: s.hapticAlerts,
+      alarmTone: s.alarmTone,
+      vibrationPattern: s.vibrationPattern,
+      vibrationOnly: s.vibrationOnly,
+      ttsEnabled: s.ttsAlerts,
+      ttsText: speech,
+      lang: currentLang,
+    });
+    const profileLabel =
+      s.alertProfile === 'soft'
+        ? t(currentLang, 'alertProfileSoft')
+        : s.alertProfile === 'intense'
+          ? t(currentLang, 'alertProfileIntense')
+          : t(currentLang, 'alertProfileMedium');
+    pushToast(
+      t(currentLang, 'testAlarmBtn'),
+      t(currentLang, 'testAlarmTriggered', { profile: profileLabel }),
+      'ok',
+    );
+  }, [pushToast]);
 
   const handleToggleFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -518,26 +759,24 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Apply dark mode & accessibility attributes on <html>
-  const didMountThemeRef = useRef(false);
+  // Apply dark mode, AMOLED pure black, language, and accessibility attributes on <html>
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    if (!didMountThemeRef.current) {
-      didMountThemeRef.current = true;
-      return;
-    }
-    savePreferencesPatch({ darkMode });
-  }, [darkMode]);
+    const root = document.documentElement;
+    root.classList.toggle('dark', darkMode);
+    if (darkMode && appSettings.amoledBlack) root.setAttribute('data-amoled', 'true');
+    else root.removeAttribute('data-amoled');
+  }, [darkMode, appSettings.amoledBlack]);
 
   useEffect(() => {
     const root = document.documentElement;
+    root.lang = lang;
     if (appSettings.uiScale === 'normal') root.removeAttribute('data-ui-scale');
     else root.setAttribute('data-ui-scale', appSettings.uiScale);
     if (appSettings.highContrast) root.setAttribute('data-contrast', 'high');
     else root.removeAttribute('data-contrast');
     if (appSettings.reducedMotion) root.setAttribute('data-motion', 'reduced');
     else root.removeAttribute('data-motion');
-  }, [appSettings.uiScale, appSettings.highContrast, appSettings.reducedMotion]);
+  }, [lang, appSettings.uiScale, appSettings.highContrast, appSettings.reducedMotion]);
 
   // Never keep report pick mode or draft modal active after signing out
   useEffect(() => {
@@ -546,15 +785,6 @@ export function App() {
       setReportDraft(null);
     }
   }, [user]);
-
-  const didMountPrefsRef = useRef(false);
-  useEffect(() => {
-    if (!didMountPrefsRef.current) {
-      didMountPrefsRef.current = true;
-      return;
-    }
-    savePreferencesPatch({ stayHours, remEnabled, remLeadMin });
-  }, [stayHours, remEnabled, remLeadMin]);
 
   // Sync official server time on mount, throttle resync on visibilitychange (30m); skipped in offlineMode
   useEffect(() => {
@@ -745,15 +975,37 @@ export function App() {
         const res = await fb.fetchPublicSignReports({ force });
         setReports(res.items);
         if (force) {
+          const curLang = langRef.current;
           pushToast(
-            'Reportes actualizados',
-            `${res.items.length} reporte${res.items.length === 1 ? '' : 's'} de la comunidad cargados.`,
+            tr(curLang, {
+              es: 'Reportes actualizados',
+              en: 'Reports updated',
+              pt: 'Relatos atualizados',
+            }),
+            tr(curLang, {
+              es: `${res.items.length} reporte${res.items.length === 1 ? '' : 's'} de la comunidad cargados.`,
+              en: `${res.items.length} community report${res.items.length === 1 ? '' : 's'} loaded.`,
+              pt: `${res.items.length} relato${res.items.length === 1 ? '' : 's'} da comunidade carregados.`,
+            }),
             'info',
           );
         }
       } catch (err) {
         console.error(err);
-        pushToast('No se pudieron cargar los reportes', 'Revisá tu conexión e intentá nuevamente.', 'warn');
+        const curLang = langRef.current;
+        pushToast(
+          tr(curLang, {
+            es: 'No se pudieron cargar los reportes',
+            en: 'Could not load reports',
+            pt: 'Não foi possível carregar os relatos',
+          }),
+          tr(curLang, {
+            es: 'Revisá tu conexión e intentá nuevamente.',
+            en: 'Check your connection and try again.',
+            pt: 'Verifique sua conexão e tente novamente.',
+          }),
+          'warn',
+        );
       } finally {
         setLoadingReports(false);
       }
@@ -897,22 +1149,49 @@ export function App() {
       const isMed = activeSession.rule === 5 || activeSession.rule === 6;
       const nowMs = getOfficialNowMs();
       const minsLeft = Math.max(0, Math.round((activeSession.nextChangeMs - nowMs) / 60_000));
+      const curLang = langRef.current;
       const title =
         minsLeft <= 1
           ? isMed
-            ? '🔔 ¡Arrancó el horario Blinkay!'
-            : '🔔 ¡Pasó a PROHIBIDO ESTACIONAR!'
+            ? tr(curLang, {
+                es: '🔔 ¡Arrancó el horario Blinkay!',
+                en: '🔔 Blinkay metered hours started!',
+                pt: '🔔 Começou o horário Blinkay!',
+              })
+            : tr(curLang, {
+                es: '🔔 ¡Pasó a PROHIBIDO ESTACIONAR!',
+                en: '🔔 NO PARKING is now active!',
+                pt: '🔔 Agora é PROIBIDO ESTACIONAR!',
+              })
           : isMed
-            ? `🔔 En ${minsLeft} min arranca Blinkay`
-            : `🔔 En ${minsLeft} min pasa a PROHIBIDO`;
+            ? tr(curLang, {
+                es: `🔔 En ${minsLeft} min arranca Blinkay`,
+                en: `🔔 Blinkay starts in ${minsLeft} min`,
+                pt: `🔔 Blinkay começa em ${minsLeft} min`,
+              })
+            : tr(curLang, {
+                es: `🔔 En ${minsLeft} min pasa a PROHIBIDO`,
+                en: `🔔 No Parking starts in ${minsLeft} min`,
+                pt: `🔔 Proibido estacionar em ${minsLeft} min`,
+              });
       const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, nowMs)}).`;
-      playReminderFeedback(appSettingsRef.current.soundAlerts, appSettingsRef.current.hapticAlerts);
+      const s = appSettingsRef.current;
+      playReminderFeedback({
+        soundEnabled: s.soundAlerts,
+        hapticEnabled: s.hapticAlerts,
+        alarmTone: s.alarmTone,
+        vibrationPattern: s.vibrationPattern,
+        vibrationOnly: s.vibrationOnly,
+        ttsEnabled: s.ttsAlerts,
+        ttsText: `${title.replace('🔔 ', '')}. ${activeSession.street} ${activeSession.altura}.`,
+        lang: curLang,
+      });
       pushToast(
         title,
         body,
         isMed ? 'warn' : 'danger',
         isMed ? 'https://webapp.blinkay.app/' : undefined,
-        isMed ? 'Abrir Blinkay' : undefined,
+        isMed ? t(curLang, 'openBlinkay') : undefined,
       );
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, icon: '/icon.svg' });
@@ -954,20 +1233,84 @@ export function App() {
     if (res.user) return { user: res.user, fb };
     if (res.needsExternalBrowser) {
       setAuthFallbackUrl(fb.getStandaloneAuthUrl());
+      const curLang = langRef.current;
       pushToast(
-        'Inicio de sesión requerido',
-        'Si tu navegador bloqueó la ventana de Google, abrí la app en una pestaña nueva para iniciar sesión.',
+        tr(curLang, {
+          es: 'Inicio de sesión requerido',
+          en: 'Sign-in required',
+          pt: 'Login necessário',
+        }),
+        tr(curLang, {
+          es: 'Si tu navegador bloqueó la ventana de Google, abrí la app en una pestaña nueva para iniciar sesión.',
+          en: 'If your browser blocked the Google popup, open the app in a new tab to sign in.',
+          pt: 'Se o navegador bloqueou a janela do Google, abra o app em uma nova aba para entrar.',
+        }),
         'warn',
       );
     }
     return null;
   }, [ensureFirebaseReady, pushToast]);
 
+  const handleBackupToCloud = useCallback(async () => {
+    const curLang = langRef.current;
+    const authCtx = await ensureSignedIn();
+    if (!authCtx) return;
+    try {
+      const json = exportPreferencesJson(appSettingsRef.current);
+      await authCtx.fb.savePreferencesBackupToCloud(json);
+      pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupSavedToast'), 'ok');
+    } catch {
+      pushToast(
+        t(curLang, 'cloudBackupTitle'),
+        tr(curLang, {
+          es: 'No se pudo guardar el respaldo en la nube. Intentá nuevamente.',
+          en: 'Could not save cloud backup. Please try again.',
+          pt: 'Não foi possível salvar o backup na nuvem. Tente novamente.',
+        }),
+        'danger',
+      );
+    }
+  }, [ensureSignedIn, pushToast]);
+
+  const handleRestoreFromCloud = useCallback(async () => {
+    const curLang = langRef.current;
+    const authCtx = await ensureSignedIn();
+    if (!authCtx) return;
+    try {
+      const backup = await authCtx.fb.loadPreferencesBackupFromCloud();
+      if (!backup?.preferencesJson) {
+        pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupEmptyToast'), 'info');
+        return;
+      }
+      const parsed = parseImportedPreferencesJson(backup.preferencesJson);
+      handleImportPreferences(parsed);
+      pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupRestoredToast'), 'ok');
+    } catch {
+      pushToast(
+        t(curLang, 'cloudBackupTitle'),
+        tr(curLang, {
+          es: 'No se pudo restaurar el respaldo desde la nube.',
+          en: 'Could not restore backup from cloud.',
+          pt: 'Não foi possível restaurar o backup da nuvem.',
+        }),
+        'danger',
+      );
+    }
+  }, [ensureSignedIn, handleImportPreferences, pushToast]);
+
   const handleManualSignIn = async () => {
     const fb = await ensureFirebaseReady();
     const res = await fb.signInWithGoogle();
+    const curLang = langRef.current;
     if (res.user) {
-      pushToast('Sesión iniciada', `Hola, ${res.user.displayName?.split(' ')[0] || 'Conductor'}.`, 'ok');
+      const name =
+        res.user.displayName?.split(' ')[0] ||
+        tr(curLang, { es: 'Conductor', en: 'Driver', pt: 'Motorista' });
+      pushToast(
+        tr(curLang, { es: 'Sesión iniciada', en: 'Signed in', pt: 'Sessão iniciada' }),
+        tr(curLang, { es: `Hola, ${name}.`, en: `Hi, ${name}.`, pt: `Olá, ${name}.` }),
+        'ok',
+      );
     } else if (res.needsExternalBrowser) {
       setAuthFallbackUrl(fb.getStandaloneAuthUrl());
     }
@@ -975,13 +1318,22 @@ export function App() {
 
   const handleCopyBlinkay = useCallback(
     (addr: string, rawLabel: string) => {
+      const curLang = langRef.current;
       const done = () => {
         pushToast(
-          '📋 Dirección copiada para Blinkay',
-          `${addr} (${rawLabel}). Verificá el tramo en Blinkay antes de confirmar.`,
+          tr(curLang, {
+            es: '📋 Dirección copiada para Blinkay',
+            en: '📋 Address copied for Blinkay',
+            pt: '📋 Endereço copiado para o Blinkay',
+          }),
+          tr(curLang, {
+            es: `${addr} (${rawLabel}). Verificá el tramo en Blinkay antes de confirmar.`,
+            en: `${addr} (${rawLabel}). Confirm the exact block inside Blinkay before paying.`,
+            pt: `${addr} (${rawLabel}). Confirme o trecho no Blinkay antes de finalizar.`,
+          }),
           'ok',
           'https://webapp.blinkay.app/',
-          'Abrir Blinkay Web',
+          t(curLang, 'openBlinkay'),
         );
       };
       if (navigator.clipboard?.writeText) {
@@ -995,7 +1347,7 @@ export function App() {
 
   const handleCopiedField = useCallback(
     (label: string, value: string) => {
-      pushToast(`📋 ${label} copiada`, value, 'ok');
+      pushToast(t(langRef.current, 'copiedToast', { label, value }), value, 'ok');
     },
     [pushToast],
   );
@@ -1014,6 +1366,7 @@ export function App() {
     lngLat: [number, number];
   }) => {
     setSavingParking(true);
+    const curLang = langRef.current;
     try {
       const authCtx = await ensureSignedIn();
       if (!authCtx) return;
@@ -1059,16 +1412,32 @@ export function App() {
       setSessions([created]);
 
       pushToast(
-        '🚗 Ubicación guardada',
+        tr(curLang, {
+          es: '🚗 Ubicación guardada',
+          en: '🚗 Parked location saved',
+          pt: '🚗 Local salvo',
+        }),
         `${vereda.props.calle} ${vereda.props.alt}${
           remEnabled && ev.nextChangeMs
-            ? ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`
+            ? tr(curLang, {
+                es: ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
+                en: ` · Reminder ${remLeadMin} min before (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
+                pt: ` · Lembrete ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
+              })
             : '.'
         }`,
         'ok',
       );
     } catch {
-      pushToast('No se pudo guardar', 'Revisá tu conexión e intentá nuevamente.', 'danger');
+      pushToast(
+        tr(curLang, { es: 'No se pudo guardar', en: 'Could not save', pt: 'Não foi possível salvar' }),
+        tr(curLang, {
+          es: 'Revisá tu conexión e intentá nuevamente.',
+          en: 'Check your connection and try again.',
+          pt: 'Verifique sua conexão e tente novamente.',
+        }),
+        'danger',
+      );
     } finally {
       setSavingParking(false);
     }
@@ -1086,8 +1455,17 @@ export function App() {
     schedule: SignReportSchedule;
     note: string;
   }) => {
+    const curLang = langRef.current;
     if (!userRef.current) {
-      pushToast('Iniciá sesión primero', 'Para reportar un cartel debés ingresar con tu cuenta de Google.', 'warn');
+      pushToast(
+        tr(curLang, { es: 'Iniciá sesión primero', en: 'Sign in first', pt: 'Entre primeiro' }),
+        tr(curLang, {
+          es: 'Para reportar un cartel debés ingresar con tu cuenta de Google.',
+          en: 'Sign in with your Google account to report a street sign.',
+          pt: 'Entre com sua conta Google para relatar uma placa.',
+        }),
+        'warn',
+      );
       setReportDraft(null);
       setReportPickMode(false);
       return;
@@ -1096,7 +1474,15 @@ export function App() {
     try {
       const fb = await ensureFirebaseReady();
       if (!fb.auth.currentUser) {
-        pushToast('Sesión requerida', 'Volvé a iniciar sesión con Google para publicar el reporte.', 'warn');
+        pushToast(
+          tr(curLang, { es: 'Sesión requerida', en: 'Sign-in required', pt: 'Login necessário' }),
+          tr(curLang, {
+            es: 'Volvé a iniciar sesión con Google para publicar el reporte.',
+            en: 'Please sign in with Google again to publish the report.',
+            pt: 'Entre novamente com o Google para publicar o relato.',
+          }),
+          'warn',
+        );
         setReportDraft(null);
         setReportPickMode(false);
         return;
@@ -1111,18 +1497,34 @@ export function App() {
       setLayers((prev) => (prev.community ? prev : { ...prev, community: true }));
       setReportDraft(null);
       setReportPickMode(false);
-      pushToast('Reporte publicado', `${CATEGORY_LABELS[payload.category]} en ${payload.street}.`, 'ok');
+      pushToast(
+        tr(curLang, { es: 'Reporte publicado', en: 'Report published', pt: 'Relato publicado' }),
+        `${localizeReportCategory(payload.category, curLang)} · ${payload.street}.`,
+        'ok',
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.startsWith('RATE_LIMIT_ACTIVE:')) {
         const secs = msg.split(':')[1] || '60';
         pushToast(
-          'Esperá un momento',
-          `Por seguridad podés publicar 1 reporte por minuto. Intentá de nuevo en ~${secs} s.`,
+          tr(curLang, { es: 'Esperá un momento', en: 'Please wait a moment', pt: 'Aguarde um momento' }),
+          tr(curLang, {
+            es: `Por seguridad podés publicar 1 reporte por minuto. Intentá de nuevo en ~${secs} s.`,
+            en: `For safety, you can publish 1 report per minute. Try again in ~${secs} s.`,
+            pt: `Por segurança, você pode publicar 1 relato por minuto. Tente novamente em ~${secs} s.`,
+          }),
           'warn',
         );
       } else {
-        pushToast('Error al publicar', 'Verificá los campos e intentá de nuevo.', 'danger');
+        pushToast(
+          tr(curLang, { es: 'Error al publicar', en: 'Could not publish', pt: 'Erro ao publicar' }),
+          tr(curLang, {
+            es: 'Verificá los campos e intentá de nuevo.',
+            en: 'Check the fields and try again.',
+            pt: 'Verifique os campos e tente novamente.',
+          }),
+          'danger',
+        );
       }
     } finally {
       setSubmittingReport(false);
@@ -1134,6 +1536,7 @@ export function App() {
     if (!authCtx) return;
     const prevSummary = votesByReportRef.current[reportId];
     if (prevSummary?.mine === vote) return;
+    const curLang = langRef.current;
     try {
       await authCtx.fb.voteSignReport(reportId, vote, {
         knownExistingVote: prevSummary?.mine,
@@ -1159,29 +1562,62 @@ export function App() {
         [reportId]: { confirm, gone, mine: vote, loading: false, loadedAtMs },
       }));
       pushToast(
-        vote === 'confirm' ? 'Confirmación registrada' : 'Reporte marcado como desactualizado',
-        'Gracias por ayudar a mantener el mapa al día.',
+        vote === 'confirm'
+          ? tr(curLang, { es: 'Confirmación registrada', en: 'Confirmation saved', pt: 'Confirmação registrada' })
+          : tr(curLang, {
+              es: 'Reporte marcado como desactualizado',
+              en: 'Report marked as outdated',
+              pt: 'Relato marcado como desatualizado',
+            }),
+        tr(curLang, {
+          es: 'Gracias por ayudar a mantener el mapa al día.',
+          en: 'Thanks for helping keep the map up to date.',
+          pt: 'Obrigado por ajudar a manter o mapa atualizado.',
+        }),
         'ok',
       );
     } catch {
-      pushToast('No se pudo registrar el voto', 'Intentá nuevamente.', 'danger');
+      pushToast(
+        tr(curLang, { es: 'No se pudo registrar el voto', en: 'Could not save vote', pt: 'Não foi possível votar' }),
+        tr(curLang, { es: 'Intentá nuevamente.', en: 'Please try again.', pt: 'Tente novamente.' }),
+        'danger',
+      );
     }
   };
 
-  // Search barrio (instant local, accent-insensitive) or CABA street address (cached Nominatim with throttle/backoff)
+  // Search barrio (instant local, accent-insensitive), saved history, or CABA street address (cached Nominatim)
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchText.trim();
     if (!q) return;
+    const curLang = langRef.current;
     const qNorm = normalizeDiacritics(q);
+
+    const historyHit = searchHistory.find((h) => normalizeDiacritics(h.label) === qNorm);
+    if (historyHit) {
+      setSearchAnchor({ lng: historyHit.lng, lat: historyHit.lat, label: historyHit.label });
+      recordSearchHistory(historyHit.label, historyHit.lat, historyHit.lng, historyHit.sub);
+      mapHandleRef.current?.flyTo(historyHit.lng, historyHit.lat, 16);
+      return;
+    }
+
     const barrioMatch = BARRIOS_SEARCH_INDEX.find((b) => b.norm.includes(qNorm))?.item;
     if (barrioMatch && !/\d/.test(q)) {
       setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+      recordSearchHistory(barrioMatch.name, barrioMatch.center[1], barrioMatch.center[0], 'CABA');
       mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       return;
     }
     if (qNorm.length < 3) {
-      pushToast('Búsqueda muy corta', 'Escribí al menos 3 letras o elegí un barrio.', 'info');
+      pushToast(
+        tr(curLang, { es: 'Búsqueda muy corta', en: 'Query too short', pt: 'Busca muito curta' }),
+        tr(curLang, {
+          es: 'Escribí al menos 3 letras o elegí un barrio.',
+          en: 'Type at least 3 letters or pick a neighborhood.',
+          pt: 'Digite pelo menos 3 letras ou escolha um bairro.',
+        }),
+        'info',
+      );
       return;
     }
 
@@ -1189,6 +1625,7 @@ export function App() {
     const cachedHit = cacheMap[qNorm];
     if (cachedHit && Date.now() - cachedHit.ts < GEOCODE_CACHE_TTL_MS) {
       setSearchAnchor({ lng: cachedHit.lng, lat: cachedHit.lat, label: q });
+      recordSearchHistory(q, cachedHit.lat, cachedHit.lng, 'CABA');
       mapHandleRef.current?.flyTo(cachedHit.lng, cachedHit.lat, 16.5);
       return;
     }
@@ -1196,11 +1633,16 @@ export function App() {
     if (appSettingsRef.current.offlineMode) {
       if (barrioMatch) {
         setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+        recordSearchHistory(barrioMatch.name, barrioMatch.center[1], barrioMatch.center[0], 'CABA');
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
         pushToast(
-          'Modo sin conexión activo',
-          'Buscá por barrio local o desactivá "Modo sin conexión" en Ajustes para geocodificar calles.',
+          t(curLang, 'offlineModeTitle'),
+          tr(curLang, {
+            es: 'Buscá por barrio local o desactivá "Modo sin conexión" en Ajustes para geocodificar calles.',
+            en: 'Search local neighborhoods or disable Offline Mode in Settings to geocode street addresses.',
+            pt: 'Busque bairros locais ou desative o Modo offline nos Ajustes para geocodificar endereços.',
+          }),
           'warn',
         );
       }
@@ -1211,9 +1653,22 @@ export function App() {
     if (nowMs < nominatimBackoffUntilRef.current) {
       if (barrioMatch) {
         setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+        recordSearchHistory(barrioMatch.name, barrioMatch.center[1], barrioMatch.center[0], 'CABA');
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
-        pushToast('Buscador temporalmente limitado', 'Esperá unos segundos antes de buscar otra dirección.', 'warn');
+        pushToast(
+          tr(curLang, {
+            es: 'Buscador temporalmente limitado',
+            en: 'Search temporarily rate-limited',
+            pt: 'Busca temporariamente limitada',
+          }),
+          tr(curLang, {
+            es: 'Esperá unos segundos antes de buscar otra dirección.',
+            en: 'Please wait a few seconds before searching another address.',
+            pt: 'Aguarde alguns segundos antes de buscar outro endereço.',
+          }),
+          'warn',
+        );
       }
       return;
     }
@@ -1250,6 +1705,7 @@ export function App() {
           if (Number.isFinite(lng) && Number.isFinite(lat)) {
             writeGeocodeCache(qNorm, lng, lat);
             setSearchAnchor({ lng, lat, label: q });
+            recordSearchHistory(q, lat, lng, 'CABA');
             mapHandleRef.current?.flyTo(lng, lat, 16.5);
             return;
           }
@@ -1257,17 +1713,35 @@ export function App() {
       }
       if (barrioMatch) {
         setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+        recordSearchHistory(barrioMatch.name, barrioMatch.center[1], barrioMatch.center[0], 'CABA');
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
-        pushToast('Sin resultados en CABA', `No encontramos "${q}" dentro de la Ciudad de Buenos Aires.`, 'info');
+        pushToast(
+          tr(curLang, { es: 'Sin resultados en CABA', en: 'No results in Buenos Aires', pt: 'Sem resultados em Buenos Aires' }),
+          tr(curLang, {
+            es: `No encontramos "${q}" dentro de la Ciudad de Buenos Aires.`,
+            en: `We could not find "${q}" within Buenos Aires City.`,
+            pt: `Não encontramos "${q}" dentro da Cidade de Buenos Aires.`,
+          }),
+          'info',
+        );
       }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       if (barrioMatch) {
         setSearchAnchor({ lng: barrioMatch.center[0], lat: barrioMatch.center[1], label: barrioMatch.name });
+        recordSearchHistory(barrioMatch.name, barrioMatch.center[1], barrioMatch.center[0], 'CABA');
         mapHandleRef.current?.flyTo(barrioMatch.center[0], barrioMatch.center[1], 15);
       } else {
-        pushToast('No se pudo buscar ahora', 'Verificá tu conexión o probá buscando por barrio.', 'warn');
+        pushToast(
+          tr(curLang, { es: 'No se pudo buscar ahora', en: 'Search unavailable right now', pt: 'Não foi possível buscar agora' }),
+          tr(curLang, {
+            es: 'Verificá tu conexión o probá buscando por barrio.',
+            en: 'Check your connection or try searching by neighborhood.',
+            pt: 'Verifique sua conexão ou tente buscar por bairro.',
+          }),
+          'warn',
+        );
       }
     } finally {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
@@ -1315,7 +1789,16 @@ export function App() {
   const toggleLayer = async (k: keyof LayerVisibility) => {
     if (k === 'community' && !layers.community) {
       if (appSettingsRef.current.offlineMode) {
-        pushToast('Modo sin conexión activo', 'Desactivalo en Ajustes para cargar reportes comunitarios.', 'warn');
+        const curLang = langRef.current;
+        pushToast(
+          t(curLang, 'offlineModeTitle'),
+          tr(curLang, {
+            es: 'Desactivalo en Ajustes para cargar reportes comunitarios.',
+            en: 'Disable Offline Mode in Settings to load community reports.',
+            pt: 'Desative o Modo offline nos Ajustes para carregar relatos comunitários.',
+          }),
+          'warn',
+        );
         return;
       }
       if (!user) {
@@ -1377,6 +1860,31 @@ export function App() {
   }, [appSettings.nearbyEnabled, appSettings.nearbyAnchor, gpsCenter, searchAnchor, mapCenter]);
 
   const nearbyRadiusMeters = appSettings.nearbyEnabled ? appSettings.nearbyRadiusMeters : null;
+
+  // Resident MiBA 300 m home anchor (renders emerald circle on map + exact distance badge on metered blocks)
+  const residentMibaCenter = useMemo<{ lng: number; lat: number } | null>(() => {
+    if (
+      !appSettings.residentMibaEnabled ||
+      typeof appSettings.residentMibaLat !== 'number' ||
+      typeof appSettings.residentMibaLng !== 'number'
+    ) {
+      return null;
+    }
+    return { lat: appSettings.residentMibaLat, lng: appSettings.residentMibaLng };
+  }, [appSettings.residentMibaEnabled, appSettings.residentMibaLat, appSettings.residentMibaLng]);
+
+  // Ordered & visible map layer chips (syncs custom reorder from Settings)
+  const orderedVisibleLayerChips = useMemo<LayerChipKey[]>(() => {
+    const visibleSet = new Set<LayerChipKey>(appSettings.visibleLayerChips);
+    const ordered: LayerChipKey[] = [];
+    for (const key of appSettings.layerChipOrder) {
+      if (visibleSet.has(key) && !ordered.includes(key)) ordered.push(key);
+    }
+    for (const key of ALL_LAYER_CHIP_KEYS) {
+      if (visibleSet.has(key) && !ordered.includes(key)) ordered.push(key);
+    }
+    return ordered;
+  }, [appSettings.layerChipOrder, appSettings.visibleLayerChips]);
 
   const artStart = toArtParts(activeStartMs);
   const isNightTime = artStart.hour >= 20 || artStart.hour < 6;
@@ -1458,43 +1966,59 @@ export function App() {
       };
     }
     if (aveWindow.crossesIntoActive && aveWindow.firstOnMs) {
-      return { title: 'Avenidas (7–21 h)', atMs: aveWindow.firstOnMs, isMed: false, crosses: true };
+      return {
+        title: tr(lang, { es: 'Avenidas (7–21 h)', en: 'Avenues (7am–9pm)', pt: 'Avenidas (7h–21h)' }),
+        atMs: aveWindow.firstOnMs,
+        isMed: false,
+        crosses: true,
+      };
     }
     if (medWindow.crossesIntoActive && medWindow.firstOnMs) {
-      return { title: 'Zona Medida / Cajones', atMs: medWindow.firstOnMs, isMed: true, crosses: true };
+      return {
+        title: tr(lang, { es: 'Zona Medida / Cajones', en: 'Metered / Loading Bays', pt: 'Área Rotativa / Baias' }),
+        atMs: medWindow.firstOnMs,
+        isMed: true,
+        crosses: true,
+      };
     }
     if (medWindow.nowActive && medWindow.firstOffMs) {
-      return { title: 'Cierre horario Medido', atMs: medWindow.firstOffMs, isMed: true, crosses: false };
+      return {
+        title: tr(lang, { es: 'Cierre horario Medido', en: 'Metered hours end', pt: 'Fim do horário rotativo' }),
+        atMs: medWindow.firstOffMs,
+        isMed: true,
+        crosses: false,
+      };
     }
     return null;
-  }, [selected, selectedVeredaEval, aveWindow, medWindow]);
+  }, [selected, selectedVeredaEval, aveWindow, medWindow, lang]);
 
   return (
     <div className="app-shell">
       {/* Toasts */}
       <div className="toast-host" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.tone}`}>
+        {toasts.map((toastItem) => (
+          <div key={toastItem.id} className={`toast ${toastItem.tone}`}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <strong>{t.title}</strong>
+              <strong>{toastItem.title}</strong>
               <button
                 type="button"
                 style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
-                onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
+                onClick={() => setToasts((p) => p.filter((x) => x.id !== toastItem.id))}
+                aria-label={t(lang, 'close')}
               >
                 <X size={13} />
               </button>
             </div>
-            <div style={{ color: 'var(--muted)', marginTop: 3, lineHeight: 1.35 }}>{t.body}</div>
-            {t.actionHref && (
+            <div style={{ color: 'var(--muted)', marginTop: 3, lineHeight: 1.35 }}>{toastItem.body}</div>
+            {toastItem.actionHref && (
               <div style={{ marginTop: 6 }}>
                 <a
-                  href={t.actionHref}
+                  href={toastItem.actionHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn primary chip"
                 >
-                  <ExternalLink size={12} /> {t.actionLabel || 'Abrir'}
+                  <ExternalLink size={12} /> {toastItem.actionLabel || t(lang, 'open')}
                 </a>
               </div>
             )}
@@ -1507,16 +2031,22 @@ export function App() {
         <div className="brand">
           <div className="brand-mark">E</div>
           <div>
-            <h1>Baquía Estacionar · CABA</h1>
+            <h1>{t(lang, 'appName')} · CABA</h1>
             <p>
-              Hora oficial ART: <strong>{fmtArtShort(activeStartMs, liveNowMs)}</strong>
-              {timeMode === 'custom' ? ' (simulada)' : ''} ·{' '}
+              {tr(lang, { es: 'Hora oficial ART:', en: 'Official ART time:', pt: 'Hora oficial ART:' })}{' '}
+              <strong>{fmtArtShort(activeStartMs, liveNowMs)}</strong>
+              {timeMode === 'custom'
+                ? tr(lang, { es: ' (simulada)', en: ' (planned)', pt: ' (simulada)' })
+                : ''}{' '}
+              ·{' '}
               {clockStatus.source === 'server'
-                ? 'sincronizada'
+                ? tr(lang, { es: 'sincronizada', en: 'synced', pt: 'sincronizada' })
                 : clockStatus.source === 'gps'
                   ? 'GPS'
-                  : 'reloj local'}
-              {todayHolidayName ? ` · Feriado: ${todayHolidayName}` : ''}
+                  : tr(lang, { es: 'reloj local', en: 'local clock', pt: 'relógio local' })}
+              {todayHolidayName
+                ? ` · ${tr(lang, { es: 'Feriado', en: 'Holiday', pt: 'Feriado' })}: ${todayHolidayName}`
+                : ''}
             </p>
           </div>
         </div>
@@ -1529,15 +2059,30 @@ export function App() {
               style={{ width: 175 }}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Calle, altura o barrio..."
+              placeholder={
+                appSettings.offlineMode
+                  ? t(lang, 'searchOfflineHint')
+                  : t(lang, 'searchPlaceholder')
+              }
               list="caba-barrios-list"
             />
             <datalist id="caba-barrios-list">
+              {appSettings.saveSearchHistory &&
+                searchHistory.map((h) => (
+                  <option key={`hist-${h.label}`} value={h.label}>
+                    {`🕒 ${h.label}`}
+                  </option>
+                ))}
               {BARRIOS_LIST.map((b) => (
                 <option key={b.name} value={b.name} />
               ))}
             </datalist>
-            <button className="btn" type="submit" disabled={searching} title="Buscar dirección o barrio">
+            <button
+              className="btn"
+              type="submit"
+              disabled={searching}
+              title={t(lang, 'searchPlaceholder')}
+            >
               <Search size={13} />
             </button>
           </form>
@@ -1548,13 +2093,17 @@ export function App() {
               className={`btn chip ${timeMode === 'live' ? 'primary' : ''}`}
               onClick={() => applyQuickScenario('live')}
             >
-              <Clock size={12} /> Ahora
+              <Clock size={12} /> {t(lang, 'now')}
             </button>
             <button
               type="button"
               className="btn chip"
               onClick={() => applyQuickScenario('eve_1930')}
-              title="Simular día hábil 19:30 (3 h)"
+              title={tr(lang, {
+                es: 'Simular día hábil 19:30 (3 h)',
+                en: 'Simulate weekday 19:30 (3h)',
+                pt: 'Simular dia útil 19:30 (3h)',
+              })}
             >
               19:30
             </button>
@@ -1562,7 +2111,11 @@ export function App() {
               type="button"
               className="btn chip"
               onClick={() => applyQuickScenario('night_22')}
-              title="Simular noche hábil 22:00 (11 h)"
+              title={tr(lang, {
+                es: 'Simular noche hábil 22:00 (11 h)',
+                en: 'Simulate weekday night 22:00 (11h)',
+                pt: 'Simular noite útil 22:00 (11h)',
+              })}
             >
               22:00 (11h)
             </button>
@@ -1570,9 +2123,13 @@ export function App() {
               type="button"
               className="btn chip"
               onClick={() => applyQuickScenario('sat_10')}
-              title="Simular Sábado 10:00 (4 h)"
+              title={tr(lang, {
+                es: 'Simular Sábado 10:00 (4 h)',
+                en: 'Simulate Saturday 10:00 (4h)',
+                pt: 'Simular Sábado 10:00 (4h)',
+              })}
             >
-              Sáb 10:00
+              {tr(lang, { es: 'Sáb 10:00', en: 'Sat 10:00', pt: 'Sáb 10:00' })}
             </button>
 
             <input
@@ -1585,14 +2142,18 @@ export function App() {
                 setCustomStartMs(ms);
                 setTimeMode('custom');
               }}
-              title="Hora de llegada (hora oficial Buenos Aires)"
+              title={tr(lang, {
+                es: 'Hora de llegada (hora oficial Buenos Aires)',
+                en: 'Arrival time (Buenos Aires official time)',
+                pt: 'Horário de chegada (hora oficial de Buenos Aires)',
+              })}
             />
             <select
               className="select"
               style={{ padding: '4px 6px' }}
               value={stayHours}
               onChange={(e) => setStayHours(Number(e.target.value))}
-              title="Duración estimada de estadía"
+              title={t(lang, 'timeStayDuration')}
             >
               {[1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14].map((h) => (
                 <option key={h} value={h}>
@@ -1612,20 +2173,28 @@ export function App() {
             }}
             title={
               user
-                ? 'Reportar un cartel de estacionamiento tocando el mapa'
-                : 'Iniciá sesión con Google para reportar carteles'
+                ? t(lang, 'reportSignTooltip')
+                : tr(lang, {
+                    es: 'Iniciá sesión con Google para reportar carteles',
+                    en: 'Sign in with Google to report signs',
+                    pt: 'Entre com o Google para relatar placas',
+                  })
             }
           >
             {user ? <Flag size={12} /> : <Lock size={11} />}{' '}
-            {reportPickMode ? 'Tocá el mapa...' : user ? 'Reportar cartel' : 'Reportar'}
+            {reportPickMode
+              ? tr(lang, { es: 'Tocá el mapa…', en: 'Tap the map…', pt: 'Toque no mapa…' })
+              : user
+                ? t(lang, 'reportSignTooltip')
+                : tr(lang, { es: 'Reportar', en: 'Report', pt: 'Relatar' })}
           </button>
 
           <button
             type="button"
             className={`btn chip ${appSettings.nearbyEnabled ? 'radius-on' : ''}`}
             onClick={() => setSettingsOpen(true)}
-            title="Ajustes (radio de distancia, accesibilidad, chips y modo offline)"
-            aria-label="Abrir ajustes"
+            title={t(lang, 'settingsTooltip')}
+            aria-label={t(lang, 'settingsTooltip')}
           >
             <Settings size={13} />
           </button>
@@ -1633,9 +2202,9 @@ export function App() {
           <button
             type="button"
             className="btn chip"
-            onClick={() => setDarkMode((d) => !d)}
-            title="Cambiar tema claro/oscuro"
-            aria-label="Cambiar tema"
+            onClick={() => updateAppSettings({ themeMode: darkMode ? 'light' : 'dark' })}
+            title={darkMode ? t(lang, 'themeToLight') : t(lang, 'themeToDark')}
+            aria-label={darkMode ? t(lang, 'themeToLight') : t(lang, 'themeToDark')}
           >
             {darkMode ? <Sun size={13} /> : <Moon size={13} />}
           </button>
@@ -1648,13 +2217,13 @@ export function App() {
                 const fb = await ensureFirebaseReady();
                 await fb.signOutUser();
               }}
-              title={`Salir (${user.displayName || user.email || ''})`}
+              title={`${t(lang, 'signOut')} (${user.displayName || user.email || ''})`}
             >
-              <LogOut size={12} /> {user.displayName?.split(' ')[0] || 'Cuenta'}
+              <LogOut size={12} /> {user.displayName?.split(' ')[0] || tr(lang, { es: 'Cuenta', en: 'Account', pt: 'Conta' })}
             </button>
           ) : (
             <button type="button" className="btn chip primary" onClick={handleManualSignIn}>
-              <LogIn size={12} /> Ingresar
+              <LogIn size={12} /> {t(lang, 'signIn')}
             </button>
           )}
         </div>
@@ -1669,22 +2238,34 @@ export function App() {
         >
           <span>
             <AlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-            El reloj de tu dispositivo difiere ~{Math.round(Math.abs(clockStatus.skewMs) / 60_000)} min de la hora
-            oficial de Buenos Aires. Las reglas y recordatorios se calculan con hora oficial (ART).
+            {t(lang, 'timeClockSkewWarning', {
+              mins: Math.round(Math.abs(clockStatus.skewMs) / 60_000),
+            })}
           </span>
         </div>
       )}
 
       {authFallbackUrl && !user && (
         <div className="ribbon" style={{ background: 'rgba(37,99,235,0.14)' }}>
-          <span>Para iniciar sesión con Google desde esta vista previa, abrí la app en tu navegador:</span>
+          <span>
+            {tr(lang, {
+              es: 'Para iniciar sesión con Google desde esta vista previa, abrí la app en tu navegador:',
+              en: 'To sign in with Google from this preview, open the app in your browser:',
+              pt: 'Para entrar com o Google a partir desta prévia, abra o app no navegador:',
+            })}
+          </span>
           <a
             href={authFallbackUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="btn primary chip"
           >
-            <ExternalLink size={12} /> Open in Browser to Sign In
+            <ExternalLink size={12} />{' '}
+            {tr(lang, {
+              es: 'Abrir en navegador para ingresar',
+              en: 'Open in Browser to Sign In',
+              pt: 'Abrir no navegador para entrar',
+            })}
           </a>
         </div>
       )}
@@ -1697,30 +2278,55 @@ export function App() {
           </strong>
           {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
             <span className="badge danger">
-              ⚠ Avenidas PROHIBIDAS desde {fmtArtShort(aveWindow.firstOnMs, liveNowMs)}
+              {tr(lang, {
+                es: `⚠ Avenidas PROHIBIDAS desde ${fmtArtShort(aveWindow.firstOnMs, liveNowMs)}`,
+                en: `⚠ Avenues NO PARKING from ${fmtArtShort(aveWindow.firstOnMs, liveNowMs)}`,
+                pt: `⚠ Avenidas PROIBIDAS a partir de ${fmtArtShort(aveWindow.firstOnMs, liveNowMs)}`,
+              })}
             </span>
           ) : !aveWindow.nowActive ? (
             <span className="badge temp">
-              ⏱ Avenidas libres hasta {aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, liveNowMs) : 'próx. hábil'}
+              {tr(lang, {
+                es: `⏱ Avenidas libres hasta ${aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, liveNowMs) : 'próx. hábil'}`,
+                en: `⏱ Avenues free until ${aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, liveNowMs) : 'next weekday'}`,
+                pt: `⏱ Avenidas livres até ${aveWindow.nextOnMs ? fmtArtShort(aveWindow.nextOnMs, liveNowMs) : 'próx. dia útil'}`,
+              })}
             </span>
           ) : (
-            <span className="badge warn">Avenidas prohibidas ahora (7–21 h)</span>
+            <span className="badge warn">
+              {tr(lang, {
+                es: 'Avenidas prohibidas ahora (7–21 h)',
+                en: 'Avenues no parking now (7am–9pm)',
+                pt: 'Avenidas proibidas agora (7h–21h)',
+              })}
+            </span>
           )}
 
           {medWindow.crossesIntoActive && medWindow.firstOnMs ? (
             <span className="badge warn">
-              ⚠ Medido y Cajones arrancan {fmtArtShort(medWindow.firstOnMs, liveNowMs)} ({fmtDuration(medWindow.activeMins)} pagos)
+              {tr(lang, {
+                es: `⚠ Medido y Cajones arrancan ${fmtArtShort(medWindow.firstOnMs, liveNowMs)} (${fmtDuration(medWindow.activeMins)} pagos)`,
+                en: `⚠ Metered & Bays start ${fmtArtShort(medWindow.firstOnMs, liveNowMs)} (${fmtDuration(medWindow.activeMins)} paid)`,
+                pt: `⚠ Rotativo e Baias começam ${fmtArtShort(medWindow.firstOnMs, liveNowMs)} (${fmtDuration(medWindow.activeMins)} pagos)`,
+              })}
             </span>
           ) : medWindow.nowActive ? (
             <span className="badge paid">
-              Medido activo · {fmtDuration(medWindow.activeMins)} pagos
-              {medWindow.firstOffMs ? ` (gratis ${fmtArtHM(medWindow.firstOffMs)})` : ''}
+              {tr(lang, {
+                es: `Medido activo · ${fmtDuration(medWindow.activeMins)} pagos${medWindow.firstOffMs ? ` (gratis ${fmtArtHM(medWindow.firstOffMs)})` : ''}`,
+                en: `Metered active · ${fmtDuration(medWindow.activeMins)} paid${medWindow.firstOffMs ? ` (free ${fmtArtHM(medWindow.firstOffMs)})` : ''}`,
+                pt: `Rotativo ativo · ${fmtDuration(medWindow.activeMins)} pagos${medWindow.firstOffMs ? ` (grátis ${fmtArtHM(medWindow.firstOffMs)})` : ''}`,
+              })}
             </span>
           ) : (
             <span className="badge ok">
-              Medido gratis toda tu estadía
+              {tr(lang, {
+                es: 'Medido gratis toda tu estadía',
+                en: 'Metered parking free for your entire stay',
+                pt: 'Rotativo grátis durante toda a estadia',
+              })}
               {tomorrowHolidayName
-                ? ` · Mañana ${fmtArtDayTag(activeStartMs + 86_400_000)}: ${tomorrowHolidayName}`
+                ? ` · ${tr(lang, { es: 'Mañana', en: 'Tomorrow', pt: 'Amanhã' })} ${fmtArtDayTag(activeStartMs + 86_400_000)}: ${tomorrowHolidayName}`
                 : ''}
             </span>
           )}
@@ -1728,29 +2334,45 @@ export function App() {
           {centroWindow.nowActive ? (
             <span
               className="badge info"
-              title="Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite"
+              title={tr(lang, {
+                es: 'Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite',
+                en: 'Law 5.786 defines a REBAC permit (Mon–Fri 11am–4pm), though GCBA currently keeps free circulation open',
+                pt: 'A Lei 5.786 prevê permissão REBAC (Seg–Sex 11h–16h), mas o GCBA mantém atualmente circulação livre',
+              })}
             >
-              Centro Ley 5.786 (11–16 h · libre circ. vigente)
+              {tr(lang, {
+                es: 'Centro Ley 5.786 (11–16 h · libre circ. vigente)',
+                en: 'Downtown Law 5.786 (11am–4pm · free entry active)',
+                pt: 'Centro Lei 5.786 (11h–16h · circulação livre vigente)',
+              })}
             </span>
           ) : centroWindow.crossesIntoActive && centroWindow.firstOnMs ? (
             <span
               className="badge info"
-              title="Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite"
+              title={tr(lang, {
+                es: 'Ley 5.786 prevé permiso REBAC (Lun–Vie 11–16 h), pero el GCBA mantiene actualmente la libre circulación sin trámite',
+                en: 'Law 5.786 defines a REBAC permit (Mon–Fri 11am–4pm), though GCBA currently keeps free circulation open',
+                pt: 'A Lei 5.786 prevê permissão REBAC (Seg–Sex 11h–16h), mas o GCBA mantém atualmente circulação livre',
+              })}
             >
-              Centro Ley 5.786 desde {fmtArtShort(centroWindow.firstOnMs, liveNowMs)} (libre circ. vigente)
+              {tr(lang, {
+                es: `Centro Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)} (libre circ. vigente)`,
+                en: `Downtown Law 5.786 from ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)} (free entry active)`,
+                pt: `Centro Lei 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)} (circulação livre vigente)`,
+              })}
             </span>
           ) : null}
 
           {appSettings.offlineMode && (
             <span className="badge warn">
-              <WifiOff size={11} /> Sin conexión
+              <WifiOff size={11} /> {t(lang, 'offline')}
             </span>
           )}
         </div>
 
         <div className="bar-group">
           <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--muted)', fontSize: 11 }}>
-            Privacidad
+            {tr(lang, { es: 'Privacidad', en: 'Privacy', pt: 'Privacidade' })}
           </a>
         </div>
       </div>
@@ -1778,6 +2400,8 @@ export function App() {
             reportPickMode={Boolean(user && reportPickMode)}
             nearbyCenter={nearbyCenter}
             nearbyRadiusMeters={nearbyRadiusMeters}
+            residentMibaCenter={residentMibaCenter}
+            mapOrientation={appSettings.mapOrientation}
             selectedFeature={selected}
             highlightSelectedElement={appSettings.highlightSelectedElement}
             colorblindFriendly={appSettings.colorblindFriendly}
@@ -1789,148 +2413,101 @@ export function App() {
             mapHandleRef={mapHandleRef}
           />
 
-          {/* Floating Layer Toggles + Quick Distance Filter */}
+          {/* Floating Layer Toggles (custom order + ES/EN/PT) + Compass North-Reset + Quick Distance Filter */}
           <div className="map-floating-top">
             <div className="glass-box layer-bar">
-              {appSettings.visibleLayerChips.includes('veredas') && (
-                <button type="button" className={`btn chip ${layers.veredas ? 'on' : ''}`} onClick={() => toggleLayer('veredas')}>
-                  <LayerSwatch
-                    chip="veredas"
-                    colorblindFriendly={appSettings.colorblindFriendly}
-                    onlyMapillaryAlerts={layers.onlyMapillaryAlerts}
-                    aveWindow={aveWindow}
-                    medWindow={medWindow}
-                  />
-                  {LAYER_CHIP_LABELS.veredas}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('busZones') && (
-                <button type="button" className={`btn chip ${layers.busZones ? 'on' : ''}`} onClick={() => toggleLayer('busZones')}>
-                  <LayerSwatch chip="busZones" />
-                  {LAYER_CHIP_LABELS.busZones}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('garages') && (
-                <button type="button" className={`btn chip ${layers.garages ? 'on' : ''}`} onClick={() => toggleLayer('garages')}>
-                  <LayerSwatch chip="garages" />
-                  {LAYER_CHIP_LABELS.garages}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('cajones') && (
-                <button type="button" className={`btn chip ${layers.cajones ? 'on' : ''}`} onClick={() => toggleLayer('cajones')}>
-                  <LayerSwatch
-                    chip="cajones"
-                    colorblindFriendly={appSettings.colorblindFriendly}
-                    cajWindow={cajWindow}
-                  />
-                  {LAYER_CHIP_LABELS.cajones}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('entornos') && (
-                <button
-                  type="button"
-                  className={`btn chip ${layers.entornos ? 'on' : ''}`}
-                  onClick={() => toggleLayer('entornos')}
-                  title="Escuelas (±10 m / Sube y Baja), hospitales, comisarías/bomberos, pasos a nivel (±50 m), bocas de Subte, bancos y embajadas"
-                >
-                  <LayerSwatch chip="entornos" />
-                  {LAYER_CHIP_LABELS.entornos}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('zonasRestringidas') && (
-                <button
-                  type="button"
-                  className={`btn chip ${layers.zonasRestringidas ? 'on' : ''}`}
-                  onClick={() => toggleLayer('zonasRestringidas')}
-                  title="Área Ambiental Buenos Aires Centro (Ley 5.786, Lun–Vie 11–16 h), calles de convivencia/peatonales, carriles exclusivos y puentes/túneles"
-                >
-                  <LayerSwatch chip="zonasRestringidas" centroWindow={centroWindow} />
-                  {LAYER_CHIP_LABELS.zonasRestringidas}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('extrasUrbanos') && (
-                <button
-                  type="button"
-                  className={`btn chip ${layers.extrasUrbanos ? 'on' : ''}`}
-                  onClick={() => toggleLayer('extrasUrbanos')}
-                  title="Ferias barriales FIAB (con horario por día), decks gastronómicos otorgados y estaciones Ecobici sobre calzada"
-                >
-                  <LayerSwatch chip="extrasUrbanos" />
-                  {LAYER_CHIP_LABELS.extrasUrbanos}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('mapillary') && (
-                <button
-                  type="button"
-                  className={`btn chip ${layers.mapillary ? 'on' : ''}`}
-                  onClick={() => toggleLayer('mapillary')}
-                  title="Carteles viales detectados por visión artificial en fotos callejeras de Mapillary (desde 2023)"
-                >
-                  <LayerSwatch chip="mapillary" />
-                  {LAYER_CHIP_LABELS.mapillary}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('ciclovias') && (
-                <button type="button" className={`btn chip ${layers.ciclovias ? 'on' : ''}`} onClick={() => toggleLayer('ciclovias')}>
-                  <LayerSwatch chip="ciclovias" />
-                  {LAYER_CHIP_LABELS.ciclovias}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('metrobus') && (
-                <button type="button" className={`btn chip ${layers.metrobus ? 'on' : ''}`} onClick={() => toggleLayer('metrobus')}>
-                  <LayerSwatch chip="metrobus" />
-                  {LAYER_CHIP_LABELS.metrobus}
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('community') && (
-                <button
-                  type="button"
-                  className={`btn chip ${layers.community ? 'on' : ''}`}
-                  onClick={() => toggleLayer('community')}
-                  title="Cargar reportes comunitarios (bajo demanda)"
-                >
-                  <LayerSwatch chip="community" />
-                  {LAYER_CHIP_LABELS.community}
-                  {user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
-                </button>
-              )}
-              {user && layers.community && appSettings.visibleLayerChips.includes('community') && (
-                <button
-                  type="button"
-                  className="btn chip"
-                  disabled={loadingReports}
-                  onClick={() => loadCommunityReports(true)}
-                  title="Actualizar reportes comunitarios"
-                  aria-label="Actualizar reportes comunitarios"
-                >
-                  <RefreshCw size={12} />
-                </button>
-              )}
-              {appSettings.visibleLayerChips.includes('onlyMapillaryAlerts') && (
-                <button
-                  type="button"
-                  className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
-                  onClick={() => toggleLayer('onlyMapillaryAlerts')}
-                  title="Mostrar solo cuadras donde Mapillary detectó un cartel de prohibido en una calle que GCBA marca libre"
-                >
-                  <LayerSwatch chip="onlyMapillaryAlerts" />
-                  {LAYER_CHIP_LABELS.onlyMapillaryAlerts}
-                </button>
-              )}
-              {(
-                [
-                  'delitoAutomotor',
-                  'riesgoHidrico',
-                  'cortesTransito',
-                  'contenedores',
-                  'playasPublicas',
-                  'camarasControl',
-                  'cargadoresEv',
-                  'arboladoRiesgo',
-                  'estadiosAcarreo',
-                ] as const
-              ).map((chipKey) =>
-                appSettings.visibleLayerChips.includes(chipKey) ? (
+              {orderedVisibleLayerChips.map((chipKey) => {
+                const label = localizeLayerChipLabel(chipKey, lang);
+                if (chipKey === 'veredas') {
+                  return (
+                    <button
+                      key={chipKey}
+                      type="button"
+                      className={`btn chip ${layers.veredas ? 'on' : ''}`}
+                      onClick={() => toggleLayer('veredas')}
+                    >
+                      <LayerSwatch
+                        chip="veredas"
+                        colorblindFriendly={appSettings.colorblindFriendly}
+                        onlyMapillaryAlerts={layers.onlyMapillaryAlerts}
+                        aveWindow={aveWindow}
+                        medWindow={medWindow}
+                      />
+                      {label}
+                    </button>
+                  );
+                }
+                if (chipKey === 'cajones') {
+                  return (
+                    <button
+                      key={chipKey}
+                      type="button"
+                      className={`btn chip ${layers.cajones ? 'on' : ''}`}
+                      onClick={() => toggleLayer('cajones')}
+                    >
+                      <LayerSwatch
+                        chip="cajones"
+                        colorblindFriendly={appSettings.colorblindFriendly}
+                        cajWindow={cajWindow}
+                      />
+                      {label}
+                    </button>
+                  );
+                }
+                if (chipKey === 'zonasRestringidas') {
+                  return (
+                    <button
+                      key={chipKey}
+                      type="button"
+                      className={`btn chip ${layers.zonasRestringidas ? 'on' : ''}`}
+                      onClick={() => toggleLayer('zonasRestringidas')}
+                    >
+                      <LayerSwatch chip="zonasRestringidas" centroWindow={centroWindow} />
+                      {label}
+                    </button>
+                  );
+                }
+                if (chipKey === 'community') {
+                  return (
+                    <span key={chipKey} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className={`btn chip ${layers.community ? 'on' : ''}`}
+                        onClick={() => toggleLayer('community')}
+                      >
+                        <LayerSwatch chip="community" />
+                        {label}
+                        {user && layers.community ? ` (${loadingReports ? '…' : reports.length})` : ''}
+                      </button>
+                      {user && layers.community && (
+                        <button
+                          type="button"
+                          className="btn chip"
+                          disabled={loadingReports}
+                          onClick={() => loadCommunityReports(true)}
+                          title={t(lang, 'accountRefreshCommunityBtn')}
+                          aria-label={t(lang, 'accountRefreshCommunityBtn')}
+                        >
+                          <RefreshCw size={12} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                }
+                if (chipKey === 'onlyMapillaryAlerts') {
+                  return (
+                    <button
+                      key={chipKey}
+                      type="button"
+                      className={`btn chip warn ${layers.onlyMapillaryAlerts ? 'on' : ''}`}
+                      onClick={() => toggleLayer('onlyMapillaryAlerts')}
+                    >
+                      <LayerSwatch chip="onlyMapillaryAlerts" />
+                      {label}
+                    </button>
+                  );
+                }
+                return (
                   <button
                     key={chipKey}
                     type="button"
@@ -1938,18 +2515,29 @@ export function App() {
                     onClick={() => toggleLayer(chipKey)}
                   >
                     <LayerSwatch chip={chipKey} />
-                    {LAYER_CHIP_LABELS[chipKey]}
+                    {label}
                   </button>
-                ) : null,
+                );
+              })}
+              {appSettings.mapOrientation === 'headingUp' && (
+                <button
+                  type="button"
+                  className="btn chip"
+                  onClick={() => mapHandleRef.current?.resetNorth?.()}
+                  title={t(lang, 'mapNorthReset')}
+                  aria-label={t(lang, 'mapNorthReset')}
+                >
+                  <Compass size={12} /> N
+                </button>
               )}
               <label
                 className={`btn chip ${appSettings.nearbyEnabled ? 'radius-on' : ''}`}
                 style={{ gap: 3, padding: '2px 6px' }}
-                title="Mostrar solo capas dentro de una distancia máxima"
+                title={t(lang, 'nearbyTitle')}
               >
                 <Compass size={11} />
                 <select
-                  aria-label="Filtrar por distancia"
+                  aria-label={t(lang, 'nearbyTitle')}
                   value={appSettings.nearbyEnabled ? String(appSettings.nearbyRadiusMeters) : '0'}
                   onChange={(e) => {
                     const meters = Number(e.target.value);
@@ -1971,7 +2559,7 @@ export function App() {
                   }}
                 >
                   <option value="0" style={{ color: '#0f172a', background: '#ffffff' }}>
-                    Radio: Todo
+                    {tr(lang, { es: 'Radio: Todo', en: 'Radius: All', pt: 'Raio: Todos' })}
                   </option>
                   {[200, 400, 600, 1000, 1500, 2000, 3000].map((m) => (
                     <option key={m} value={String(m)} style={{ color: '#0f172a', background: '#ffffff' }}>
@@ -2013,6 +2601,7 @@ export function App() {
             layers.arboladoRiesgo ||
             layers.estadiosAcarreo ||
             appSettings.nearbyEnabled ||
+            residentMibaCenter ||
             layers.community) && (
             <div className="glass-box map-legend">
               <button
@@ -2020,17 +2609,22 @@ export function App() {
                 className="btn chip"
                 onClick={() => setLegendOpen((v) => !v)}
                 aria-expanded={legendOpen}
-                title={legendOpen ? 'Ocultar referencias' : 'Mostrar referencias del mapa'}
+                title={t(lang, 'legendTooltip')}
                 style={{ padding: '2px 7px', fontSize: 10.5 }}
               >
                 {legendOpen ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
-                Leyenda
+                {tr(lang, { es: 'Leyenda', en: 'Legend', pt: 'Legenda' })}
               </button>
               {legendOpen && (
                 <>
                   {layers.veredas && layers.onlyMapillaryAlerts && (
                     <span>
-                      <i className="swatch dashed" style={{ color: '#f97316' }} /> ⚠ Cuadra con cartel Mapillary
+                      <i className="swatch dashed" style={{ color: '#f97316' }} />{' '}
+                      {tr(lang, {
+                        es: '⚠ Cuadra con cartel Mapillary',
+                        en: '⚠ Block with Mapillary sign',
+                        pt: '⚠ Quadra com placa Mapillary',
+                      })}
                     </span>
                   )}
                   {layers.veredas && !layers.onlyMapillaryAlerts && (
@@ -2040,7 +2634,7 @@ export function App() {
                           className="swatch"
                           style={{ background: appSettings.colorblindFriendly ? '#0072b2' : '#10b981' }}
                         />{' '}
-                        Libre 24 h
+                        {tr(lang, { es: 'Libre 24 h', en: 'Free 24h', pt: 'Livre 24h' })}
                       </span>
                       {(!aveWindow.nowActive || !medWindow.nowActive) && (
                         <span>
@@ -2048,7 +2642,7 @@ export function App() {
                             className="swatch dashed"
                             style={{ color: appSettings.colorblindFriendly ? '#56b4e9' : '#84cc16' }}
                           />{' '}
-                          Libre temporal
+                          {tr(lang, { es: 'Libre temporal', en: 'Temporarily free', pt: 'Livre temporário' })}
                         </span>
                       )}
                       {aveWindow.crossesIntoActive && aveWindow.firstOnMs ? (
@@ -2062,25 +2656,27 @@ export function App() {
                             className="swatch"
                             style={{ background: appSettings.colorblindFriendly ? '#e69f00' : '#f59e0b' }}
                           />{' '}
-                          Av. 7–21 h
+                          {tr(lang, { es: 'Av. 7–21 h', en: 'Av. 7am–9pm', pt: 'Av. 7h–21h' })}
                         </span>
                       ) : null}
                       {medWindow.nowActive ? (
                         <>
                           <span>
-                            <i className="swatch" style={{ background: '#3b82f6' }} /> Simple
+                            <i className="swatch" style={{ background: '#3b82f6' }} />{' '}
+                            {tr(lang, { es: 'Simple', en: 'Flat', pt: 'Simples' })}
                           </span>
                           <span>
                             <i
                               className="swatch"
                               style={{ background: appSettings.colorblindFriendly ? '#cc79a7' : '#8b5cf6' }}
                             />{' '}
-                            Progresiva
+                            {tr(lang, { es: 'Progresiva', en: 'Progressive', pt: 'Progressiva' })}
                           </span>
                         </>
                       ) : medWindow.crossesIntoActive && medWindow.firstOnMs ? (
                         <span>
-                          <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠ Medido{' '}
+                          <i className="swatch dashed" style={{ color: '#c026d3' }} /> ⚠{' '}
+                          {tr(lang, { es: 'Medido', en: 'Metered', pt: 'Rotativo' })}{' '}
                           {fmtArtShort(medWindow.firstOnMs, liveNowMs)}
                         </span>
                       ) : null}
@@ -2089,18 +2685,20 @@ export function App() {
                           className="swatch"
                           style={{ background: appSettings.colorblindFriendly ? '#d55e00' : '#ef4444' }}
                         />{' '}
-                        Prohibido 24 h
+                        {tr(lang, { es: 'Prohibido 24 h', en: 'No parking 24h', pt: 'Proibido 24h' })}
                       </span>
                     </>
                   )}
                   {layers.busZones && (
                     <span>
-                      <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} /> Parada ±10m
+                      <i className="swatch" style={{ background: '#be123c', border: '1px solid #fde047' }} />{' '}
+                      {localizeLayerChipLabel('busZones', lang)}
                     </span>
                   )}
                   {layers.ciclovias && (
                     <span>
-                      <i className="swatch dashed" style={{ color: '#06b6d4' }} /> Ciclovía
+                      <i className="swatch dashed" style={{ color: '#06b6d4' }} />{' '}
+                      {localizeLayerChipLabel('ciclovias', lang)}
                     </span>
                   )}
                   {layers.metrobus && (
@@ -2122,12 +2720,13 @@ export function App() {
                                 : '#84cc16',
                         }}
                       />{' '}
-                      Cajón/Taxi
+                      {localizeLayerChipLabel('cajones', lang)}
                     </span>
                   )}
                   {layers.entornos && (
                     <span>
-                      <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} /> Entornos (E/+/!/X/S/$/D)
+                      <i className="swatch dot" style={{ background: '#d97706', border: '1.5px solid #fde047' }} />{' '}
+                      {localizeLayerChipLabel('entornos', lang)} (E/+/!/X/S/$/D)
                     </span>
                   )}
                   {layers.zonasRestringidas && (
@@ -2136,83 +2735,98 @@ export function App() {
                         className="swatch dashed"
                         style={{ color: centroWindow.nowActive ? '#e11d48' : '#a855f7' }}
                       />{' '}
-                      Centro/Peat.
+                      {localizeLayerChipLabel('zonasRestringidas', lang)}
                     </span>
                   )}
                   {layers.extrasUrbanos && (
                     <>
                       <span>
-                        <i className="swatch dashed" style={{ color: '#e11d48' }} /> Ferias FIAB
+                        <i className="swatch dashed" style={{ color: '#e11d48' }} />{' '}
+                        {tr(lang, { es: 'Ferias FIAB', en: 'FIAB Fairs', pt: 'Feiras FIAB' })}
                       </span>
                       <span>
-                        <i className="swatch dot" style={{ background: '#b45309' }} /> Decks/Bici
+                        <i className="swatch dot" style={{ background: '#b45309' }} /> Decks/Ecobici
                       </span>
                     </>
                   )}
                   {layers.garages && (
                     <span>
-                      <i className="swatch dot" style={{ background: '#0284c7' }} /> Garage pago
+                      <i className="swatch dot" style={{ background: '#0284c7' }} />{' '}
+                      {localizeLayerChipLabel('garages', lang)}
                     </span>
                   )}
                   {layers.mapillary && (
                     <span>
-                      <i className="swatch dot" style={{ background: '#f97316' }} /> Cartel calle
+                      <i className="swatch dot" style={{ background: '#f97316' }} />{' '}
+                      {localizeLayerChipLabel('mapillary', lang)}
                     </span>
                   )}
                   {appSettings.nearbyEnabled && (
                     <span>
-                      <i className="swatch dashed" style={{ color: '#0ea5e9' }} /> Radio ≤{' '}
+                      <i className="swatch dashed" style={{ color: '#0ea5e9' }} />{' '}
+                      {tr(lang, { es: 'Radio', en: 'Radius', pt: 'Raio' })} ≤{' '}
                       {fmtRadiusShort(appSettings.nearbyRadiusMeters)}
+                    </span>
+                  )}
+                  {residentMibaCenter && (
+                    <span>
+                      <i className="swatch dashed" style={{ color: '#10b981' }} />{' '}
+                      {tr(lang, { es: 'Residente MiBA 300 m', en: 'MiBA Resident 300m', pt: 'Residente MiBA 300 m' })}
                     </span>
                   )}
                   {layers.community && (
                     <span>
-                      <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
+                      <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} />{' '}
+                      {localizeLayerChipLabel('community', lang)}
                     </span>
                   )}
                   {layers.delitoAutomotor && (
                     <span>
-                      <LayerSwatch chip="delitoAutomotor" /> Delito automotor ({isNightTime ? 'noche 20–05 h' : 'día 06–19 h'})
+                      <LayerSwatch chip="delitoAutomotor" /> {localizeLayerChipLabel('delitoAutomotor', lang)} (
+                      {isNightTime
+                        ? tr(lang, { es: 'noche 20–05 h', en: 'night 8pm–5am', pt: 'noite 20h–05h' })
+                        : tr(lang, { es: 'día 06–19 h', en: 'day 6am–7pm', pt: 'dia 06h–19h' })}
+                      )
                     </span>
                   )}
                   {layers.riesgoHidrico && (
                     <span>
-                      <LayerSwatch chip="riesgoHidrico" /> Zona inundable / anegamiento
+                      <LayerSwatch chip="riesgoHidrico" /> {localizeLayerChipLabel('riesgoHidrico', lang)}
                     </span>
                   )}
                   {layers.cortesTransito && (
                     <span>
-                      <LayerSwatch chip="cortesTransito" /> Obras / cortes viales
+                      <LayerSwatch chip="cortesTransito" /> {localizeLayerChipLabel('cortesTransito', lang)}
                     </span>
                   )}
                   {layers.contenedores && (
                     <span>
-                      <LayerSwatch chip="contenedores" /> Contenedores (z15+: gris húmedo · verde recicl.)
+                      <LayerSwatch chip="contenedores" /> {localizeLayerChipLabel('contenedores', lang)}
                     </span>
                   )}
                   {layers.playasPublicas && (
                     <span>
-                      <LayerSwatch chip="playasPublicas" /> Playa pública concesionada
+                      <LayerSwatch chip="playasPublicas" /> {localizeLayerChipLabel('playasPublicas', lang)}
                     </span>
                   )}
                   {layers.camarasControl && (
                     <span>
-                      <LayerSwatch chip="camarasControl" /> Cámara de control / fotomulta
+                      <LayerSwatch chip="camarasControl" /> {localizeLayerChipLabel('camarasControl', lang)}
                     </span>
                   )}
                   {layers.cargadoresEv && (
                     <span>
-                      <LayerSwatch chip="cargadoresEv" /> Cargador eléctrico (EV)
+                      <LayerSwatch chip="cargadoresEv" /> {localizeLayerChipLabel('cargadoresEv', lang)}
                     </span>
                   )}
                   {layers.arboladoRiesgo && (
                     <span>
-                      <LayerSwatch chip="arboladoRiesgo" /> Arbolado gran porte (ramas/viento)
+                      <LayerSwatch chip="arboladoRiesgo" /> {localizeLayerChipLabel('arboladoRiesgo', lang)}
                     </span>
                   )}
                   {layers.estadiosAcarreo && (
                     <span>
-                      <LayerSwatch chip="estadiosAcarreo" /> Estadios (±320 m) · Playas de acarreo
+                      <LayerSwatch chip="estadiosAcarreo" /> {localizeLayerChipLabel('estadiosAcarreo', lang)}
                     </span>
                   )}
                 </>
@@ -2230,7 +2844,9 @@ export function App() {
               onClick={() => setDrawerCollapsed((c) => !c)}
             >
               {drawerCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              {drawerCollapsed ? 'Ver detalles y Blinkay' : 'Ocultar panel'}
+              {drawerCollapsed
+                ? tr(lang, { es: 'Ver detalles y Blinkay', en: 'Show details & Blinkay', pt: 'Ver detalhes e Blinkay' })
+                : tr(lang, { es: 'Ocultar panel', en: 'Hide panel', pt: 'Ocultar painel' })}
             </button>
           </div>
 
@@ -2239,7 +2855,7 @@ export function App() {
             <div className="card" style={{ borderColor: 'rgba(37,99,235,0.55)', background: 'rgba(37,99,235,0.06)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <strong style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Car size={15} color="#2563eb" /> Dónde estacioné
+                  <Car size={15} color="#2563eb" /> {t(lang, 'parkedCarFallback')}
                 </strong>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button
@@ -2247,20 +2863,29 @@ export function App() {
                     className="btn chip"
                     onClick={() => mapHandleRef.current?.flyTo(activeSession.lng, activeSession.lat, 17)}
                   >
-                    <MapPin size={12} /> Ir
+                    <MapPin size={12} /> {t(lang, 'goToMyCar')}
                   </button>
                   <button
                     type="button"
                     className="btn chip danger"
                     onClick={async () => {
+                      const addrLabel = `${activeSession.street} ${activeSession.altura}`.trim();
+                      if (
+                        appSettings.confirmFinishSession &&
+                        typeof window !== 'undefined' &&
+                        !window.confirm(t(lang, 'confirmFinishBody', { addr: addrLabel || 'CABA' }))
+                      ) {
+                        return;
+                      }
                       const fb = await ensureFirebaseReady();
                       const removedId = activeSession.id;
                       await fb.clearParkingSession(removedId);
                       setSessions((prev) => prev.filter((s) => s.id !== removedId));
+                      pushToast(t(lang, 'iLeft'), t(lang, 'sessionFinishedToast'), 'info');
                     }}
-                    title="Quitar estacionamiento guardado"
+                    title={t(lang, 'iLeft')}
                   >
-                    <Trash2 size={12} />
+                    <Trash2 size={12} /> {t(lang, 'iLeft')}
                   </button>
                 </div>
               </div>
@@ -2269,10 +2894,13 @@ export function App() {
                 {activeSession.barrio ? ` · ${activeSession.barrio}` : ''}
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                Desde {fmtArtShort(activeSession.parkedAtMs, liveNowMs)} ({activeSession.stayHours} h)
+                {t(lang, 'parkedSince', {
+                  time: fmtArtShort(activeSession.parkedAtMs, liveNowMs),
+                  elapsed: `${activeSession.stayHours} h`,
+                })}
                 {activeSession.nextChangeMs > 0
-                  ? ` · Próx. cambio: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
-                  : ' · Sin vencimiento 24 h'}
+                  ? ` · ${t(lang, 'ruleChange')}: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
+                  : tr(lang, { es: ' · Sin vencimiento 24 h', en: ' · No 24h expiry', pt: ' · Sem vencimento 24h' })}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
                 {activeSession.nextChangeMs > 0 && (
@@ -2290,13 +2918,22 @@ export function App() {
                         blinkayAddress: activeSession.blinkayAddress,
                       });
                       pushToast(
-                        '📅 Alarma .ics descargada',
-                        `Abrí el archivo para agendar el aviso ${activeSession.reminderLeadMin} min antes en tu calendario nativo (funciona aun con el navegador cerrado).`,
+                        tr(lang, {
+                          es: '📅 Alarma .ics descargada',
+                          en: '📅 .ics calendar alarm downloaded',
+                          pt: '📅 Alarme .ics baixado',
+                        }),
+                        tr(lang, {
+                          es: `Abrí el archivo para agendar el aviso ${activeSession.reminderLeadMin} min antes en tu calendario nativo (funciona aun con el navegador cerrado).`,
+                          en: `Open the file to schedule the ${activeSession.reminderLeadMin}-min reminder in your calendar (works even when the browser is closed).`,
+                          pt: `Abra o arquivo para agendar o lembrete ${activeSession.reminderLeadMin} min antes no seu calendário (funciona mesmo com o navegador fechado).`,
+                        }),
                         'ok',
                       );
                     }}
                   >
-                    <CalendarPlus size={12} /> Agendar alarma (.ics)
+                    <CalendarPlus size={12} />{' '}
+                    {tr(lang, { es: 'Agendar alarma (.ics)', en: 'Add calendar alarm (.ics)', pt: 'Agendar alarme (.ics)' })}
                   </button>
                 )}
                 {activeSession.blinkayAddress && (
@@ -2310,7 +2947,7 @@ export function App() {
                       )
                     }
                   >
-                    <Copy size={12} /> Copiar &ldquo;{activeSession.blinkayAddress}&rdquo; y abrir Blinkay
+                    <Copy size={12} /> {t(lang, 'openBlinkay')} ({activeSession.blinkayAddress})
                   </button>
                 )}
               </div>
@@ -2319,7 +2956,9 @@ export function App() {
                   lat={activeSession.lat}
                   lng={activeSession.lng}
                   address={formatCabaAddress(activeSession.street, activeSession.altura)}
-                  caption="Ver dónde dejaste el auto:"
+                  caption={t(lang, 'inspectCaptionCar')}
+                  lang={lang}
+                  coordinateFormat={appSettings.coordinateFormat}
                   onCopied={handleCopiedField}
                 />
               </div>
@@ -2330,12 +2969,19 @@ export function App() {
           <div className="card">
             {!selected ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>Tocá cualquier cuadra del mapa</strong>
+                <strong style={{ fontSize: 14 }}>
+                  {tr(lang, {
+                    es: 'Tocá cualquier cuadra del mapa',
+                    en: 'Tap any street block on the map',
+                    pt: 'Toque em qualquer quadra do mapa',
+                  })}
+                </strong>
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
-                  Hacé zoom (z13+) para ver las <strong>~50.400 veredas de CABA</strong> coloreadas según la hora oficial
-                  de Buenos Aires y tu estadía. También podés inspeccionar <strong>entornos</strong> (escuelas/Sube y Baja,
-                  hospitales, comisarías, pasos a nivel ±50 m, subte, bancos, embajadas), <strong>Área Ambiental Centro</strong>,
-                  ferias FIAB, decks, Ecobici, paradas (±10 m), garajes y carteles callejeros.
+                  {tr(lang, {
+                    es: 'Hacé zoom (z13+) para ver las ~50.400 veredas de CABA coloreadas según la hora oficial de Buenos Aires y tu estadía. También podés inspeccionar entornos, Área Ambiental Centro, ferias FIAB, decks, Ecobici, paradas (±10 m), garajes y carteles callejeros.',
+                    en: 'Zoom in (z13+) to inspect ~50,400 Buenos Aires curb segments color-coded by official ART time and your stay duration, plus schools, hospitals, bus stops (±10m), street fairs, garages, and Mapillary signs.',
+                    pt: 'Aproxime o zoom (z13+) para ver ~50.400 trechos de calçada de Buenos Aires coloridos conforme o horário oficial ART e sua estadia, além de escolas, hospitais, pontos de ônibus (±10 m), feiras, garagens e placas.',
+                  })}
                 </p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {[
@@ -2364,24 +3010,35 @@ export function App() {
                 const isMed = p.rule === 5 || p.rule === 6;
                 const convVal = Number(p.conv || 0);
                 const blinkayAddr = selectedVeredaBlinkayAddr;
+                const mibaDistMeters =
+                  isMed && residentMibaCenter
+                    ? Math.round(
+                        haversineMeters(
+                          selected.lngLat[1],
+                          selected.lngLat[0],
+                          residentMibaCenter.lat,
+                          residentMibaCenter.lng,
+                        ),
+                      )
+                    : null;
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
                           {p.lado === 'I'
-                            ? 'Vereda · Mano izq.'
+                            ? t(lang, 'veredaLeft')
                             : p.lado === 'D'
-                              ? 'Vereda · Mano der.'
-                              : 'Vereda CABA'}
+                              ? t(lang, 'veredaRight')
+                              : t(lang, 'veredaGeneric')}
                         </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {[formatCabaAddress(p.calle, p.alt) || 'Cuadra CABA', formatCabaBarrio(p.barrio) || 'CABA']
+                          {[formatCabaAddress(p.calle, p.alt) || 'CABA', formatCabaBarrio(p.barrio) || 'CABA']
                             .filter(Boolean)
                             .join(' · ')}
                         </div>
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
@@ -2394,8 +3051,12 @@ export function App() {
                         background: `${ev.color}18`,
                       }}
                     >
-                      <div style={{ fontWeight: 700, fontSize: 12, color: ev.color }}>{ev.headline}</div>
-                      <div style={{ fontSize: 11, marginTop: 4, lineHeight: 1.4 }}>{ev.detail}</div>
+                      <div style={{ fontWeight: 700, fontSize: 12, color: ev.color }}>
+                        {localizeParkingText(ev.headline, lang)}
+                      </div>
+                      <div style={{ fontSize: 11, marginTop: 4, lineHeight: 1.4 }}>
+                        {localizeParkingText(ev.detail, lang)}
+                      </div>
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -2405,7 +3066,7 @@ export function App() {
                         disabled={savingParking}
                         onClick={() => handleParkHere({ props: p, lngLat: selected.lngLat })}
                       >
-                        <Car size={13} /> {savingParking ? 'Guardando...' : 'Estacioné acá'}
+                        <Car size={13} /> {savingParking ? t(lang, 'loading') : t(lang, 'parkHere')}
                       </button>
                       {isMed && (
                         <button
@@ -2422,8 +3083,12 @@ export function App() {
                         disabled={!user}
                         title={
                           user
-                            ? 'Reportar un cartel o cambio en esta cuadra'
-                            : 'Iniciá sesión con Google para reportar carteles'
+                            ? t(lang, 'reportSignTooltip')
+                            : tr(lang, {
+                                es: 'Iniciá sesión con Google para reportar carteles',
+                                en: 'Sign in with Google to report signs',
+                                pt: 'Entre com o Google para relatar placas',
+                              })
                         }
                         onClick={() => {
                           if (!user) return;
@@ -2438,49 +3103,75 @@ export function App() {
                         }}
                       >
                         {user ? <Flag size={13} /> : <Lock size={12} />}{' '}
-                        {user ? 'Reportar cartel' : 'Iniciá sesión para reportar'}
+                        {user
+                          ? t(lang, 'reportSignTooltip')
+                          : tr(lang, {
+                              es: 'Iniciá sesión para reportar',
+                              en: 'Sign in to report',
+                              pt: 'Entre para relatar',
+                            })}
                       </button>
                     </div>
 
+                    {appSettings.vehicleProfile !== 'car' && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '6px 9px',
+                          border: '1px solid rgba(16, 185, 129, 0.35)',
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          fontSize: 11,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {appSettings.vehicleProfile === 'moto'
+                          ? t(lang, 'vehicleTipMoto')
+                          : t(lang, 'vehicleTipUtility')}
+                      </div>
+                    )}
+
                     <div>
                       <div className="kv-row">
-                        <span>Regla base</span>
-                        <strong>{RULE_LABELS[p.rule]}</strong>
+                        <span>{t(lang, 'baseRuleLabel')}</span>
+                        <strong>{localizeRuleLabel(p.rule, lang)}</strong>
                       </div>
                       {!p.alt && (
                         <div className="kv-row">
-                          <span>Altura GCBA</span>
-                          <strong>Sin numeración en esta acera (tramo frente a plaza, vía o puente)</strong>
+                          <span>GCBA</span>
+                          <strong>{t(lang, 'noHouseNumbers')}</strong>
                         </div>
                       )}
                       {convVal > 0 && (
                         <div className="kv-row">
-                          <span>Tipo de vía</span>
+                          <span>{tr(lang, { es: 'Tipo de vía', en: 'Street type', pt: 'Tipo de via' })}</span>
                           <strong style={{ color: '#a855f7' }}>
-                            {convVal === 2
-                              ? 'Calle peatonal (Art. 7.1.9 inc. a)'
-                              : convVal === 3
-                                ? 'Calle de convivencia · solo dársenas demarcadas'
-                                : 'Calle de convivencia (prohib. 24 h salvo dársenas)'}
+                            {localizeParkingText(
+                              convVal === 2
+                                ? 'Calle peatonal (Art. 7.1.9 inc. a)'
+                                : convVal === 3
+                                  ? 'Calle de convivencia · solo dársenas demarcadas'
+                                  : 'Calle de convivencia (prohib. 24 h salvo dársenas)',
+                              lang,
+                            )}
                           </strong>
                         </div>
                       )}
                       <div className="kv-row">
-                        <span>Paradas colectivo en cuadra</span>
+                        <span>{t(lang, 'busStopLabel')}</span>
                         <strong style={{ color: p.bus > 0 ? '#e11d48' : undefined }}>
-                          {p.bus > 0 ? `${p.bus} (prohibido ±10 m)` : '0'}
+                          {p.bus > 0 ? `${p.bus} (±10 m)` : '0'}
                         </strong>
                       </div>
                       <div className="kv-row">
-                        <span>Cajones Azules · Carteles calle</span>
+                        <span>{t(lang, 'specialBayLabel')}</span>
                         <strong>
-                          {p.caj} · {p.mnp} prohib. / {p.mcic} ciclovía
+                          {p.caj} · {p.mnp} / {p.mcic}
                         </strong>
                       </div>
                       {p.mcnf === 2 && (
                         <div className="kv-row">
-                          <span style={{ color: '#f97316', fontWeight: 600 }}>⚠ Alerta de verificación</span>
-                          <strong style={{ color: '#f97316' }}>Cartel detectado en calle (Mapillary)</strong>
+                          <span style={{ color: '#f97316', fontWeight: 600 }}>⚠ {t(lang, 'mapillaryAlertLabel')}</span>
+                          <strong style={{ color: '#f97316' }}>Mapillary</strong>
                         </div>
                       )}
                     </div>
@@ -2490,24 +3181,31 @@ export function App() {
                         style={{
                           borderRadius: 9,
                           padding: '7px 10px',
-                          border: '1px solid rgba(59, 130, 246, 0.35)',
-                          background: 'rgba(59, 130, 246, 0.08)',
+                          border:
+                            mibaDistMeters !== null && mibaDistMeters <= 300
+                              ? '1px solid rgba(16, 185, 129, 0.45)'
+                              : '1px solid rgba(59, 130, 246, 0.35)',
+                          background:
+                            mibaDistMeters !== null && mibaDistMeters <= 300
+                              ? 'rgba(16, 185, 129, 0.10)'
+                              : 'rgba(59, 130, 246, 0.08)',
                           fontSize: 11,
                           lineHeight: 1.4,
                         }}
                       >
-                        <strong>Residentes registrados (radio 300 m):</strong> quienes viven en zona tarifada pueden
-                        empadronar 1 vehículo vía MiBA para estacionar <strong>gratis</strong> en su radio.{' '}
-                        <span style={{ color: 'var(--muted)' }}>
-                          No reserva lugar exclusivo: cualquier conductor puede estacionar acá pagando por Blinkay.
-                        </span>{' '}
+                        <strong>{t(lang, 'residentsMibaLabel')}:</strong>{' '}
+                        {mibaDistMeters !== null
+                          ? mibaDistMeters <= 300
+                            ? t(lang, 'residentsMibaInside', { dist: mibaDistMeters })
+                            : t(lang, 'residentsMibaOutside', { dist: mibaDistMeters })
+                          : t(lang, 'residentsMibaDefault')}{' '}
                         <a
                           href="https://buenosaires.gob.ar/movilidad-e-infraestructura/movilidad/estacionamiento/beneficio-para-residentes"
                           target="_blank"
                           rel="noopener noreferrer"
                           style={{ color: 'var(--accent)', fontWeight: 600 }}
                         >
-                          Ver beneficio GCBA ↗
+                          GCBA ↗
                         </a>
                       </div>
                     )}
@@ -2525,11 +3223,15 @@ export function App() {
                         }}
                       >
                         <strong style={{ fontSize: 11, color: '#d97706' }}>
-                          ⚠ Restricciones cercanas en esta cuadra/zona
+                          {tr(lang, {
+                            es: '⚠ Restricciones cercanas en esta cuadra/zona',
+                            en: '⚠ Nearby restrictions on this block/area',
+                            pt: '⚠ Restrições próximas nesta quadra/região',
+                          })}
                         </strong>
                         {selected.contextAlerts.map((msg) => (
                           <div key={msg} style={{ fontSize: 11, lineHeight: 1.35 }}>
-                            • {msg}
+                            • {localizeParkingText(msg, lang)}
                           </div>
                         ))}
                       </div>
@@ -2539,6 +3241,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={[formatCabaAddress(p.calle, p.alt), formatCabaBarrio(p.barrio)].filter(Boolean).join(' · ')}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       showMapillaryAttribution={p.mnp > 0 || p.mcic > 0}
                       onCopied={handleCopiedField}
                     />
@@ -2567,25 +3271,33 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>Parada de colectivo (±10 m)</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {tr(lang, {
+                            es: 'Parada de colectivo (±10 m)',
+                            en: 'Bus stop (±10 m)',
+                            pt: 'Ponto de ônibus (±10 m)',
+                          })}
+                        </strong>
                         {busFormattedAddr && (
                           <div style={{ fontSize: 11, color: 'var(--muted)' }}>{busFormattedAddr}</div>
                         )}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                      <span className="badge danger">PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)</span>
+                      <span className="badge danger">
+                        {localizeParkingText('PROHIBIDO ESTACIONAR 24 h (Art. 7.1.9)', lang)}
+                      </span>
                       <span className={`badge ${vMeta.badgeClass}`}>{vMeta.label}</span>
                     </div>
                     <div className="kv-row">
-                      <span>Líneas</span>
-                      <strong>{bp.lineas || 'Sin detalle'}</strong>
+                      <span>{tr(lang, { es: 'Líneas', en: 'Bus lines', pt: 'Linhas' })}</span>
+                      <strong>{bp.lineas || tr(lang, { es: 'Sin detalle', en: 'Not listed', pt: 'Sem detalhes' })}</strong>
                     </div>
                     <div className="kv-row">
-                      <span>Corroboración</span>
+                      <span>{tr(lang, { es: 'Corroboración', en: 'Verification', pt: 'Verificação' })}</span>
                       <strong>{sourcesList.join(' · ') || 'GCBA (08/08/2019)'}</strong>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
@@ -2595,7 +3307,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={busFormattedAddr}
-                      caption="Corroborar parada en imágenes:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       showMapillaryAttribution
                       onCopied={handleCopiedField}
                     />
@@ -2643,7 +3356,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={garageFormattedAddr || garageTitle}
-                      caption="Ver acceso del garaje:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -2699,7 +3413,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={cajonFormattedAddr}
-                      caption="Ver demarcación en la calle:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -2796,7 +3511,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={entornoFormattedAddr || entornoTitle}
-                      caption="Verificar señalización en el lugar:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       showMapillaryAttribution={ep.kind === 'escuela' && Number(ep.mly) === 1}
                       onCopied={handleCopiedField}
                     />
@@ -2866,6 +3582,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={zonaSub || zonaTitle}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -2923,7 +3641,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={via.subtitle || via.title}
-                      caption="Ver dársenas y trazado actual:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -3015,6 +3734,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={extraFormattedAddr || extraTitle}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -3053,7 +3774,8 @@ export function App() {
                       lat={selected.lngLat[1]}
                       lng={selected.lngLat[0]}
                       address={mlyFormattedAddr}
-                      caption="Inspeccionar cartel en imágenes:"
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       showMapillaryAttribution
                       onCopied={handleCopiedField}
                     />
@@ -3077,26 +3799,31 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{CATEGORY_LABELS[r.category]}</strong>
+                        <strong style={{ fontSize: 14 }}>{localizeReportCategory(r.category, lang)}</strong>
                         {reportFormattedAddr && (
                           <div style={{ fontSize: 11, color: 'var(--muted)' }}>{reportFormattedAddr}</div>
                         )}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
-                    <div className="badge warn">Reporte comunitario · por {r.authorName}</div>
+                    <div className="badge warn">
+                      {t(lang, 'communityReportBadge', {
+                        author: r.authorName,
+                        sched: localizeReportSchedule(r.schedule, lang),
+                      })}
+                    </div>
                     <div className="kv-row">
-                      <span>Horario</span>
-                      <strong>{r.schedule === '24h' ? '24 horas' : r.schedule === 'weekdays_7_21' ? 'Hábiles 7–21 h' : r.schedule === 'metered' ? 'Medido' : 'Otro'}</strong>
+                      <span>{t(lang, 'reportScheduleLabel')}</span>
+                      <strong>{localizeReportSchedule(r.schedule, lang)}</strong>
                     </div>
                     {r.note && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{r.note}</p>}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                       {user && user.uid === r.ownerId ? (
                         <>
                           <span className="badge info">
-                            Tu reporte · 👍 {confirmLbl} · 👎 {goneLbl}
+                            {t(lang, 'yourReportBadge', { confirm: confirmLbl, gone: goneLbl })}
                           </span>
                           <button
                             type="button"
@@ -3110,10 +3837,18 @@ export function App() {
                                 return next;
                               });
                               setSelected(null);
-                              pushToast('Reporte eliminado', 'Tu reporte fue quitado del mapa.', 'info');
+                              pushToast(
+                                t(lang, 'deleteReportTitle'),
+                                tr(lang, {
+                                  es: 'Tu reporte fue quitado del mapa.',
+                                  en: 'Your report was removed from the map.',
+                                  pt: 'Seu relato foi removido do mapa.',
+                                }),
+                                'info',
+                              );
                             }}
                           >
-                            <Trash2 size={12} /> Borrar
+                            <Trash2 size={12} /> {t(lang, 'delete')}
                           </button>
                         </>
                       ) : (
@@ -3124,7 +3859,7 @@ export function App() {
                             disabled={vc.loading}
                             onClick={() => handleVote(r.id, 'confirm')}
                           >
-                            <ThumbsUp size={12} /> Sigue ahí ({confirmLbl})
+                            <ThumbsUp size={12} /> {t(lang, 'voteConfirmBtn', { count: confirmLbl })}
                           </button>
                           <button
                             type="button"
@@ -3132,7 +3867,7 @@ export function App() {
                             disabled={vc.loading}
                             onClick={() => handleVote(r.id, 'gone')}
                           >
-                            <ThumbsDown size={12} /> Ya no está ({goneLbl})
+                            <ThumbsDown size={12} /> {t(lang, 'voteGoneBtn', { count: goneLbl })}
                           </button>
                         </>
                       )}
@@ -3142,6 +3877,7 @@ export function App() {
                         <MapillaryValidationCard
                           report={r}
                           user={user}
+                          lang={lang}
                           onAdminDeleteReport={async (reportId) => {
                             try {
                               const token = await user.getIdToken();
@@ -3160,11 +3896,25 @@ export function App() {
                                 return next;
                               });
                               setSelected(null);
-                              pushToast('Reporte quitado (Admin)', 'El reporte fue eliminado tras moderación.', 'info');
+                              pushToast(
+                                t(lang, 'adminDeleteTitle'),
+                                tr(lang, {
+                                  es: 'El reporte fue eliminado tras moderación.',
+                                  en: 'The report was removed after moderation.',
+                                  pt: 'O relato foi removido após moderação.',
+                                }),
+                                'info',
+                              );
                             } catch (err) {
                               pushToast(
-                                'No se pudo quitar el reporte',
-                                err instanceof Error ? err.message : 'Error de moderación.',
+                                t(lang, 'adminDeleteTitle'),
+                                err instanceof Error
+                                  ? err.message
+                                  : tr(lang, {
+                                      es: 'Error de moderación.',
+                                      en: 'Moderation error.',
+                                      pt: 'Erro de moderação.',
+                                    }),
                                 'danger',
                               );
                             }
@@ -3178,6 +3928,8 @@ export function App() {
                       address={[formatCabaAddress(r.street, r.altura), formatCabaBarrio(r.barrio)]
                         .filter(Boolean)
                         .join(' · ')}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -3228,7 +3980,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Fuente oficial: Mapa del Delito GCBA (Datos Abiertos 2024–2025). Dato estadístico histórico orientativo; evitá dejar objetos a la vista.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3269,7 +4021,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Evitá estacionar en zonas bajas o bocacalles anegables si hay pronóstico de tormenta o alerta del SMN.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3302,7 +4054,7 @@ export function App() {
                         <strong>{cp.horario}</strong>
                       </div>
                     )}
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanStreet || cp.nombre} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanStreet || cp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3336,7 +4088,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Dejá margen suficiente para la maniobra del camión recolector y evitar roces o multas por obstrucción. Fuente: GCBA Higiene Urbana.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || sub} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || sub} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3364,7 +4116,7 @@ export function App() {
                         <strong>{pp.tipo}</strong>
                       </div>
                     )}
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || pp.nombre} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || pp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3393,7 +4145,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Punto oficial con fiscalización electrónica (mal estacionamiento, carriles exclusivos, senda peatonal o velocidad). Fuente: GCBA Tránsito.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || cm.id} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || cm.id} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3439,7 +4191,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Catálogo EV Baquía extendido (OpenStreetMap + red pública CABA). Confirmá disponibilidad y conector en la app del operador.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || evp.nombre} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || evp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3531,7 +4283,14 @@ export function App() {
                         Para retirar un vehículo acarreado llevá DNI, licencia, cédula (o autorizado) y seguro al día. Consultá primero por patente en &ldquo;Dónde está mi auto&rdquo; (buenosaires.gob.ar) o WhatsApp +54 11 4025-9298.
                       </div>
                     )}
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || ea.nombre} onCopied={handleCopiedField} />
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={cleanAddr || ea.nombre}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
+                      onCopied={handleCopiedField}
+                    />
                   </div>
                 );
               })()
@@ -3547,14 +4306,23 @@ export function App() {
                   checked={remEnabled}
                   onChange={(e) => setRemEnabled(e.target.checked)}
                 />
-                {remEnabled ? <Bell size={13} /> : <BellOff size={13} />} Recordatorio configurable
+                {remEnabled ? <Bell size={13} /> : <BellOff size={13} />}{' '}
+                {tr(lang, {
+                  es: 'Recordatorio configurable',
+                  en: 'Configurable reminder',
+                  pt: 'Lembrete configurável',
+                })}
               </label>
               <div style={{ display: 'flex', gap: 4 }}>
                 {remEnabled && reminderPreview && (
                   <button
                     type="button"
                     className="btn chip"
-                    title="Agendar alarma offline en tu calendario nativo (.ics)"
+                    title={tr(lang, {
+                      es: 'Agendar alarma offline en tu calendario nativo (.ics)',
+                      en: 'Schedule offline alarm in your calendar (.ics)',
+                      pt: 'Agendar alarme offline no seu calendário (.ics)',
+                    })}
                     onClick={() => {
                       const selVer = selected?.type === 'vereda' ? selected.props : null;
                       downloadParkingReminderIcs({
@@ -3570,8 +4338,12 @@ export function App() {
                             : undefined,
                       });
                       pushToast(
-                        '📅 Alarma .ics lista',
-                        `Abrí el archivo para agendar el aviso ${remLeadMin} min antes (funciona aun con la app cerrada).`,
+                        tr(lang, { es: '📅 Alarma .ics lista', en: '📅 .ics alarm ready', pt: '📅 Alarme .ics pronto' }),
+                        tr(lang, {
+                          es: `Abrí el archivo para agendar el aviso ${remLeadMin} min antes (funciona aun con la app cerrada).`,
+                          en: `Open the file to schedule the ${remLeadMin}-min reminder (works even when the app is closed).`,
+                          pt: `Abra o arquivo para agendar o lembrete ${remLeadMin} min antes (funciona mesmo com o app fechado).`,
+                        }),
                         'ok',
                       );
                     }}
@@ -3584,28 +4356,53 @@ export function App() {
                   className="btn chip"
                   onClick={() => {
                     if (!remEnabled) {
-                      pushToast('Recordatorio desactivado', 'Activalo para recibir avisos previos al cambio horario.', 'info');
+                      pushToast(
+                        tr(lang, { es: 'Recordatorio desactivado', en: 'Reminder disabled', pt: 'Lembrete desativado' }),
+                        tr(lang, {
+                          es: 'Activalo para recibir avisos previos al cambio horario.',
+                          en: 'Enable it to get notified before the rule changes.',
+                          pt: 'Ative para receber alertas antes da mudança de regra.',
+                        }),
+                        'info',
+                      );
                       return;
                     }
                     if (!reminderPreview) {
-                      pushToast('Sin cambios próximos', 'La ventana actual no tiene vencimiento inmediato.', 'ok');
+                      handleTestAlarm();
                       return;
                     }
                     const fireTxt = fmtArtShort(
                       Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
                       liveNowMs,
                     );
-                    playReminderFeedback(appSettings.soundAlerts, appSettings.hapticAlerts);
+                    playReminderFeedback({
+                      soundEnabled: appSettings.soundAlerts,
+                      hapticEnabled: appSettings.hapticAlerts,
+                      alarmTone: appSettings.alarmTone,
+                      vibrationPattern: appSettings.vibrationPattern,
+                      vibrationOnly: appSettings.vibrationOnly,
+                      ttsEnabled: appSettings.ttsAlerts,
+                      ttsText: t(lang, 'testAlarmSpeech', { mins: remLeadMin }),
+                      lang,
+                    });
                     pushToast(
-                      `🔔 Vista previa (${fireTxt})`,
-                      `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
+                      tr(lang, {
+                        es: `🔔 Vista previa (${fireTxt})`,
+                        en: `🔔 Preview (${fireTxt})`,
+                        pt: `🔔 Prévia (${fireTxt})`,
+                      }),
+                      tr(lang, {
+                        es: `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
+                        en: `${reminderPreview.title}: rule changes in ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
+                        pt: `${reminderPreview.title}: a regra muda em ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
+                      }),
                       reminderPreview.isMed ? 'warn' : 'danger',
                       reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
-                      reminderPreview.isMed ? 'Abrir Blinkay' : undefined,
+                      reminderPreview.isMed ? t(lang, 'openBlinkay') : undefined,
                     );
                   }}
                 >
-                  Probar aviso
+                  {t(lang, 'testAlarmBtn')}
                 </button>
               </div>
             </div>
@@ -3631,21 +4428,37 @@ export function App() {
                   value={remLeadMin}
                   onChange={(e) => setRemLeadMin(Math.max(5, Math.min(720, Number(e.target.value) || 30)))}
                 />
-                <span style={{ fontSize: 11, color: 'var(--muted)' }}>min antes</span>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {tr(lang, { es: 'min antes', en: 'min before', pt: 'min antes' })}
+                </span>
               </div>
 
               <div className="card muted" style={{ padding: '7px 9px', fontSize: 11 }}>
                 {!remEnabled ? (
-                  <span style={{ color: 'var(--muted)' }}>Desactivado. Habilitalo según tu actividad.</span>
+                  <span style={{ color: 'var(--muted)' }}>
+                    {tr(lang, {
+                      es: 'Desactivado. Habilitalo según tu actividad.',
+                      en: 'Disabled. Enable it whenever you park.',
+                      pt: 'Desativado. Ative conforme sua necessidade.',
+                    })}
+                  </span>
                 ) : reminderPreview ? (
                   <>
                     <strong>
-                      Aviso: {fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), liveNowMs)}
+                      {t(lang, 'alarmAt', {
+                        time: fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), liveNowMs),
+                      })}
                     </strong>{' '}
-                    ({remLeadMin} min antes de {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, liveNowMs)}).
+                    ({remLeadMin} min · {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, liveNowMs)}).
                   </>
                 ) : (
-                  <span style={{ color: '#10b981' }}>✓ Sin vencimiento horario inminente.</span>
+                  <span style={{ color: '#10b981' }}>
+                    {tr(lang, {
+                      es: '✓ Sin vencimiento horario inminente.',
+                      en: '✓ No upcoming rule change in this window.',
+                      pt: '✓ Sem mudança de regra iminente nesta janela.',
+                    })}
+                  </span>
                 )}
               </div>
             </div>
@@ -3654,34 +4467,62 @@ export function App() {
           {/* Blinkay Real-Window Cost & Direct Links */}
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <strong style={{ fontSize: 12 }}>Estacionamiento Medido (Blinkay)</strong>
+              <strong style={{ fontSize: 12 }}>
+                {tr(lang, {
+                  es: 'Estacionamiento Medido (Blinkay)',
+                  en: 'Metered Parking (Blinkay)',
+                  pt: 'Estacionamento Rotativo (Blinkay)',
+                })}
+              </strong>
               <span className={`badge ${medWindow.nowActive ? 'paid' : medWindow.crossesIntoActive ? 'warn' : 'ok'}`}>
                 {medWindow.nowActive
                   ? medWindow.firstOffMs
-                    ? `Pago hasta ${fmtArtHM(medWindow.firstOffMs)}`
-                    : 'Vigente ahora'
+                    ? tr(lang, {
+                        es: `Pago hasta ${fmtArtHM(medWindow.firstOffMs)}`,
+                        en: `Paid until ${fmtArtHM(medWindow.firstOffMs)}`,
+                        pt: `Pago até ${fmtArtHM(medWindow.firstOffMs)}`,
+                      })
+                    : tr(lang, { es: 'Vigente ahora', en: 'Active now', pt: 'Ativo agora' })
                   : medWindow.crossesIntoActive && medWindow.firstOnMs
-                    ? `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`
-                    : 'Gratis en tu estadía'}
+                    ? tr(lang, {
+                        es: `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
+                        en: `⚠ Starts ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
+                        pt: `⚠ Começa ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
+                      })
+                    : tr(lang, { es: 'Gratis en tu estadía', en: 'Free during stay', pt: 'Grátis na estadia' })}
               </span>
             </div>
 
             <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8 }}>
               {medWindow.activeMins > 0
-                ? `Tiempo pago en tu estadía de ${stayHours} h: ${fmtDuration(medWindow.activeMins)}.`
-                : `Estadía de ${stayHours} h fuera de franja paga (Lun–Vie 8–20 / Sáb 8–13).`}
+                ? tr(lang, {
+                    es: `Tiempo pago en tu estadía de ${stayHours} h: ${fmtDuration(medWindow.activeMins)}.`,
+                    en: `Paid time during your ${stayHours}h stay: ${fmtDuration(medWindow.activeMins)}.`,
+                    pt: `Tempo pago na sua estadia de ${stayHours}h: ${fmtDuration(medWindow.activeMins)}.`,
+                  })
+                : tr(lang, {
+                    es: `Estadía de ${stayHours} h fuera de franja paga (Lun–Vie 8–20 / Sáb 8–13).`,
+                    en: `${stayHours}h stay outside metered hours (Mon–Fri 8am–8pm / Sat 8am–1pm).`,
+                    pt: `Estadia de ${stayHours}h fora do horário pago (Seg–Sex 8h–20h / Sáb 8h–13h).`,
+                  })}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div className="card muted" style={{ padding: 8 }}>
-                <div style={{ fontSize: 10, color: 'var(--muted)' }}>Tarifa Simple</div>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                  {tr(lang, { es: 'Tarifa Simple', en: 'Flat Rate', pt: 'Tarifa Simples' })}
+                </div>
                 <div style={{ fontSize: 17, fontWeight: 800, color: '#3b82f6' }}>
                   ${blinkayCost.simple.toLocaleString('es-AR')}
                 </div>
-                <div style={{ fontSize: 10, color: 'var(--muted)' }}>$1.000/h fija</div>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                  {tr(lang, { es: '$1.000/h fija', en: '$1,000/h flat', pt: '$1.000/h fixa' })}
+                </div>
               </div>
               <div className="card muted" style={{ padding: 8, borderColor: 'rgba(139,92,246,0.4)' }}>
-                <div style={{ fontSize: 10, color: 'var(--muted)' }}>Tarifa Progresiva</div>
+                <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                  {tr(lang, { es: 'Tarifa Progresiva', en: 'Progressive Rate', pt: 'Tarifa Progressiva' })}
+                </div>
                 <div style={{ fontSize: 17, fontWeight: 800, color: '#8b5cf6' }}>
                   ${blinkayCost.progresiva.toLocaleString('es-AR')}
                 </div>
@@ -3690,7 +4531,7 @@ export function App() {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>Abrir Blinkay:</span>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'openBlinkay')}:</span>
               <div style={{ display: 'flex', gap: 5 }}>
                 <a href="https://webapp.blinkay.app/" target="_blank" rel="noopener noreferrer" className="btn chip">
                   Web
@@ -3715,15 +4556,14 @@ export function App() {
             </div>
 
             <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 7, paddingTop: 7, borderTop: '1px solid var(--border)', lineHeight: 1.4 }}>
-              <strong>Residentes registrados (MiBA):</strong> estacionan gratis en un radio de 300 m de su domicilio (no
-              reserva lugar fijo; no residentes pagan en Blinkay).{' '}
+              <strong>{t(lang, 'residentsMibaLabel')}:</strong> {t(lang, 'residentsMibaDefault')}{' '}
               <a
                 href="https://buenosaires.gob.ar/movilidad-e-infraestructura/movilidad/estacionamiento/beneficio-para-residentes"
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{ color: 'var(--accent)', fontWeight: 600 }}
               >
-                Requisitos GCBA ↗
+                GCBA ↗
               </a>
             </div>
           </div>
@@ -3736,6 +4576,8 @@ export function App() {
           <ReportModal
             initial={reportDraft}
             submitting={submittingReport}
+            lang={lang}
+            coordinateFormat={appSettings.coordinateFormat}
             onClose={() => setReportDraft(null)}
             onSubmit={handleCreateReport}
           />
@@ -3748,21 +4590,21 @@ export function App() {
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Vincular cuenta Google con Baquía Estacionar Android"
+          aria-label={t(lang, 'accountSheetTitle')}
         >
           <div className="modal-card" style={{ maxWidth: 420 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <div>
-                <strong style={{ fontSize: 15 }}>Vincular cuenta Google</strong>
+                <strong style={{ fontSize: 15 }}>{t(lang, 'accountSheetTitle')}</strong>
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  Baquía Estacionar Android · retorno automático 1-tap
+                  {t(lang, 'appName')} Android · 1-tap
                 </div>
               </div>
               <button
                 type="button"
                 className="btn chip"
                 onClick={() => setMobileLoginOpen(false)}
-                aria-label="Cerrar"
+                aria-label={t(lang, 'close')}
               >
                 <X size={14} />
               </button>
@@ -3771,7 +4613,11 @@ export function App() {
             {!user || user.isAnonymous ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
-                  Iniciá sesión con tu cuenta de Google acá y volverás automáticamente a Baquía Estacionar en Android sin copiar ningún código.
+                  {tr(lang, {
+                    es: 'Iniciá sesión con tu cuenta de Google acá y volverás automáticamente a Baquía Estacionar en Android sin copiar ningún código.',
+                    en: 'Sign in with Google here and you will return automatically to Baquía Parking on Android without copying any code.',
+                    pt: 'Entre com sua conta Google aqui e você voltará automaticamente ao Baquía Estacionar no Android sem copiar código.',
+                  })}
                 </p>
                 <button
                   type="button"
@@ -3791,8 +4637,10 @@ export function App() {
                     } catch (err) {
                       mobileAutoRedirectedRef.current = false;
                       pushToast(
-                        'No se pudo vincular',
-                        err instanceof Error ? err.message : 'Intentá nuevamente.',
+                        t(lang, 'accountSheetTitle'),
+                        err instanceof Error
+                          ? err.message
+                          : tr(lang, { es: 'Intentá nuevamente.', en: 'Please try again.', pt: 'Tente novamente.' }),
                         'danger',
                       );
                     } finally {
@@ -3800,13 +4648,13 @@ export function App() {
                     }
                   }}
                 >
-                  <LogIn size={14} /> Iniciar sesión con Google y volver a la app
+                  <LogIn size={14} /> {t(lang, 'accountStartGoogle')}
                 </button>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-                  Sesión iniciada como <strong>{user.displayName || user.email}</strong>.
+                  {t(lang, 'accountTooltipSignedIn', { name: user.displayName || user.email || '' })}
                 </div>
                 {mobileLinkCode ? (
                   <>
@@ -3815,7 +4663,7 @@ export function App() {
                       className="btn primary"
                       style={{ textAlign: 'center', textDecoration: 'none', justifyContent: 'center' }}
                     >
-                      Volver automáticamente a Baquía Estacionar
+                      {t(lang, 'back')} · {t(lang, 'appName')}
                     </a>
                     <div
                       style={{
@@ -3830,7 +4678,9 @@ export function App() {
                       }}
                     >
                       <div>
-                        <div style={{ fontSize: 10, color: 'var(--muted)' }}>Código de respaldo (5 min)</div>
+                        <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                          {tr(lang, { es: 'Código de respaldo (5 min)', en: 'Backup code (5 min)', pt: 'Código reserva (5 min)' })}
+                        </div>
                         <code style={{ fontSize: 16, fontWeight: 800, letterSpacing: '0.16em' }}>
                           {mobileLinkCode}
                         </code>
@@ -3841,13 +4691,13 @@ export function App() {
                         onClick={() => {
                           void navigator.clipboard?.writeText(mobileLinkCode);
                           pushToast(
-                            'Código copiado',
-                            'Pegalo en Baquía Estacionar Android si no volvió automáticamente.',
+                            t(lang, 'copiedToast', { label: 'Code', value: mobileLinkCode }),
+                            mobileLinkCode,
                             'ok',
                           );
                         }}
                       >
-                        <Copy size={12} /> Copiar
+                        <Copy size={12} /> {t(lang, 'copyNumberAction')}
                       </button>
                     </div>
                   </>
@@ -3867,8 +4717,10 @@ export function App() {
                         }
                       } catch (err) {
                         pushToast(
-                          'No se pudo generar el código',
-                          err instanceof Error ? err.message : 'Intentá nuevamente.',
+                          t(lang, 'accountSheetTitle'),
+                          err instanceof Error
+                            ? err.message
+                            : tr(lang, { es: 'Intentá nuevamente.', en: 'Please try again.', pt: 'Tente novamente.' }),
                           'danger',
                         );
                       } finally {
@@ -3876,7 +4728,7 @@ export function App() {
                       }
                     }}
                   >
-                    {mobileLinkBusy ? 'Conectando con la app…' : 'Continuar en Baquía Estacionar'}
+                    {mobileLinkBusy ? t(lang, 'loading') : t(lang, 'accountLinkBtn')}
                   </button>
                 )}
               </div>
@@ -3885,17 +4737,26 @@ export function App() {
         </div>
       )}
 
-      {/* Local Settings & Guide Modal (lazy-loaded on demand) */}
+      {/* Local Settings & Guide Modal (lazy-loaded on demand, 100% parity with Flutter Android) */}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal
             settings={appSettings}
+            lang={lang}
             hasGps={Boolean(gpsCenter)}
             hasSearchAnchor={Boolean(searchAnchor)}
             isFullscreen={isFullscreen}
+            isSignedIn={Boolean(user && !user.isAnonymous)}
+            searchHistoryCount={searchHistory.length}
             onChange={updateAppSettings}
             onImportAll={handleImportPreferences}
+            onResetDefaults={handleResetDefaults}
             onToggleFullscreen={handleToggleFullscreen}
+            onSetResidentMibaHere={handleSetResidentMibaHere}
+            onBackupToCloud={handleBackupToCloud}
+            onRestoreFromCloud={handleRestoreFromCloud}
+            onClearSearchHistory={handleClearSearchHistory}
+            onTestAlarm={handleTestAlarm}
             onNotify={pushToast}
             onClose={() => setSettingsOpen(false)}
           />

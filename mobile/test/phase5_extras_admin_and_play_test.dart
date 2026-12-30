@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gps_parking/core/i18n/parking_strings.dart';
 import 'package:gps_parking/data/offline_data_loader.dart';
 import 'package:gps_parking/data/preferences_repository.dart';
 import 'package:gps_parking/domain/parking_rules.dart';
@@ -417,7 +418,10 @@ void main() {
         expect(find.byKey(const ValueKey('mapillary-validation-card')), findsOneWidget);
         expect(find.text('Moderación Mapillary (Admin)'), findsOneWidget);
 
-        await tester.tap(find.byKey(const ValueKey('admin-validate-mapillary-btn')));
+        final validateBtn = find.byKey(const ValueKey('admin-validate-mapillary-btn'));
+        await tester.ensureVisible(validateBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(validateBtn);
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('admin-mapillary-verdict')), findsOneWidget);
@@ -428,7 +432,10 @@ void main() {
         );
         expect(find.textContaining('CC BY-SA 4.0'), findsWidgets);
 
-        await tester.tap(find.byKey(const ValueKey('admin-delete-report-btn')));
+        final deleteBtn = find.byKey(const ValueKey('admin-delete-report-btn'));
+        await tester.ensureVisible(deleteBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(deleteBtn);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('admin-delete-confirm-btn')));
         await tester.pumpAndSettle();
@@ -442,6 +449,8 @@ void main() {
     testWidgets(
       'ParkingHomeScreen toggles fullscreen mode and opens arbitrary-point StreetInspectBar',
       (tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
         SharedPreferences.setMockInitialValues({});
 
         await tester.pumpWidget(
@@ -514,7 +523,7 @@ void main() {
           MaterialApp(
             home: ParkingSettingsScreen(
               darkMode: false,
-              prefs: const StoredPreferences(),
+              prefs: const StoredPreferences(language: AppLanguagePreference.es),
               hasGps: false,
               hasSearchAnchor: false,
               clockStatus: stubClock,
@@ -530,36 +539,39 @@ void main() {
           ),
         );
 
-        // Tab 2: Mapa e Interfaz -> fullscreen tile
-        await tester.tap(find.text('Mapa e Interfaz'));
+        // Search "pantalla" -> scroll to fullscreen tile
+        await tester.enterText(
+          find.byKey(const ValueKey('settings-search-input')),
+          'pantalla',
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('settings-fullscreen-tile')), findsOneWidget);
-        await tester.tap(find.text('Activar'));
+        final listScrollable = find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        );
+        final fsTile = find.byKey(const ValueKey('settings-fullscreen-tile'));
+        await tester.scrollUntilVisible(
+          fsTile,
+          300,
+          scrollable: listScrollable,
+        );
+        expect(fsTile, findsOneWidget);
+        await tester.tap(fsTile);
         await tester.pumpAndSettle();
         expect(fullscreenToggled, isTrue);
 
-        // Re-pump to inspect Tab 3: Offline y Legal -> /privacy button
-        await tester.pumpWidget(
-          MaterialApp(
-            home: ParkingSettingsScreen(
-              darkMode: false,
-              prefs: const StoredPreferences(),
-              hasGps: false,
-              hasSearchAnchor: false,
-              clockStatus: stubClock,
-              alarmService: ParkingAlarmService(),
-              onOpenPrivacyPolicy: () => privacyOpened = true,
-              onApplyPatch: (_) {},
-              onImportAll: (_) {},
-              onResetDefaults: () async {},
-              onSyncClock: () async => stubClock,
-            ),
-          ),
+        // Search "privacidad" -> scroll to /privacy button
+        await tester.enterText(
+          find.byKey(const ValueKey('settings-search-input')),
+          'privacidad',
         );
-        await tester.tap(find.text('Offline y Legal'));
         await tester.pumpAndSettle();
         final privacyBtn = find.byKey(const ValueKey('settings-privacy-policy-btn'));
-        await tester.ensureVisible(privacyBtn);
+        await tester.scrollUntilVisible(
+          privacyBtn,
+          300,
+          scrollable: listScrollable,
+        );
         await tester.pumpAndSettle();
         await tester.tap(privacyBtn);
         expect(privacyOpened, isTrue);

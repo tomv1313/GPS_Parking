@@ -1,5 +1,11 @@
 import { useRef } from 'react';
 import { Copy, ExternalLink, Eye } from 'lucide-react';
+import {
+  formatCoordinates,
+  t,
+  type AppLang,
+  type CoordinateFormat,
+} from '../core/i18n';
 import { buildStreetInspectLinks } from '../core/streetLinks';
 
 interface StreetInspectBarProps {
@@ -9,6 +15,8 @@ interface StreetInspectBarProps {
   caption?: string;
   showMapillaryAttribution?: boolean;
   onCopied?: (label: string, value: string) => void;
+  lang?: AppLang;
+  coordinateFormat?: CoordinateFormat;
 }
 
 function copyText(value: string, label: string, onCopied?: (label: string, value: string) => void) {
@@ -26,11 +34,13 @@ function LongPressCopyChip({
   prefix,
   value,
   label,
+  hint,
   onCopied,
 }: {
   prefix: string;
   value: string;
   label: string;
+  hint: string;
   onCopied?: (label: string, value: string) => void;
 }) {
   const timerRef = useRef<number | null>(null);
@@ -63,7 +73,7 @@ function LongPressCopyChip({
         copyText(value, label, onCopied);
       }}
       onClick={() => copyText(value, label, onCopied)}
-      title={`Mantené presionado o tocá para copiar ${label.toLowerCase()}`}
+      title={hint}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -91,13 +101,18 @@ export function StreetInspectBar({
   lat,
   lng,
   address,
-  caption = 'Ver en la calle / vista aérea:',
+  caption,
   showMapillaryAttribution = false,
   onCopied,
+  lang = 'es',
+  coordinateFormat = 'decimal',
 }: StreetInspectBarProps) {
   const links = buildStreetInspectLinks(lat, lng);
-  const coordsText = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  const coordsText = formatCoordinates(lat, lng, coordinateFormat);
   const cleanAddress = (address || '').trim();
+  const addrLabel = t(lang, 'inspectAddressPrefix');
+  const locLabel = t(lang, 'inspectLocationPrefix');
+  const effectiveCaption = caption ?? t(lang, 'inspectCaptionDefault');
 
   return (
     <div
@@ -112,16 +127,18 @@ export function StreetInspectBar({
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
         {cleanAddress && (
           <LongPressCopyChip
-            prefix="Dirección"
+            prefix={addrLabel}
             value={cleanAddress}
-            label="Dirección"
+            label={addrLabel}
+            hint={t(lang, 'inspectCopyTooltip', { field: addrLabel.toLowerCase() })}
             onCopied={onCopied}
           />
         )}
         <LongPressCopyChip
-          prefix="Ubicación"
+          prefix={locLabel}
           value={coordsText}
-          label="Ubicación"
+          label={locLabel}
+          hint={t(lang, 'inspectCopyTooltip', { field: locLabel.toLowerCase() })}
           onCopied={onCopied}
         />
       </div>
@@ -137,7 +154,7 @@ export function StreetInspectBar({
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <Eye size={12} /> {caption}
+          <Eye size={12} /> {effectiveCaption}
         </span>
         {showMapillaryAttribution && (
           <span style={{ fontSize: 10 }}>Mapillary (CC BY-SA 4.0)</span>
@@ -153,7 +170,7 @@ export function StreetInspectBar({
             className="btn chip"
             title={item.title}
           >
-            {item.label} <ExternalLink size={10} />
+            {item.id === 'satellite' ? t(lang, 'linkSatellite') : item.label} <ExternalLink size={10} />
           </a>
         ))}
       </div>

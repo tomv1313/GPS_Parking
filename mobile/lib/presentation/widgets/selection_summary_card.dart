@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
+import '../../data/preferences_repository.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/parking_cloud_service.dart';
 import '../map/parking_map_style.dart';
@@ -13,9 +15,9 @@ import 'street_inspect_bar.dart';
 /// map point is tapped/long-pressed.
 /// Supports switching between overlapping features, quick actions
 /// ("Estacioné acá", Blinkay, Google Maps, `StreetInspectBar` with Street View /
-/// Mapillary / KartaView / Satélite / Mapa BA), community report voting/deletion,
-/// admin-only Mapillary validation/deletion (`MapillaryValidationCard`), and
-/// expanding up to ~70% of the viewport.
+/// Mapillary / KartaView / Satellite / Mapa BA), Resident MiBA 300 m badge,
+/// vehicle profile tips, community report voting/deletion, admin-only Mapillary
+/// validation/deletion, and 100% ES/EN/PT localization.
 class SelectionSummaryCard extends StatefulWidget {
   const SelectionSummaryCard({
     super.key,
@@ -44,6 +46,10 @@ class SelectionSummaryCard extends StatefulWidget {
     this.onDeleteReport,
     this.onValidateReportMapillary,
     this.onAdminDeleteReport,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
+    this.vehicleProfile = VehicleProfile.car,
+    this.residentMibaDistanceMeters,
   });
 
   final SelectedFeature feature;
@@ -78,6 +84,10 @@ class SelectionSummaryCard extends StatefulWidget {
     SignReport report, {
     String? adminApiKey,
   })? onAdminDeleteReport;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
+  final VehicleProfile vehicleProfile;
+  final double? residentMibaDistanceMeters;
 
   @override
   State<SelectionSummaryCard> createState() => _SelectionSummaryCardState();
@@ -155,7 +165,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                       final isSelected = idx == widget.selectedIndex;
                       return ChoiceChip(
                         label: Text(
-                          _shortLayerTag(f),
+                          _shortLayerTag(f, widget.lang),
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontWeight:
                                 isSelected ? FontWeight.w700 : FontWeight.w500,
@@ -188,9 +198,15 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         showMapillaryAttribution:
                             widget.feature is SelectedMapillarySign,
                         onOpenExternalUrl: widget.onOpenExternalUrl!,
+                        lang: widget.lang,
+                        coordinateFormat: widget.coordinateFormat,
                       )
                     else
-                      _CoordsFooter(lngLat: widget.feature.lngLat),
+                      _CoordsFooter(
+                        lngLat: widget.feature.lngLat,
+                        lang: widget.lang,
+                        coordinateFormat: widget.coordinateFormat,
+                      ),
                   ],
                 ),
               ),
@@ -203,6 +219,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
     final feature = widget.feature;
+    final tr = ParkingStrings(widget.lang);
     switch (feature) {
       case SelectedVereda(:final props, :final contextAlerts):
         final refMs = widget.referenceMs ?? widget.nowMs;
@@ -216,12 +233,12 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
         final accent = _parseHexColor(ev.color);
         final ladoTitle = props.lado == 'I'
-            ? 'Vereda · Mano izq.'
-            : (props.lado == 'D' ? 'Vereda · Mano der.' : 'Vereda CABA');
+            ? tr.s('curbLeftTitle')
+            : (props.lado == 'D' ? tr.s('curbRightTitle') : tr.s('curbGenericTitle'));
         final formattedAddr = formatCabaAddress(props.calle, props.alt);
         final niceBarrio = formatCabaBarrio(props.barrio);
         final veredaSubtitle = _joinNonEmpty([
-          formattedAddr.isNotEmpty ? formattedAddr : 'Cuadra CABA',
+          formattedAddr.isNotEmpty ? formattedAddr : 'CABA',
           niceBarrio,
         ]);
         final isMetered = props.rule == RuleCode.meteredSimple ||
@@ -230,6 +247,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             ? normalizeStreetForBlinkay(props.calle, props.alt)
             : '';
         final blinkayCost = isMetered ? calcBlinkayCost(ev.paidMins) : null;
+        final mibaDist = widget.residentMibaDistanceMeters;
 
         final alertsToShow = _expanded
             ? contextAlerts
@@ -262,17 +280,74 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ev.headline,
+                    localizeParkingText(ev.headline, widget.lang),
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: accent,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Text(ev.detail, style: theme.textTheme.bodySmall),
+                  Text(
+                    localizeParkingText(ev.detail, widget.lang),
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
+            if (isMetered && mibaDist != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                key: const ValueKey('resident-miba-vereda-badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: (mibaDist <= 300
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFF64748B))
+                      .withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: (mibaDist <= 300
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF64748B))
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Text(
+                  mibaDist <= 300
+                      ? tr.s('residentMibaInsideBadge', {
+                          'meters': mibaDist.round(),
+                        })
+                      : tr.s('residentMibaOutsideBadge', {
+                          'meters': mibaDist.round(),
+                        }),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: mibaDist <= 300
+                        ? const Color(0xFF059669)
+                        : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+            if (widget.vehicleProfile == VehicleProfile.moto) ...[
+              const SizedBox(height: 6),
+              Text(
+                tr.s('vehicleMotoTip'),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: const Color(0xFF4F46E5),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ] else if (widget.vehicleProfile == VehicleProfile.utility) ...[
+              const SizedBox(height: 6),
+              Text(
+                tr.s('vehicleUtilityTip'),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: const Color(0xFF0284C7),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
             if (blinkayAddr.isNotEmpty) ...[
               const SizedBox(height: 8),
               InkWell(
@@ -341,7 +416,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         Icons.directions_car_filled_rounded,
                         size: 15,
                       ),
-                      label: const Text('Estacioné acá'),
+                      label: Text(tr.s('parkHere')),
                     ),
                   if (isMetered &&
                       blinkayAddr.isNotEmpty &&
@@ -357,14 +432,17 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.payments_outlined, size: 15),
-                      label: const Text('Abrir Blinkay'),
+                      label: Text(tr.s('openBlinkay')),
                     ),
                 ],
               ),
             ],
             if (_expanded) ...[
               const SizedBox(height: 8),
-              _MetaLine(label: 'Regla base', value: props.rule.label),
+              _MetaLine(
+                label: tr.s('baseRuleLabel'),
+                value: localizeRuleLabel(props.rule, widget.lang),
+              ),
               if (props.alt.isEmpty)
                 const _MetaLine(
                   label: 'Altura GCBA',
@@ -755,7 +833,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      'Tu reporte · 👍 $confirmLbl · 👎 $goneLbl',
+                      '${tr.s('yourReportBadge')} · 👍 $confirmLbl · 👎 $goneLbl',
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -774,7 +852,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                      label: const Text('Borrar'),
+                      label: Text(tr.s('delete')),
                     ),
                 ] else ...[
                   if (votes?.mine == SignReportVoteKind.confirm)
@@ -791,7 +869,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_up_rounded, size: 14),
-                      label: Text('Sigue ahí ($confirmLbl)'),
+                      label: Text('${tr.s('voteConfirmBtn')} ($confirmLbl)'),
                     )
                   else
                     OutlinedButton.icon(
@@ -807,7 +885,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_up_outlined, size: 14),
-                      label: Text('Sigue ahí ($confirmLbl)'),
+                      label: Text('${tr.s('voteConfirmBtn')} ($confirmLbl)'),
                     ),
                   if (votes?.mine == SignReportVoteKind.gone)
                     FilledButton.icon(
@@ -825,7 +903,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_down_rounded, size: 14),
-                      label: Text('Ya no está ($goneLbl)'),
+                      label: Text('${tr.s('voteGoneBtn')} ($goneLbl)'),
                     )
                   else
                     OutlinedButton.icon(
@@ -845,7 +923,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_down_outlined, size: 14),
-                      label: Text('Ya no está ($goneLbl)'),
+                      label: Text('${tr.s('voteGoneBtn')} ($goneLbl)'),
                     ),
                 ],
               ],
@@ -853,20 +931,25 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             if (_expanded) ...[
               const SizedBox(height: 8),
               _MetaLine(
-                label: 'Autor',
+                label: tr.s('reportAuthorLabel'),
                 value: report.authorName.isNotEmpty
                     ? report.authorName
                     : 'Conductor',
               ),
-              _MetaLine(label: 'Horario', value: schedLabel),
+              _MetaLine(
+                label: tr.s('reportScheduleLabel'),
+                value: localizeReportSchedule(report.schedule, widget.lang),
+              ),
               if (report.lado.isNotEmpty)
                 _MetaLine(
-                  label: 'Mano / Vereda',
-                  value: report.lado == 'I' ? 'Izquierda' : 'Derecha',
+                  label: tr.s('reportSideLabel'),
+                  value: report.lado == 'I'
+                      ? tr.s('sideLeft')
+                      : tr.s('sideRight'),
                 ),
               if (report.createdAtMs > 0)
                 _MetaLine(
-                  label: 'Publicado',
+                  label: tr.s('reportPublishedLabel'),
                   value: fmtArtShort(
                     report.createdAtMs,
                     referenceMs: widget.referenceMs ?? widget.nowMs,
@@ -884,6 +967,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                 onValidate: widget.onValidateReportMapillary!,
                 onAdminDelete: widget.onAdminDeleteReport!,
                 onOpenExternalUrl: widget.onOpenExternalUrl!,
+                lang: widget.lang,
               ),
           ],
         );
@@ -1175,10 +1259,10 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _HeaderRow(
-              title: 'Inspeccionar punto en calle',
+              title: tr.s('inspectPointTitle'),
               subtitle: cleanLabel.isNotEmpty
                   ? cleanLabel
-                  : 'Cualquier punto del mapa · vista callejera y aérea',
+                  : tr.s('inspectPointSubtitle'),
               copyAddressText: cleanLabel,
               accent: const Color(0xFF0EA5E9),
               expanded: _expanded,
@@ -1187,7 +1271,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Abrí Google Street View, Mapillary, KartaView, Satélite o Mapa BA en esta coordenada exacta para verificar carteles, dársenas o entradas.',
+              tr.s('inspectPointDesc'),
               style: theme.textTheme.bodySmall,
             ),
             if (widget.onParkAtPoint != null ||
@@ -1415,20 +1499,31 @@ class _MetaLine extends StatelessWidget {
 }
 
 class _CoordsFooter extends StatelessWidget {
-  const _CoordsFooter({required this.lngLat});
+  const _CoordsFooter({
+    required this.lngLat,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
+  });
 
   final LngLat lngLat;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final coordsText =
-        '${lngLat.lat.toStringAsFixed(5)}, ${lngLat.lng.toStringAsFixed(5)}';
+    final tr = ParkingStrings(lang);
+    final coordsText = formatCoordinates(
+      lngLat.lat,
+      lngLat.lng,
+      format: coordinateFormat,
+    );
+    final locLabel = tr.s('locationLabel');
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
-        onLongPress: () => _copyWithFeedback(context, coordsText, 'Ubicación'),
+        onLongPress: () => _copyWithFeedback(context, coordsText, locLabel),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: Row(
@@ -1442,7 +1537,7 @@ class _CoordsFooter extends StatelessWidget {
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                  'Ubicación: $coordsText · Mantené para copiar',
+                  '$locLabel: $coordsText',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1521,38 +1616,46 @@ String _inspectAddressFor(SelectedFeature feat) {
   };
 }
 
-String _shortLayerTag(SelectedFeature feat) {
+String _shortLayerTag(SelectedFeature feat, AppLang lang) {
+  final tr = ParkingStrings(lang);
   return switch (feat) {
     SelectedVereda(:final props) => props.lado == 'I'
-        ? 'Vereda izq.'
-        : (props.lado == 'D' ? 'Vereda der.' : 'Vereda'),
-    SelectedBusZone() => 'Parada ±10m',
-    SelectedGarage() => 'Garaje (P)',
-    SelectedCajon() => 'Cajón',
-    SelectedEntorno() => 'Entorno',
-    SelectedExtraUrbano() => 'Feria/Deck',
-    SelectedMapillarySign() => 'Cartel calle',
-    SelectedViaRestringida() => 'Vía restr.',
-    SelectedZonaRestringida() => 'Zona restr.',
-    SelectedReport() => 'Comunidad',
-    SelectedDelitoAutomotor() => 'Delito auto',
-    SelectedRiesgoHidrico(:final props) => switch (props.kind) {
-      'sector_critico' => 'Sector crítico',
-      'sector_monitoreo' => 'A monitorear',
-      _ => 'Cuenca hídrica',
-    },
-    SelectedCorteObra() => 'Corte/Obra',
-    SelectedContenedor() => 'Contenedor',
-    SelectedPlayaPublica() => 'Playa púb.',
-    SelectedCamaraControl() => 'Cámara',
-    SelectedCargadorEv() => 'Cargador EV',
-    SelectedArboladoRiesgo() => 'Arbolado',
-    SelectedEstadioAcarreo(:final props) => switch (props.kind) {
-      'playa_acarreo' => 'Playa grúa',
-      'estadio_zona' => 'Zona estadio',
-      _ => 'Estadio',
-    },
-    SelectedPoint() => 'Punto',
+        ? tr.s('curbLeftShort')
+        : (props.lado == 'D'
+            ? tr.s('curbRightShort')
+            : localizeLayerChipLabel(LayerChipKey.veredas, lang)),
+    SelectedBusZone() => localizeLayerChipLabel(LayerChipKey.busZones, lang),
+    SelectedGarage() => localizeLayerChipLabel(LayerChipKey.garages, lang),
+    SelectedCajon() => localizeLayerChipLabel(LayerChipKey.cajones, lang),
+    SelectedEntorno() => localizeLayerChipLabel(LayerChipKey.entornos, lang),
+    SelectedExtraUrbano() =>
+      localizeLayerChipLabel(LayerChipKey.extrasUrbanos, lang),
+    SelectedMapillarySign() =>
+      localizeLayerChipLabel(LayerChipKey.mapillary, lang),
+    SelectedViaRestringida() =>
+      localizeLayerChipLabel(LayerChipKey.zonasRestringidas, lang),
+    SelectedZonaRestringida() =>
+      localizeLayerChipLabel(LayerChipKey.zonasRestringidas, lang),
+    SelectedReport() => localizeLayerChipLabel(LayerChipKey.community, lang),
+    SelectedDelitoAutomotor() =>
+      localizeLayerChipLabel(LayerChipKey.delitoAutomotor, lang),
+    SelectedRiesgoHidrico() =>
+      localizeLayerChipLabel(LayerChipKey.riesgoHidrico, lang),
+    SelectedCorteObra() =>
+      localizeLayerChipLabel(LayerChipKey.cortesTransito, lang),
+    SelectedContenedor() =>
+      localizeLayerChipLabel(LayerChipKey.contenedores, lang),
+    SelectedPlayaPublica() =>
+      localizeLayerChipLabel(LayerChipKey.playasPublicas, lang),
+    SelectedCamaraControl() =>
+      localizeLayerChipLabel(LayerChipKey.camarasControl, lang),
+    SelectedCargadorEv() =>
+      localizeLayerChipLabel(LayerChipKey.cargadoresEv, lang),
+    SelectedArboladoRiesgo() =>
+      localizeLayerChipLabel(LayerChipKey.arboladoRiesgo, lang),
+    SelectedEstadioAcarreo() =>
+      localizeLayerChipLabel(LayerChipKey.estadiosAcarreo, lang),
+    SelectedPoint() => tr.s('pointShortTag'),
   };
 }
 

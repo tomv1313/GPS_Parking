@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/models/parking_models.dart';
 import '../../services/parking_cloud_service.dart';
 
@@ -20,6 +21,7 @@ class MapillaryValidationCard extends StatefulWidget {
     required this.onOpenExternalUrl,
     this.initialAdminKey,
     this.onSaveAdminKey,
+    this.lang = AppLang.es,
   });
 
   final SignReport report;
@@ -35,6 +37,7 @@ class MapillaryValidationCard extends StatefulWidget {
   final void Function(String url, String label) onOpenExternalUrl;
   final String? initialAdminKey;
   final Future<void> Function(String? key)? onSaveAdminKey;
+  final AppLang lang;
 
   @override
   State<MapillaryValidationCard> createState() =>
@@ -107,24 +110,26 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
     }
   }
 
-  Future<void> _handleDelete() async {
+  Future<void> _handleDelete(ParkingStrings tr) async {
     if (_deleting) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Quitar reporte (Admin)'),
+        title: Text(tr.s('adminDeleteConfirmTitle')),
         content: Text(
-          '¿Querés eliminar el reporte "${widget.report.category.label}" tras revisión de moderación?',
+          tr.s('adminDeleteConfirmBody', {
+            'category': localizeReportCategory(widget.report.category, widget.lang),
+          }),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(tr.s('cancel')),
           ),
           FilledButton(
             key: const ValueKey('admin-delete-confirm-btn'),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Quitar'),
+            child: Text(tr.s('remove')),
           ),
         ],
       ),
@@ -155,27 +160,28 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
 
   ({Color color, String label}) _verdictStyle(
     MapillaryValidationVerdict verdict,
+    ParkingStrings tr,
   ) {
     return switch (verdict) {
       MapillaryValidationVerdict.corroborated => (
           color: const Color(0xFF16A34A),
-          label: 'Corroborado',
+          label: tr.s('verdictCorroborated'),
         ),
       MapillaryValidationVerdict.conflictPostReport => (
           color: const Color(0xFFDC2626),
-          label: 'Señal opuesta posterior',
+          label: tr.s('verdictConflictPost'),
         ),
       MapillaryValidationVerdict.manualReviewPostReport => (
           color: const Color(0xFF2563EB),
-          label: 'Foto posterior · revisar',
+          label: tr.s('verdictManualReviewPost'),
         ),
       MapillaryValidationVerdict.staleImageryDoNotReject => (
           color: const Color(0xFFD97706),
-          label: 'Foto anterior · no rechazar',
+          label: tr.s('verdictStalePre'),
         ),
       MapillaryValidationVerdict.noCoverage => (
           color: const Color(0xFFD97706),
-          label: 'Sin cobertura Mapillary',
+          label: tr.s('verdictNoCoverage'),
         ),
     };
   }
@@ -184,8 +190,9 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final tr = ParkingStrings(widget.lang);
     final result = _result;
-    final badge = result != null ? _verdictStyle(result.verdict) : null;
+    final badge = result != null ? _verdictStyle(result.verdict, tr) : null;
 
     return Container(
       key: const ValueKey('mapillary-validation-card'),
@@ -214,7 +221,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
-                  'Moderación Mapillary (Admin)',
+                  tr.s('adminMapillaryTitle'),
                   style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -222,7 +229,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
               ),
               IconButton(
                 key: const ValueKey('admin-key-toggle-btn'),
-                tooltip: 'Clave admin opcional (X-Admin-Key en runtime)',
+                tooltip: tr.s('adminKeyTooltip'),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints:
@@ -272,13 +279,15 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                       ),
                 label: Text(
                   _loading
-                      ? 'Consultando…'
-                      : (result != null ? 'Revalidar' : 'Validar con Mapillary'),
+                      ? tr.s('validatingMapillary')
+                      : (result != null
+                          ? tr.s('revalidateBtn')
+                          : tr.s('validateMapillaryBtn')),
                 ),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('admin-delete-report-btn'),
-                onPressed: _deleting ? null : _handleDelete,
+                onPressed: _deleting ? null : () => _handleDelete(tr),
                 style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   foregroundColor: theme.colorScheme.error,
@@ -288,7 +297,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 icon: const Icon(Icons.delete_outline_rounded, size: 14),
-                label: Text(_deleting ? '…' : 'Quitar'),
+                label: Text(_deleting ? '…' : tr.s('remove')),
               ),
             ],
           ),
@@ -303,11 +312,11 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                     obscureText: true,
                     enableSuggestions: false,
                     autocorrect: false,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      border: OutlineInputBorder(),
-                      labelText: 'Clave admin opcional (X-Admin-Key)',
-                      hintText: 'Solo si el servidor exige clave extra',
+                      border: const OutlineInputBorder(),
+                      labelText: tr.s('adminKeyLabel'),
+                      hintText: tr.s('adminKeyHint'),
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -320,7 +329,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                       setState(() => _showKeyInput = false);
                     }
                   },
-                  child: const Text('Guardar'),
+                  child: Text(tr.s('save')),
                 ),
               ],
             ),
@@ -362,7 +371,11 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                   ),
                 ),
                 Text(
-                  'Reporte: ${result.reportDate ?? 's/fecha'} · Foto más reciente: ${result.newestImageDate ?? 'ninguna'}${result.cached ? ' · caché' : ''}',
+                  tr.s('mapillaryDatesSummary', {
+                    'reportDate': result.reportDate ?? tr.s('noDate'),
+                    'newestPhoto': result.newestImageDate ?? tr.s('none'),
+                    'cached': result.cached ? tr.s('cachedTag') : '',
+                  }),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -382,7 +395,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                 TextSpan(
                   children: [
                     TextSpan(
-                      text: 'Carteles detectados: ',
+                      text: '${tr.s('detectedSignsLabel')} ',
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -409,7 +422,7 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
                 TextSpan(
                   children: [
                     TextSpan(
-                      text: 'Carteles opuestos: ',
+                      text: '${tr.s('opposingSignsLabel')} ',
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: theme.colorScheme.error,

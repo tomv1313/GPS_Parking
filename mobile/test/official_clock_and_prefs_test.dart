@@ -322,6 +322,8 @@ void main() {
 
   group('BaquiaParkingApp smoke test', () {
     testWidgets('renders home shell with required legal attribution', (tester) async {
+      tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       SharedPreferences.setMockInitialValues({});
       await tester.pumpWidget(
         ProviderScope(

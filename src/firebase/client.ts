@@ -748,3 +748,52 @@ export async function voteSignReport(
     );
   }
 }
+
+// --- 4. Private User Preferences Cloud Backup (/userPreferences/{uid}) ---
+
+export interface CloudPreferencesBackup {
+  preferencesJson: string;
+  version: number;
+  updatedAtMs: number;
+}
+
+export async function savePreferencesBackupToCloud(preferencesJson: string): Promise<void> {
+  const u = auth.currentUser;
+  if (!u) throw new Error('AUTH_REQUIRED');
+  const trimmed = preferencesJson.trim();
+  if (trimmed.length < 2 || trimmed.length > 16384) {
+    throw new Error('PREFERENCES_SIZE_INVALID');
+  }
+  const ref = doc(db, 'userPreferences', u.uid);
+  try {
+    await setDoc(ref, {
+      ownerId: u.uid,
+      preferencesJson: trimmed,
+      version: 1,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `userPreferences/${u.uid}`);
+  }
+}
+
+export async function loadPreferencesBackupFromCloud(): Promise<CloudPreferencesBackup | null> {
+  const u = auth.currentUser;
+  if (!u) throw new Error('AUTH_REQUIRED');
+  const ref = doc(db, 'userPreferences', u.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const json = typeof data.preferencesJson === 'string' ? data.preferencesJson : '';
+    if (!json) return null;
+    return {
+      preferencesJson: json,
+      version: typeof data.version === 'number' ? data.version : 1,
+      updatedAtMs: tsToMs(data.updatedAt),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `userPreferences/${u.uid}`);
+  }
+}
+

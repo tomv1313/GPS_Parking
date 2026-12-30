@@ -9,19 +9,24 @@ import '../../services/local_pmtiles_provider.dart';
 import '../map/parking_map_style.dart';
 
 class ParkingMapHandle {
-  ParkingMapHandle(this._flyTo);
+  ParkingMapHandle(this._flyTo, [this._resetNorth]);
 
   final Future<void> Function(double lng, double lat, {double zoom}) _flyTo;
+  final Future<void> Function()? _resetNorth;
 
   Future<void> flyTo(double lng, double lat, {double zoom = 16.0}) {
     return _flyTo(lng, lat, zoom: zoom);
   }
+
+  Future<void> resetNorth() async {
+    await _resetNorth?.call();
+  }
 }
 
-/// Interactive MapLibre native map displaying all 13 offline CABA parking
+/// Interactive MapLibre native map displaying all offline CABA parking
 /// layers from `caba_estacionamiento.pmtiles` over OpenFreeMap Positron / Dark
 /// (with seamless offline fallback), dynamic regime coloring, foreground GPS
-/// marker, and tap selection.
+/// marker, Resident MiBA 300m circle, and tap selection.
 class ParkingMapWidget extends StatefulWidget {
   const ParkingMapWidget({
     super.key,
@@ -37,6 +42,8 @@ class ParkingMapWidget extends StatefulWidget {
     this.searchAnchor,
     this.nearbyCenter,
     this.nearbyRadiusMeters,
+    this.residentMibaCenter,
+    this.mapOrientation = MapOrientation.northUp,
     this.activeSession,
     this.reports = const [],
     this.reportPickMode = false,
@@ -59,6 +66,8 @@ class ParkingMapWidget extends StatefulWidget {
   final LngLat? searchAnchor;
   final LngLat? nearbyCenter;
   final int? nearbyRadiusMeters;
+  final LngLat? residentMibaCenter;
+  final MapOrientation mapOrientation;
   final ParkingSession? activeSession;
   final List<SignReport> reports;
   final bool reportPickMode;
@@ -152,6 +161,10 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       _syncNearbyRadius(_style!);
     }
 
+    if (oldWidget.residentMibaCenter != widget.residentMibaCenter) {
+      _syncResidentMiba(_style!);
+    }
+
     if (oldWidget.activeSession != widget.activeSession) {
       _syncParkedCar(_style!);
     }
@@ -190,6 +203,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       await _syncUserLocation(style);
       await _syncSearchAnchor(style);
       await _syncNearbyRadius(style);
+      await _syncResidentMiba(style);
       await _syncParkedCar(style);
       await _syncCommunityReports(style);
     } catch (err) {
@@ -221,6 +235,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       userGpsSourceId,
       searchAnchorSourceId,
       nearbyRadiusSourceId,
+      residentMibaSourceId,
     ]) {
       if (style.sources[srcId] == null) {
         await style.sources.add(
@@ -317,6 +332,17 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       buildNearbyRadiusFeatureCollection(
         widget.nearbyCenter,
         widget.nearbyRadiusMeters,
+      ),
+    );
+  }
+
+  Future<void> _syncResidentMiba(StyleController style) async {
+    if (style.sources[residentMibaSourceId] == null) return;
+    await style.sources.updateGeoJsonData(
+      residentMibaSourceId,
+      buildNearbyRadiusFeatureCollection(
+        widget.residentMibaCenter,
+        widget.residentMibaCenter != null ? 300 : null,
       ),
     );
   }
@@ -527,7 +553,10 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
         minPitch: 0,
         maxPitch: const PitchLimit.fixed(0),
         maxBounds: cabaMaxBounds,
-        movements: const MapMovements(rotate: false, pitch: false),
+        movements: MapMovements(
+          rotate: widget.mapOrientation == MapOrientation.headingUp,
+          pitch: false,
+        ),
         loadColor: widget.darkMode
             ? const Color(0xFF0F172A)
             : const Color(0xFFF1F5F9),
@@ -535,22 +564,43 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       onMapCreated: (controller) {
         _controller = controller;
         widget.onMapReady?.call(
-          ParkingMapHandle((lng, lat, {double zoom = 16.0}) async {
-            final update = CameraUpdate.position(
-              center: Geographic(lon: lng, lat: lat),
-              zoom: zoom,
-            );
-            if (widget.reducedMotion) {
-              await controller.moveCamera(update);
-            } else {
-              await controller.animateCamera(
-                update,
-                animation: const CameraAnimation.ease(
-                  duration: Duration(milliseconds: 650),
-                ),
+          ParkingMapHandle(
+            (lng, lat, {double zoom = 16.0}) async {
+              final update = CameraUpdate.position(
+                center: Geographic(lon: lng, lat: lat),
+                zoom: zoom,
               );
-            }
-          }),
+              if (widget.reducedMotion) {
+                await controller.moveCamera(update);
+              } else {
+                await controller.animateCamera(
+                  update,
+                  animation: const CameraAnimation.ease(
+                    duration: Duration(milliseconds: 650),
+                  ),
+                );
+              }
+            },
+            () async {
+              final cam = controller.camera;
+              if (cam == null) return;
+              final update = CameraUpdate.position(
+                center: cam.center,
+                zoom: cam.zoom,
+                bearing: 0,
+              );
+              if (widget.reducedMotion) {
+                await controller.moveCamera(update);
+              } else {
+                await controller.animateCamera(
+                  update,
+                  animation: const CameraAnimation.ease(
+                    duration: Duration(milliseconds: 350),
+                  ),
+                );
+              }
+            },
+          ),
         );
       },
       onStyleLoaded: _handleStyleLoaded,

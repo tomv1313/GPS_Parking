@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/official_clock_service.dart';
 import '../map/parking_map_style.dart';
@@ -69,6 +70,7 @@ const List<int> stayHourChoices = [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14];
 
 /// Bottom sheet to switch between Live ART clock and Planned arrival date/time,
 /// adjust stay duration (`stayHours`), and inspect the active CABA regime ribbon.
+/// Fully localized in ES / EN / PT.
 class TimeControlSheet extends StatefulWidget {
   const TimeControlSheet({
     super.key,
@@ -81,6 +83,7 @@ class TimeControlSheet extends StatefulWidget {
     required this.offlineMode,
     required this.onChanged,
     required this.onSyncClock,
+    this.lang = AppLang.es,
   });
 
   final int liveNowMs;
@@ -92,6 +95,7 @@ class TimeControlSheet extends StatefulWidget {
   final bool offlineMode;
   final ValueChanged<TimeControlSelection> onChanged;
   final Future<void> Function() onSyncClock;
+  final AppLang lang;
 
   @override
   State<TimeControlSheet> createState() => _TimeControlSheetState();
@@ -123,7 +127,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
     );
   }
 
-  Future<void> _pickDate() async {
+  Future<void> _pickDate(ParkingStrings tr) async {
     final p = toArtParts(_activeStartMs);
     final initial = DateTime(p.year, p.month, p.day);
     final picked = await showDatePicker(
@@ -131,7 +135,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
       initialDate: initial,
       firstDate: DateTime(p.year - 1, 1, 1),
       lastDate: DateTime(p.year + 2, 12, 31),
-      helpText: 'Elegí fecha de llegada (hora Buenos Aires)',
+      helpText: tr.s('pickArrivalDateHelp'),
     );
     if (picked == null || !mounted) return;
     final iso =
@@ -145,12 +149,12 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
     _emit();
   }
 
-  Future<void> _pickTime() async {
+  Future<void> _pickTime(ParkingStrings tr) async {
     final p = toArtParts(_activeStartMs);
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: p.hour, minute: p.minute),
-      helpText: 'Hora de llegada (ART · UTC-3)',
+      helpText: tr.s('pickArrivalTimeHelp'),
     );
     if (picked == null || !mounted) return;
     final hm =
@@ -179,6 +183,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(widget.lang);
     final startMs = _activeStartMs;
     final endMs = startMs + _stayHours * 3600000;
     final artStart = toArtParts(startMs);
@@ -189,6 +194,17 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
       holidays: widget.holidays,
     );
     final blinkayCost = calcBlinkayCost(regime.medWindow.activeMins);
+
+    final clockSourceText = switch (widget.clockStatus.source) {
+      ClockSource.server => tr.s('clockSourceServer'),
+      ClockSource.gps => tr.s('clockSourceGps'),
+      ClockSource.device => tr.s('clockSourceDevice'),
+    };
+    final skewText = widget.clockStatus.hasSignificantSkew
+        ? tr.s('clockSkewMinutes', {
+            'min': (widget.clockStatus.skewMs.abs() / 60000).round(),
+          })
+        : '';
 
     return SafeArea(
       top: false,
@@ -218,13 +234,13 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Horario y duración de estadía',
+                        tr.s('timeSheetTitle'),
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       Text(
-                        'Reglas CABA en hora oficial ART (UTC-3)',
+                        tr.s('timeSheetSubtitle'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -235,24 +251,22 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded, size: 20),
-                  tooltip: 'Cerrar',
+                  tooltip: tr.s('close'),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-
-            // Live vs Planned segmented control
             SegmentedButton<bool>(
-              segments: const [
+              segments: [
                 ButtonSegment<bool>(
                   value: false,
-                  icon: Icon(Icons.bolt_rounded, size: 16),
-                  label: Text('En vivo'),
+                  icon: const Icon(Icons.bolt_rounded, size: 16),
+                  label: Text(tr.s('live')),
                 ),
                 ButtonSegment<bool>(
                   value: true,
-                  icon: Icon(Icons.event_rounded, size: 16),
-                  label: Text('Planificar'),
+                  icon: const Icon(Icons.event_rounded, size: 16),
+                  label: Text(tr.s('planMode')),
                 ),
               ],
               selected: {_isCustom},
@@ -268,39 +282,35 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
               },
             ),
             const SizedBox(height: 10),
-
-            // Quick scenario presets
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
                 ActionChip(
                   avatar: const Icon(Icons.access_time_filled_rounded, size: 15),
-                  label: const Text('Ahora (3 h)'),
+                  label: Text(tr.s('presetNow3h')),
                   onPressed: () => _applyScenario(QuickTimeScenario.live),
                 ),
                 ActionChip(
-                  label: const Text('Hábil 19:30 (3 h)'),
+                  label: Text(tr.s('presetWeekday1930')),
                   onPressed: () => _applyScenario(QuickTimeScenario.eve1930),
                 ),
                 ActionChip(
-                  label: const Text('Noche 22:00 (11 h)'),
+                  label: Text(tr.s('presetNight22')),
                   onPressed: () => _applyScenario(QuickTimeScenario.night22),
                 ),
                 ActionChip(
-                  label: const Text('Sáb 10:00 (4 h)'),
+                  label: Text(tr.s('presetSat10')),
                   onPressed: () => _applyScenario(QuickTimeScenario.sat10),
                 ),
               ],
             ),
-
             const SizedBox(height: 12),
-            // Date + Time pickers
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _pickDate,
+                    onPressed: () => _pickDate(tr),
                     icon: const Icon(Icons.calendar_today_rounded, size: 16),
                     label: Text(fmtArtDayTag(startMs)),
                   ),
@@ -308,17 +318,16 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _pickTime,
+                    onPressed: () => _pickTime(tr),
                     icon: const Icon(Icons.schedule_rounded, size: 16),
                     label: Text('${fmtArtHM(startMs)} ART'),
                   ),
                 ),
               ],
             ),
-
             const SizedBox(height: 14),
             Text(
-              'Duración estimada de estadía: $_stayHours h',
+              tr.s('estimatedStayDuration', {'hours': _stayHours}),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -340,9 +349,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                   ),
               ],
             ),
-
             const SizedBox(height: 14),
-            // Active regime window summary
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -365,7 +372,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                   if (holidayName != null) ...[
                     const SizedBox(height: 4),
                     Text(
-                      'Feriado nacional: $holidayName (rigen reglas de domingo/feriado).',
+                      tr.s('holidayBanner', {'name': holidayName}),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: const Color(0xFF10B981),
                         fontWeight: FontWeight.w700,
@@ -381,10 +388,22 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                             : const Color(0xFF10B981)),
                     text: regime.aveWindow.crossesIntoActive &&
                             regime.aveWindow.firstOnMs != null
-                        ? 'Avenidas PROHIBIDAS desde ${fmtArtShort(regime.aveWindow.firstOnMs!, referenceMs: widget.liveNowMs)}'
+                        ? tr.s('avenuesProhibitedFrom', {
+                            'when': fmtArtShort(
+                              regime.aveWindow.firstOnMs!,
+                              referenceMs: widget.liveNowMs,
+                            ),
+                          })
                         : (!regime.aveWindow.nowActive
-                            ? 'Avenidas libres hasta ${regime.aveWindow.nextOnMs != null ? fmtArtShort(regime.aveWindow.nextOnMs!, referenceMs: widget.liveNowMs) : 'próx. hábil'}'
-                            : 'Avenidas prohibidas ahora (hábiles 07–21 h)'),
+                            ? tr.s('avenuesFreeUntil', {
+                                'when': regime.aveWindow.nextOnMs != null
+                                    ? fmtArtShort(
+                                        regime.aveWindow.nextOnMs!,
+                                        referenceMs: widget.liveNowMs,
+                                      )
+                                    : tr.s('nextWeekday'),
+                              })
+                            : tr.s('avenuesProhibitedNow')),
                   ),
                   const SizedBox(height: 4),
                   _StatusLine(
@@ -394,23 +413,25 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                             ? const Color(0xFFC026D3)
                             : const Color(0xFF10B981)),
                     text: regime.medWindow.activeMins > 0
-                        ? 'Blinkay (${fmtDuration(regime.medWindow.activeMins)} pagos): Simple \$${formatArsInt(blinkayCost.simple)} · Progresiva \$${formatArsInt(blinkayCost.progresiva)}'
-                        : 'Estacionamiento medido gratis toda tu estadía',
+                        ? tr.s('blinkayPaidSummary', {
+                            'dur': fmtDuration(regime.medWindow.activeMins),
+                            'simple': formatArsInt(blinkayCost.simple),
+                            'prog': formatArsInt(blinkayCost.progresiva),
+                          })
+                        : tr.s('meteredFreeWholeStay'),
                   ),
                 ],
               ),
             ),
-
             const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    'Reloj: ${switch (widget.clockStatus.source) {
-                      ClockSource.server => 'Hora oficial sincronizada',
-                      ClockSource.gps => 'Sincronizado por GPS',
-                      ClockSource.device => 'Reloj del dispositivo (proyectado a ART)',
-                    }}${widget.clockStatus.hasSignificantSkew ? ' · ⚠ desfasaje ~${(widget.clockStatus.skewMs.abs() / 60000).round()} min' : ''}',
+                    tr.s('clockStatusLine', {
+                      'source': clockSourceText,
+                      'skew': skewText,
+                    }),
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: widget.clockStatus.hasSignificantSkew
                           ? theme.colorScheme.error
@@ -439,7 +460,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.sync_rounded, size: 16),
-                    label: const Text('Sincronizar'),
+                    label: Text(tr.s('syncClockBtn')),
                   ),
               ],
             ),

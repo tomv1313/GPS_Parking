@@ -3,11 +3,15 @@ import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/i18n/parking_strings.dart';
 import '../domain/models/parking_models.dart';
 
-/// Local preference persistence (theme, stay duration, reminder lead minutes,
-/// nearby radius filter, accessibility, visible layer chips, offline mode, and
-/// last CABA map viewport), ported with full parity from `src/core/preferences.ts`.
+/// Local preference & search-history persistence (theme/AMOLED, language, UI scale,
+/// accessibility, back-exit behavior, visible & ordered layer chips, alert profiles,
+/// tone/vibration/TTS, vehicle profile & Resident MiBA 300m anchor, coordinate format,
+/// map orientation, offline mode, and last CABA map viewport).
+///
+/// Kept at 100% JSON parity with `src/core/preferences.ts`.
 
 class MapViewport {
   const MapViewport({
@@ -48,6 +52,12 @@ enum UiScale {
   const UiScale(this.value);
   final String value;
 
+  double get textScaleFactor => switch (this) {
+        UiScale.normal => 1.0,
+        UiScale.large => 1.12,
+        UiScale.xlarge => 1.24,
+      };
+
   static UiScale? tryFromString(String? raw) {
     for (final v in UiScale.values) {
       if (v.value == raw) return v;
@@ -73,17 +83,228 @@ enum NearbyAnchorMode {
   }
 }
 
+enum ThemeModePref {
+  system('system'),
+  light('light'),
+  dark('dark');
+
+  const ThemeModePref(this.value);
+  final String value;
+
+  static ThemeModePref? tryFromString(String? raw) {
+    for (final v in ThemeModePref.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum BackExitBehavior {
+  doubleTap('doubleTap'),
+  confirmDialog('confirmDialog'),
+  instant('instant');
+
+  const BackExitBehavior(this.value);
+  final String value;
+
+  static BackExitBehavior? tryFromString(String? raw) {
+    for (final v in BackExitBehavior.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum AlertProfile {
+  soft('soft'),
+  medium('medium'),
+  intense('intense');
+
+  const AlertProfile(this.value);
+  final String value;
+
+  static AlertProfile? tryFromString(String? raw) {
+    for (final v in AlertProfile.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum AlarmTone {
+  defaultTone('default'),
+  chime('chime'),
+  bell('bell'),
+  urgent('urgent');
+
+  const AlarmTone(this.value);
+  final String value;
+
+  static AlarmTone? tryFromString(String? raw) {
+    for (final v in AlarmTone.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum VibrationPattern {
+  off('off'),
+  gentle('gentle'),
+  rapidPulses('rapidPulses'),
+  intense('intense');
+
+  const VibrationPattern(this.value);
+  final String value;
+
+  static VibrationPattern? tryFromString(String? raw) {
+    for (final v in VibrationPattern.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum VehicleProfile {
+  car('car'),
+  moto('moto'),
+  utility('utility');
+
+  const VehicleProfile(this.value);
+  final String value;
+
+  static VehicleProfile? tryFromString(String? raw) {
+    for (final v in VehicleProfile.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum MapOrientation {
+  northUp('northUp'),
+  headingUp('headingUp');
+
+  const MapOrientation(this.value);
+  final String value;
+
+  static MapOrientation? tryFromString(String? raw) {
+    for (final v in MapOrientation.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+class SearchHistoryItem {
+  const SearchHistoryItem({
+    required this.label,
+    required this.lat,
+    required this.lng,
+    required this.savedAtMs,
+    this.sub,
+  });
+
+  final String label;
+  final String? sub;
+  final double lat;
+  final double lng;
+  final int savedAtMs;
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        if (sub != null && sub!.isNotEmpty) 'sub': sub,
+        'lat': lat,
+        'lng': lng,
+        'savedAtMs': savedAtMs,
+      };
+
+  static SearchHistoryItem? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final label = (raw['label'] is String ? (raw['label'] as String).trim() : '');
+    final lat = _toFiniteDouble(raw['lat']);
+    final lng = _toFiniteDouble(raw['lng']);
+    if (label.isEmpty || lat == null || lng == null || !_isInsideCaba(lat, lng)) {
+      return null;
+    }
+    final subRaw = raw['sub'] is String ? (raw['sub'] as String).trim() : '';
+    final savedAtMs = raw['savedAtMs'] is num
+        ? (raw['savedAtMs'] as num).toInt()
+        : DateTime.now().millisecondsSinceEpoch;
+    return SearchHistoryItem(
+      label: label.length > 120 ? label.substring(0, 120) : label,
+      sub: subRaw.isEmpty
+          ? null
+          : (subRaw.length > 120 ? subRaw.substring(0, 120) : subRaw),
+      lat: double.parse(lat.toStringAsFixed(5)),
+      lng: double.parse(lng.toStringAsFixed(5)),
+      savedAtMs: savedAtMs,
+    );
+  }
+}
+
+StoredPreferences alertProfilePreset(AlertProfile profile) {
+  return switch (profile) {
+    AlertProfile.soft => const StoredPreferences(
+        alertProfile: AlertProfile.soft,
+        alarmTone: AlarmTone.chime,
+        vibrationPattern: VibrationPattern.gentle,
+        vibrationOnly: false,
+        soundAlerts: true,
+        hapticAlerts: true,
+        ttsAlerts: false,
+      ),
+    AlertProfile.medium => const StoredPreferences(
+        alertProfile: AlertProfile.medium,
+        alarmTone: AlarmTone.defaultTone,
+        vibrationPattern: VibrationPattern.rapidPulses,
+        vibrationOnly: false,
+        soundAlerts: true,
+        hapticAlerts: true,
+        ttsAlerts: false,
+      ),
+    AlertProfile.intense => const StoredPreferences(
+        alertProfile: AlertProfile.intense,
+        alarmTone: AlarmTone.urgent,
+        vibrationPattern: VibrationPattern.intense,
+        vibrationOnly: false,
+        soundAlerts: true,
+        hapticAlerts: true,
+        ttsAlerts: true,
+      ),
+  };
+}
+
 class StoredPreferences {
   const StoredPreferences({
     this.darkMode,
+    this.themeMode,
+    this.amoledBlack,
+    this.language,
+    this.backExitBehavior,
     this.stayHours,
     this.remEnabled,
     this.remLeadMin,
+    this.alertProfile,
+    this.alarmTone,
+    this.vibrationPattern,
+    this.vibrationOnly,
+    this.ttsAlerts,
+    this.confirmFinishSession,
     this.mapView,
     this.nearbyEnabled,
     this.nearbyRadiusMeters,
     this.nearbyAnchor,
+    this.vehicleProfile,
+    this.residentMibaEnabled,
+    this.residentMibaLat,
+    this.residentMibaLng,
+    this.residentMibaLabel,
+    this.coordinateFormat,
+    this.mapOrientation,
+    this.saveSearchHistory,
     this.visibleLayerChips,
+    this.layerChipOrder,
     this.layerChipsVersion,
     this.uiScale,
     this.highContrast,
@@ -96,14 +317,33 @@ class StoredPreferences {
   });
 
   final bool? darkMode;
+  final ThemeModePref? themeMode;
+  final bool? amoledBlack;
+  final AppLanguagePreference? language;
+  final BackExitBehavior? backExitBehavior;
   final int? stayHours;
   final bool? remEnabled;
   final int? remLeadMin;
+  final AlertProfile? alertProfile;
+  final AlarmTone? alarmTone;
+  final VibrationPattern? vibrationPattern;
+  final bool? vibrationOnly;
+  final bool? ttsAlerts;
+  final bool? confirmFinishSession;
   final MapViewport? mapView;
   final bool? nearbyEnabled;
   final int? nearbyRadiusMeters;
   final NearbyAnchorMode? nearbyAnchor;
+  final VehicleProfile? vehicleProfile;
+  final bool? residentMibaEnabled;
+  final double? residentMibaLat;
+  final double? residentMibaLng;
+  final String? residentMibaLabel;
+  final CoordinateFormat? coordinateFormat;
+  final MapOrientation? mapOrientation;
+  final bool? saveSearchHistory;
   final List<LayerChipKey>? visibleLayerChips;
+  final List<LayerChipKey>? layerChipOrder;
   final int? layerChipsVersion;
   final UiScale? uiScale;
   final bool? highContrast;
@@ -119,18 +359,48 @@ class StoredPreferences {
   Map<String, dynamic> toJson() {
     final out = <String, dynamic>{};
     if (darkMode != null) out['darkMode'] = darkMode;
+    if (themeMode != null) out['themeMode'] = themeMode!.value;
+    if (amoledBlack != null) out['amoledBlack'] = amoledBlack;
+    if (language != null) out['language'] = language!.value;
+    if (backExitBehavior != null) out['backExitBehavior'] = backExitBehavior!.value;
     if (stayHours != null) out['stayHours'] = stayHours;
     if (remEnabled != null) out['remEnabled'] = remEnabled;
     if (remLeadMin != null) out['remLeadMin'] = remLeadMin;
+    if (alertProfile != null) out['alertProfile'] = alertProfile!.value;
+    if (alarmTone != null) out['alarmTone'] = alarmTone!.value;
+    if (vibrationPattern != null) out['vibrationPattern'] = vibrationPattern!.value;
+    if (vibrationOnly != null) out['vibrationOnly'] = vibrationOnly;
+    if (ttsAlerts != null) out['ttsAlerts'] = ttsAlerts;
+    if (confirmFinishSession != null) {
+      out['confirmFinishSession'] = confirmFinishSession;
+    }
     if (mapView != null) out['mapView'] = mapView!.toJson();
     if (nearbyEnabled != null) out['nearbyEnabled'] = nearbyEnabled;
     if (nearbyRadiusMeters != null) {
       out['nearbyRadiusMeters'] = nearbyRadiusMeters;
     }
     if (nearbyAnchor != null) out['nearbyAnchor'] = nearbyAnchor!.value;
+    if (vehicleProfile != null) out['vehicleProfile'] = vehicleProfile!.value;
+    if (residentMibaEnabled != null) {
+      out['residentMibaEnabled'] = residentMibaEnabled;
+    }
+    if (residentMibaLat != null && residentMibaLng != null) {
+      out['residentMibaLat'] = residentMibaLat;
+      out['residentMibaLng'] = residentMibaLng;
+      if (residentMibaLabel != null && residentMibaLabel!.trim().isNotEmpty) {
+        out['residentMibaLabel'] = residentMibaLabel!.trim();
+      }
+    }
+    if (coordinateFormat != null) out['coordinateFormat'] = coordinateFormat!.value;
+    if (mapOrientation != null) out['mapOrientation'] = mapOrientation!.value;
+    if (saveSearchHistory != null) out['saveSearchHistory'] = saveSearchHistory;
     if (visibleLayerChips != null) {
       out['visibleLayerChips'] =
           visibleLayerChips!.map((k) => k.key).toList(growable: false);
+    }
+    if (layerChipOrder != null) {
+      out['layerChipOrder'] =
+          layerChipOrder!.map((k) => k.key).toList(growable: false);
     }
     if (layerChipsVersion != null) {
       out['layerChipsVersion'] = layerChipsVersion;
@@ -150,11 +420,20 @@ class StoredPreferences {
     return out;
   }
 
-  StoredPreferences merge(StoredPreferences patch) {
+  StoredPreferences merge(
+    StoredPreferences patch, {
+    bool clearResidentMiba = false,
+  }) {
     final mergedMap = <String, dynamic>{
       ...toJson(),
       ...patch.toJson(),
     };
+    if (clearResidentMiba) {
+      mergedMap.remove('residentMibaLat');
+      mergedMap.remove('residentMibaLng');
+      mergedMap.remove('residentMibaLabel');
+      mergedMap['residentMibaEnabled'] = false;
+    }
     if (patch.visibleLayerChips != null) {
       mergedMap['layerChipsVersion'] = currentChipsVersion;
     }
@@ -163,6 +442,8 @@ class StoredPreferences {
 }
 
 const String prefsStorageKey = 'baquia_prefs_v1';
+const String searchHistoryStorageKey = 'baquia_search_history_v1';
+const int maxSearchHistoryItems = 12;
 const int currentChipsVersion = 3;
 const List<LayerChipKey> _v2NewChips = [
   LayerChipKey.entornos,
@@ -187,13 +468,22 @@ const MapViewport defaultCabaView = MapViewport(
   zoom: 15,
 );
 
+bool _isInsideCaba(double lat, double lng) {
+  return lat.isFinite &&
+      lng.isFinite &&
+      lat >= -34.72 &&
+      lat <= -34.51 &&
+      lng >= -58.55 &&
+      lng <= -58.32;
+}
+
 MapViewport? _clampViewport(Object? raw) {
   if (raw is! Map) return null;
   final lng = _toFiniteDouble(raw['lng']);
   final lat = _toFiniteDouble(raw['lat']);
   final zoom = _toFiniteDouble(raw['zoom']);
   if (lng == null || lat == null || zoom == null) return null;
-  if (lat < -34.72 || lat > -34.51 || lng < -58.55 || lng > -58.32) {
+  if (!_isInsideCaba(lat, lng)) {
     return null;
   }
   return MapViewport(
@@ -219,6 +509,17 @@ StoredPreferences sanitizePreferences(Object? raw) {
   if (raw is! Map) return const StoredPreferences();
 
   final darkMode = raw['darkMode'] is bool ? raw['darkMode'] as bool : null;
+  final themeMode = raw['themeMode'] is String
+      ? ThemeModePref.tryFromString(raw['themeMode'] as String)
+      : null;
+  final amoledBlack =
+      raw['amoledBlack'] is bool ? raw['amoledBlack'] as bool : null;
+  final language = raw['language'] is String
+      ? AppLanguagePreference.tryFromString(raw['language'] as String)
+      : null;
+  final backExitBehavior = raw['backExitBehavior'] is String
+      ? BackExitBehavior.tryFromString(raw['backExitBehavior'] as String)
+      : null;
 
   int? stayHours;
   final rawStay = raw['stayHours'];
@@ -234,6 +535,22 @@ StoredPreferences sanitizePreferences(Object? raw) {
   if (rawLead is num && rawLead.isFinite && rawLead >= 5 && rawLead <= 720) {
     remLeadMin = rawLead.round();
   }
+
+  final alertProfile = raw['alertProfile'] is String
+      ? AlertProfile.tryFromString(raw['alertProfile'] as String)
+      : null;
+  final alarmTone = raw['alarmTone'] is String
+      ? AlarmTone.tryFromString(raw['alarmTone'] as String)
+      : null;
+  final vibrationPattern = raw['vibrationPattern'] is String
+      ? VibrationPattern.tryFromString(raw['vibrationPattern'] as String)
+      : null;
+  final vibrationOnly =
+      raw['vibrationOnly'] is bool ? raw['vibrationOnly'] as bool : null;
+  final ttsAlerts = raw['ttsAlerts'] is bool ? raw['ttsAlerts'] as bool : null;
+  final confirmFinishSession = raw['confirmFinishSession'] is bool
+      ? raw['confirmFinishSession'] as bool
+      : null;
 
   final mapView = _clampViewport(raw['mapView']);
 
@@ -251,8 +568,45 @@ StoredPreferences sanitizePreferences(Object? raw) {
       ? NearbyAnchorMode.tryFromString(raw['nearbyAnchor'] as String)
       : null;
 
-  final savedVer =
-      raw['layerChipsVersion'] is num ? (raw['layerChipsVersion'] as num).toInt() : 1;
+  final vehicleProfile = raw['vehicleProfile'] is String
+      ? VehicleProfile.tryFromString(raw['vehicleProfile'] as String)
+      : null;
+  final residentMibaEnabled = raw['residentMibaEnabled'] is bool
+      ? raw['residentMibaEnabled'] as bool
+      : null;
+
+  double? residentMibaLat;
+  double? residentMibaLng;
+  String? residentMibaLabel;
+  final rawMibaLat = _toFiniteDouble(raw['residentMibaLat']);
+  final rawMibaLng = _toFiniteDouble(raw['residentMibaLng']);
+  if (rawMibaLat != null &&
+      rawMibaLng != null &&
+      _isInsideCaba(rawMibaLat, rawMibaLng)) {
+    residentMibaLat = double.parse(rawMibaLat.toStringAsFixed(5));
+    residentMibaLng = double.parse(rawMibaLng.toStringAsFixed(5));
+    if (raw['residentMibaLabel'] is String) {
+      final trimmed = (raw['residentMibaLabel'] as String).trim();
+      if (trimmed.isNotEmpty) {
+        residentMibaLabel =
+            trimmed.length > 120 ? trimmed.substring(0, 120) : trimmed;
+      }
+    }
+  }
+
+  final coordinateFormat = raw['coordinateFormat'] is String
+      ? CoordinateFormat.tryFromString(raw['coordinateFormat'] as String)
+      : null;
+  final mapOrientation = raw['mapOrientation'] is String
+      ? MapOrientation.tryFromString(raw['mapOrientation'] as String)
+      : null;
+  final saveSearchHistory = raw['saveSearchHistory'] is bool
+      ? raw['saveSearchHistory'] as bool
+      : null;
+
+  final savedVer = raw['layerChipsVersion'] is num
+      ? (raw['layerChipsVersion'] as num).toInt()
+      : 1;
 
   List<LayerChipKey>? visibleLayerChips;
   int? layerChipsVersion;
@@ -264,15 +618,29 @@ StoredPreferences sanitizePreferences(Object? raw) {
         if (chip != null) seen.add(chip);
       }
     }
-    if (savedVer < 2) {
-      seen.addAll(_v2NewChips);
-    }
-    if (savedVer < 3) {
-      seen.addAll(_v3NewChips);
-    }
+    if (savedVer < 2) seen.addAll(_v2NewChips);
+    if (savedVer < 3) seen.addAll(_v3NewChips);
     visibleLayerChips =
         LayerChipKey.values.where(seen.contains).toList(growable: false);
     layerChipsVersion = currentChipsVersion;
+  }
+
+  List<LayerChipKey>? layerChipOrder;
+  if (raw['layerChipOrder'] is List) {
+    final seen = <LayerChipKey>{};
+    final ordered = <LayerChipKey>[];
+    for (final item in raw['layerChipOrder'] as List) {
+      if (item is String) {
+        final chip = LayerChipKey.tryFromKey(item);
+        if (chip != null && seen.add(chip)) {
+          ordered.add(chip);
+        }
+      }
+    }
+    for (final chip in LayerChipKey.values) {
+      if (seen.add(chip)) ordered.add(chip);
+    }
+    layerChipOrder = List<LayerChipKey>.unmodifiable(ordered);
   }
 
   final uiScale = raw['uiScale'] is String
@@ -298,14 +666,33 @@ StoredPreferences sanitizePreferences(Object? raw) {
 
   return StoredPreferences(
     darkMode: darkMode,
+    themeMode: themeMode,
+    amoledBlack: amoledBlack,
+    language: language,
+    backExitBehavior: backExitBehavior,
     stayHours: stayHours,
     remEnabled: remEnabled,
     remLeadMin: remLeadMin,
+    alertProfile: alertProfile,
+    alarmTone: alarmTone,
+    vibrationPattern: vibrationPattern,
+    vibrationOnly: vibrationOnly,
+    ttsAlerts: ttsAlerts,
+    confirmFinishSession: confirmFinishSession,
     mapView: mapView,
     nearbyEnabled: nearbyEnabled,
     nearbyRadiusMeters: nearbyRadiusMeters,
     nearbyAnchor: nearbyAnchor,
+    vehicleProfile: vehicleProfile,
+    residentMibaEnabled: residentMibaEnabled,
+    residentMibaLat: residentMibaLat,
+    residentMibaLng: residentMibaLng,
+    residentMibaLabel: residentMibaLabel,
+    coordinateFormat: coordinateFormat,
+    mapOrientation: mapOrientation,
+    saveSearchHistory: saveSearchHistory,
     visibleLayerChips: visibleLayerChips,
+    layerChipOrder: layerChipOrder,
     layerChipsVersion: layerChipsVersion,
     uiScale: uiScale,
     highContrast: highContrast,
@@ -367,9 +754,12 @@ class PreferencesRepository {
     }
   }
 
-  Future<StoredPreferences> savePatch(StoredPreferences patch) async {
+  Future<StoredPreferences> savePatch(
+    StoredPreferences patch, {
+    bool clearResidentMiba = false,
+  }) async {
     final current = load();
-    final merged = current.merge(patch);
+    final merged = current.merge(patch, clearResidentMiba: clearResidentMiba);
     try {
       await _prefs.setString(prefsStorageKey, jsonEncode(merged.toJson()));
     } catch (_) {
@@ -378,7 +768,74 @@ class PreferencesRepository {
     return merged;
   }
 
+  Future<StoredPreferences> replaceAll(StoredPreferences prefs) async {
+    final sanitized = sanitizePreferences(prefs.toJson());
+    try {
+      await _prefs.setString(prefsStorageKey, jsonEncode(sanitized.toJson()));
+    } catch (_) {
+      // Ignore storage write failures gracefully.
+    }
+    return sanitized;
+  }
+
   Future<void> clear() async {
     await _prefs.remove(prefsStorageKey);
+  }
+
+  List<SearchHistoryItem> loadSearchHistory() {
+    try {
+      final raw = _prefs.getString(searchHistoryStorageKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final items = <SearchHistoryItem>[];
+      for (final item in decoded) {
+        final parsed = SearchHistoryItem.tryFromJson(item);
+        if (parsed != null) items.add(parsed);
+        if (items.length >= maxSearchHistoryItems) break;
+      }
+      return List<SearchHistoryItem>.unmodifiable(items);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<SearchHistoryItem>> addSearchHistoryEntry({
+    required String label,
+    String? sub,
+    required double lat,
+    required double lng,
+  }) async {
+    final cleanLabel = label.trim();
+    if (cleanLabel.isEmpty || !_isInsideCaba(lat, lng)) {
+      return loadSearchHistory();
+    }
+    final normalized = cleanLabel.toLowerCase();
+    final prev = loadSearchHistory()
+        .where((e) => e.label.toLowerCase() != normalized)
+        .toList();
+    final entry = SearchHistoryItem(
+      label: cleanLabel.length > 120 ? cleanLabel.substring(0, 120) : cleanLabel,
+      sub: (sub?.trim().isNotEmpty ?? false)
+          ? (sub!.trim().length > 120 ? sub.trim().substring(0, 120) : sub.trim())
+          : null,
+      lat: double.parse(lat.toStringAsFixed(5)),
+      lng: double.parse(lng.toStringAsFixed(5)),
+      savedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final next = <SearchHistoryItem>[entry, ...prev].take(maxSearchHistoryItems).toList();
+    try {
+      await _prefs.setString(
+        searchHistoryStorageKey,
+        jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
+      );
+    } catch (_) {
+      // ignore
+    }
+    return List<SearchHistoryItem>.unmodifiable(next);
+  }
+
+  Future<void> clearSearchHistory() async {
+    await _prefs.remove(searchHistoryStorageKey);
   }
 }

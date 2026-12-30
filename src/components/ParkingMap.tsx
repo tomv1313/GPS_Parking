@@ -31,7 +31,7 @@ import {
   isSelectedFeatureVisibleInLayers,
   type RegimeWindowResult,
 } from '../core/parkingRules';
-import type { MapViewport } from '../core/preferences';
+import type { MapOrientation, MapViewport } from '../core/preferences';
 
 let pmtilesProtocol: Protocol | null = null;
 function ensurePmtilesProtocol(archiveHttpUrl: string) {
@@ -50,6 +50,7 @@ const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
 
 export interface ParkingMapHandle {
   flyTo: (lng: number, lat: number, zoom?: number) => void;
+  resetNorth?: () => void;
 }
 
 interface ParkingMapProps {
@@ -72,6 +73,8 @@ interface ParkingMapProps {
   reportPickMode: boolean;
   nearbyCenter: { lng: number; lat: number } | null;
   nearbyRadiusMeters: number | null;
+  residentMibaCenter?: { lng: number; lat: number } | null;
+  mapOrientation?: MapOrientation;
   selectedFeature?: SelectedFeature;
   highlightSelectedElement?: boolean;
   colorblindFriendly?: boolean;
@@ -316,6 +319,8 @@ export const ParkingMap = memo(function ParkingMap({
   reportPickMode,
   nearbyCenter,
   nearbyRadiusMeters,
+  residentMibaCenter = null,
+  mapOrientation = 'northUp',
   selectedFeature = null,
   highlightSelectedElement = true,
   colorblindFriendly = false,
@@ -352,6 +357,8 @@ export const ParkingMap = memo(function ParkingMap({
     reportPickMode,
     nearbyCenter,
     nearbyRadiusMeters,
+    residentMibaCenter,
+    mapOrientation,
     selectedFeature,
     highlightSelectedElement,
     colorblindFriendly,
@@ -380,6 +387,8 @@ export const ParkingMap = memo(function ParkingMap({
     reportPickMode,
     nearbyCenter,
     nearbyRadiusMeters,
+    residentMibaCenter,
+    mapOrientation,
     selectedFeature,
     highlightSelectedElement,
     colorblindFriendly,
@@ -389,6 +398,28 @@ export const ParkingMap = memo(function ParkingMap({
     onMoveEnd,
     onGpsUpdate,
   };
+
+  function syncResidentMibaOverlay(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
+    const mc = propsRef.current.residentMibaCenter;
+    const src = map.getSource('resident-miba-src') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    if (!mc) {
+      src.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+    const ring = buildGeoCircleRing(mc.lat, mc.lng, 300, 64);
+    src.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Polygon', coordinates: [ring] },
+        },
+      ],
+    });
+  }
 
   function syncNearbyOverlay(map: maplibregl.Map) {
     if (!styleReadyRef.current) return;
@@ -669,6 +700,7 @@ export const ParkingMap = memo(function ParkingMap({
     }
 
     syncNearbyOverlay(map);
+    syncResidentMibaOverlay(map);
   }
 
   function syncLayerVisibility(map: maplibregl.Map, forceAll = false) {
@@ -1814,6 +1846,32 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
+    // 10a. Resident MiBA 300 m free metered parking reference ring
+    map.addSource('resident-miba-src', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'resident-miba-fill',
+      type: 'fill',
+      source: 'resident-miba-src',
+      paint: {
+        'fill-color': '#10b981',
+        'fill-opacity': 0.11,
+      },
+    });
+    map.addLayer({
+      id: 'resident-miba-line',
+      type: 'line',
+      source: 'resident-miba-src',
+      paint: {
+        'line-color': '#059669',
+        'line-width': 2.4,
+        'line-dasharray': [5, 3],
+        'line-opacity': 0.9,
+      },
+    });
+
     // 10b. High-contrast selection casings (placed beneath each linear layer so
     //      the dark/white border wraps both sides & rounded ends without hiding inner color).
     //      Points, bus stops, ferias, pasos a nivel, and unnumbered veredas use exact
@@ -2297,6 +2355,9 @@ export const ParkingMap = memo(function ParkingMap({
       flyTo: (lng: number, lat: number, zoom = 16) => {
         map.flyTo({ center: [lng, lat], zoom, duration: propsRef.current.reducedMotion ? 0 : 750 });
       },
+      resetNorth: () => {
+        map.easeTo({ bearing: 0, pitch: 0, duration: propsRef.current.reducedMotion ? 0 : 350 });
+      },
     };
 
     return () => {
@@ -2406,6 +2467,28 @@ export const ParkingMap = memo(function ParkingMap({
     const map = mapRef.current;
     if (map) syncSelectionHighlight(map);
   }, [selectedFeature, highlightSelectedElement, layers]);
+
+  // 3c. Update Resident MiBA 300 m circle when home anchor changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncResidentMibaOverlay(map);
+  }, [residentMibaCenter?.lat, residentMibaCenter?.lng]);
+
+  // 3d. Sync map orientation (northUp locked vs headingUp free rotation)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (mapOrientation === 'headingUp') {
+      map.dragRotate.enable();
+      map.touchZoomRotate.enableRotation();
+    } else {
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+      if (map.getBearing() !== 0) {
+        map.easeTo({ bearing: 0, duration: reducedMotion ? 0 : 300 });
+      }
+    }
+  }, [mapOrientation, reducedMotion]);
 
   // 4. Reflect reportPickMode immediately on cursor
   useEffect(() => {

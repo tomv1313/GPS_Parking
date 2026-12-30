@@ -439,6 +439,9 @@ void main() {
           }
         });
 
+        tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+
         LngLat? flewTo;
         ValueChanged<List<SelectedFeature>>? triggerSelectAll;
 
@@ -500,7 +503,7 @@ void main() {
         // 2. Open Time Control Sheet -> select Sáb 10:00 (4 h)
         await tester.tap(find.byKey(const ValueKey('time-control-pill')));
         await tester.pumpAndSettle();
-        expect(find.text('Horario y duración de estadía'), findsOneWidget);
+        expect(find.text('Horario y duración (ART · UTC-3)'), findsOneWidget);
         await tester.tap(find.text('Sáb 10:00 (4 h)'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Cerrar'));
@@ -556,27 +559,46 @@ void main() {
         expect(nativeCalls, contains('scheduleParkingAlarm'));
         expect(find.byKey(const ValueKey('active-session-banner')), findsOneWidget);
 
-        // Finish session -> cancels native alarm & hides banner
+        // Finish session -> confirms dialog, cancels native alarm & hides banner
         await tester.tap(find.byKey(const ValueKey('finish-session-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('confirm-finish-session-btn')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('confirm-finish-session-btn')));
         await tester.pumpAndSettle();
         expect(nativeCalls, contains('cancelParkingAlarm'));
         expect(find.byKey(const ValueKey('active-session-banner')), findsNothing);
 
-        // 4. Open full Settings screen and inspect tabs
+        // 4. Open full Settings screen and verify searchable categories
         await tester.tap(find.byTooltip('Abrir ajustes'));
         await tester.pumpAndSettle();
         expect(find.text('Ajustes · Baquía Estacionar'), findsOneWidget);
-        expect(find.text('Alertas y Radio'), findsOneWidget);
-        expect(find.text('Mapa e Interfaz'), findsOneWidget);
-        expect(find.text('Offline y Legal'), findsOneWidget);
+        expect(find.byKey(const ValueKey('settings-search-input')), findsOneWidget);
 
-        await tester.tap(find.text('Mapa e Interfaz'));
+        await tester.enterText(
+          find.byKey(const ValueKey('settings-search-input')),
+          'daltonismo',
+        );
         await tester.pumpAndSettle();
         expect(find.text('Paleta apta daltonismo (Okabe-Ito)'), findsOneWidget);
 
-        await tester.tap(find.text('Offline y Legal'));
+        await tester.enterText(
+          find.byKey(const ValueKey('settings-search-input')),
+          'fuentes',
+        );
         await tester.pumpAndSettle();
-        expect(find.text('Fuentes y atribución legal'), findsOneWidget);
+        final legalHeading = find.text('Fuentes y atribución legal');
+        await tester.scrollUntilVisible(
+          legalHeading,
+          300,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(legalHeading, findsOneWidget);
       },
     );
   });

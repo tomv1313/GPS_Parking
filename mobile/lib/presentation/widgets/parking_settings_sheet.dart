@@ -1,14 +1,20 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../data/preferences_repository.dart';
 import '../../domain/models/parking_models.dart';
 import '../../services/official_clock_service.dart';
 import '../../services/parking_alarm_service.dart';
 import '../../services/parking_cloud_service.dart';
 
-/// Full-featured Settings screen mirroring Web `SettingsModal.tsx` plus
-/// Android-specific alarm/notification permission controls and legal notices.
+/// Full-featured Settings screen mirroring Web `SettingsModal.tsx` with all 15
+/// cross-app Baquía settings (live search, ES/EN/PT language, System/Light/Dark +
+/// AMOLED Black, UI scale, high contrast, back-exit behavior, reorderable layer
+/// chips, quick alert profiles, tone/vibration/TTS + Test Alarm, confirm before
+/// "I left", vehicle profile + Resident MiBA 300 m home anchor, cloud preferences
+/// backup/restore, search history, Decimal/DMS coords, map orientation, and
+/// offline CABA useful phone numbers).
 class ParkingSettingsScreen extends StatefulWidget {
   const ParkingSettingsScreen({
     super.key,
@@ -27,6 +33,14 @@ class ParkingSettingsScreen extends StatefulWidget {
     this.isFullscreen = false,
     this.onToggleFullscreen,
     this.onOpenPrivacyPolicy,
+    this.onClearResidentMiba,
+    this.onSetResidentMibaHere,
+    this.onBackupPreferencesToCloud,
+    this.onRestorePreferencesFromCloud,
+    this.searchHistoryCount = 0,
+    this.onClearSearchHistory,
+    this.onOpenExternalUrl,
+    this.lang = AppLang.es,
   });
 
   final bool darkMode;
@@ -44,6 +58,15 @@ class ParkingSettingsScreen extends StatefulWidget {
   final bool isFullscreen;
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onOpenPrivacyPolicy;
+  final VoidCallback? onClearResidentMiba;
+  final Future<({double lat, double lng, String label})?> Function()?
+      onSetResidentMibaHere;
+  final Future<void> Function(String json)? onBackupPreferencesToCloud;
+  final Future<StoredPreferences?> Function()? onRestorePreferencesFromCloud;
+  final int searchHistoryCount;
+  final Future<void> Function()? onClearSearchHistory;
+  final void Function(String url, String label)? onOpenExternalUrl;
+  final AppLang lang;
 
   @override
   State<ParkingSettingsScreen> createState() => _ParkingSettingsScreenState();
@@ -54,49 +77,121 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   static const List<int> _leadPresets = [10, 15, 20, 30, 45, 60];
   static const List<int> _stayPresets = [1, 2, 3, 4, 6, 8, 12];
 
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
   late bool _darkMode;
-  late int _stayHours;
-  late bool _remEnabled;
-  late int _remLeadMin;
-  late bool _nearbyEnabled;
-  late int _nearbyRadiusMeters;
-  late NearbyAnchorMode _nearbyAnchor;
-  late List<LayerChipKey> _visibleLayerChips;
+  late ThemeModePref _themeMode;
+  late bool _amoledBlack;
+  late AppLanguagePreference _languagePref;
+  late BackExitBehavior _backExitBehavior;
+  late UiScale _uiScale;
+  late bool _highContrast;
   late bool _colorblindFriendly;
   late bool _highlightSelected;
   late bool _reducedMotion;
+
+  late int _stayHours;
+  late bool _remEnabled;
+  late int _remLeadMin;
+  late AlertProfile _alertProfile;
+  late AlarmTone _alarmTone;
+  late VibrationPattern _vibrationPattern;
+  late bool _vibrationOnly;
   late bool _hapticAlerts;
   late bool _soundAlerts;
+  late bool _ttsAlerts;
+  late bool _confirmFinishSession;
+
+  late VehicleProfile _vehicleProfile;
+  late bool _residentMibaEnabled;
+  double? _residentMibaLat;
+  double? _residentMibaLng;
+  String? _residentMibaLabel;
+
+  late bool _nearbyEnabled;
+  late int _nearbyRadiusMeters;
+  late NearbyAnchorMode _nearbyAnchor;
+  late CoordinateFormat _coordinateFormat;
+  late MapOrientation _mapOrientation;
+  late bool _saveSearchHistory;
+  late int _searchHistoryCount;
+
+  late List<LayerChipKey> _visibleLayerChips;
+  late List<LayerChipKey> _layerChipOrder;
   late bool _offlineMode;
   late ClockStatus _clockStatus;
 
   bool? _notifPermission;
   bool? _exactAlarmGranted;
   bool _syncingClock = false;
+  bool _cloudBusy = false;
+  bool _testingAlarm = false;
 
   @override
   void initState() {
     super.initState();
     _syncFromProps(widget.darkMode, widget.prefs);
     _clockStatus = widget.clockStatus;
+    _searchHistoryCount = widget.searchHistoryCount;
     _refreshAndroidPermissions();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   void _syncFromProps(bool darkMode, StoredPreferences p) {
     _darkMode = darkMode;
-    _stayHours = p.stayHours ?? 3;
-    _remEnabled = p.remEnabled ?? true;
-    _remLeadMin = p.remLeadMin ?? 30;
-    _nearbyEnabled = p.nearbyEnabled ?? false;
-    _nearbyRadiusMeters = p.nearbyRadiusMeters ?? 500;
-    _nearbyAnchor = p.nearbyAnchor ?? NearbyAnchorMode.auto;
-    _visibleLayerChips = p.visibleLayerChips ?? List<LayerChipKey>.from(LayerChipKey.values);
+    _themeMode = p.themeMode ?? (darkMode ? ThemeModePref.dark : ThemeModePref.light);
+    _amoledBlack = p.amoledBlack ?? false;
+    _languagePref = p.language ?? AppLanguagePreference.system;
+    _backExitBehavior = p.backExitBehavior ?? BackExitBehavior.doubleTap;
+    _uiScale = p.uiScale ?? UiScale.normal;
+    _highContrast = p.highContrast ?? false;
     _colorblindFriendly = p.colorblindFriendly ?? false;
     _highlightSelected = p.highlightSelectedElement ?? true;
     _reducedMotion = p.reducedMotion ?? false;
+
+    _stayHours = p.stayHours ?? 3;
+    _remEnabled = p.remEnabled ?? true;
+    _remLeadMin = p.remLeadMin ?? 30;
+    _alertProfile = p.alertProfile ?? AlertProfile.medium;
+    _alarmTone = p.alarmTone ?? AlarmTone.defaultTone;
+    _vibrationPattern = p.vibrationPattern ?? VibrationPattern.rapidPulses;
+    _vibrationOnly = p.vibrationOnly ?? false;
     _hapticAlerts = p.hapticAlerts ?? true;
     _soundAlerts = p.soundAlerts ?? true;
+    _ttsAlerts = p.ttsAlerts ?? false;
+    _confirmFinishSession = p.confirmFinishSession ?? true;
+
+    _vehicleProfile = p.vehicleProfile ?? VehicleProfile.car;
+    _residentMibaEnabled = p.residentMibaEnabled ?? false;
+    _residentMibaLat = p.residentMibaLat;
+    _residentMibaLng = p.residentMibaLng;
+    _residentMibaLabel = p.residentMibaLabel;
+
+    _nearbyEnabled = p.nearbyEnabled ?? false;
+    _nearbyRadiusMeters = p.nearbyRadiusMeters ?? 500;
+    _nearbyAnchor = p.nearbyAnchor ?? NearbyAnchorMode.auto;
+    _coordinateFormat = p.coordinateFormat ?? CoordinateFormat.decimal;
+    _mapOrientation = p.mapOrientation ?? MapOrientation.northUp;
+    _saveSearchHistory = p.saveSearchHistory ?? true;
+
+    _visibleLayerChips =
+        p.visibleLayerChips ?? List<LayerChipKey>.from(LayerChipKey.values);
+    _layerChipOrder =
+        p.layerChipOrder ?? List<LayerChipKey>.from(LayerChipKey.values);
     _offlineMode = p.offlineMode ?? false;
+  }
+
+  AppLang get _effectiveLang {
+    if (_languagePref != AppLanguagePreference.system) {
+      return resolveAppLang(_languagePref);
+    }
+    return widget.lang;
   }
 
   Future<void> _refreshAndroidPermissions() async {
@@ -111,13 +206,34 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   StoredPreferences _currentSnapshot() => StoredPreferences(
         darkMode: _darkMode,
+        themeMode: _themeMode,
+        amoledBlack: _amoledBlack,
+        language: _languagePref,
+        backExitBehavior: _backExitBehavior,
         stayHours: _stayHours,
         remEnabled: _remEnabled,
         remLeadMin: _remLeadMin,
+        alertProfile: _alertProfile,
+        alarmTone: _alarmTone,
+        vibrationPattern: _vibrationPattern,
+        vibrationOnly: _vibrationOnly,
+        ttsAlerts: _ttsAlerts,
+        confirmFinishSession: _confirmFinishSession,
         nearbyEnabled: _nearbyEnabled,
         nearbyRadiusMeters: _nearbyRadiusMeters,
         nearbyAnchor: _nearbyAnchor,
+        vehicleProfile: _vehicleProfile,
+        residentMibaEnabled: _residentMibaEnabled,
+        residentMibaLat: _residentMibaLat,
+        residentMibaLng: _residentMibaLng,
+        residentMibaLabel: _residentMibaLabel,
+        coordinateFormat: _coordinateFormat,
+        mapOrientation: _mapOrientation,
+        saveSearchHistory: _saveSearchHistory,
         visibleLayerChips: _visibleLayerChips,
+        layerChipOrder: _layerChipOrder,
+        uiScale: _uiScale,
+        highContrast: _highContrast,
         colorblindFriendly: _colorblindFriendly,
         highlightSelectedElement: _highlightSelected,
         reducedMotion: _reducedMotion,
@@ -130,8 +246,30 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     widget.onApplyPatch(patch);
   }
 
-  String _fmtRadius(int m) =>
-      m >= 1000 ? '${(m / 1000).toStringAsFixed(m % 1000 == 0 ? 0 : 1)} km' : '$m m';
+  String _fmtRadius(int m) => m >= 1000
+      ? '${(m / 1000).toStringAsFixed(m % 1000 == 0 ? 0 : 1)} km'
+      : '$m m';
+
+  String _normSearch(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ã', 'a')
+        .replaceAll('õ', 'o')
+        .replaceAll('ç', 'c')
+        .replaceAll('ñ', 'n');
+  }
+
+  bool _matchesQuery(List<String> keywords) {
+    final q = _normSearch(_searchQuery.trim());
+    if (q.isEmpty) return true;
+    final joined = _normSearch(keywords.join(' '));
+    return joined.contains(q);
+  }
 
   void _toggleVisibleChip(LayerChipKey chip) {
     final exists = _visibleLayerChips.contains(chip);
@@ -144,19 +282,74 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _patch(StoredPreferences(visibleLayerChips: next));
   }
 
-  Future<void> _handleExportJson() async {
+  void _moveChip(int index, int delta) {
+    final nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= _layerChipOrder.length) return;
+    final next = List<LayerChipKey>.from(_layerChipOrder);
+    final item = next.removeAt(index);
+    next.insert(nextIndex, item);
+    setState(() => _layerChipOrder = next);
+    _patch(StoredPreferences(layerChipOrder: next));
+  }
+
+  void _resetChipOrder() {
+    final def = List<LayerChipKey>.from(LayerChipKey.values);
+    setState(() => _layerChipOrder = def);
+    _patch(StoredPreferences(layerChipOrder: def));
+  }
+
+  void _applyAlertProfile(AlertProfile profile) {
+    final preset = alertProfilePreset(profile);
+    setState(() {
+      _alertProfile = profile;
+      _alarmTone = preset.alarmTone ?? _alarmTone;
+      _vibrationPattern = preset.vibrationPattern ?? _vibrationPattern;
+      _vibrationOnly = preset.vibrationOnly ?? false;
+      _soundAlerts = preset.soundAlerts ?? true;
+      _hapticAlerts = preset.hapticAlerts ?? true;
+      _ttsAlerts = preset.ttsAlerts ?? false;
+    });
+    _patch(preset);
+  }
+
+  Future<void> _handleTestAlarm(ParkingStrings tr) async {
+    if (_testingAlarm) return;
+    setState(() => _testingAlarm = true);
+    try {
+      await widget.alarmService.testAlarm(
+        lang: _effectiveLang,
+        soundEnabled: _soundAlerts,
+        hapticEnabled: _hapticAlerts,
+        alarmTone: _alarmTone,
+        vibrationPattern: _vibrationPattern,
+        vibrationOnly: _vibrationOnly,
+        ttsEnabled: _ttsAlerts,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr.s('testAlarmSent')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _testingAlarm = false);
+    }
+  }
+
+  Future<void> _handleExportJson(ParkingStrings tr) async {
     final json = exportPreferencesJson(_currentSnapshot());
     await Clipboard.setData(ClipboardData(text: json));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Configuración JSON copiada al portapapeles.'),
+      SnackBar(
+        content: Text(tr.s('jsonCopiedToast')),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
-  Future<void> _handleImportJson() async {
+  Future<void> _handleImportJson(ParkingStrings tr) async {
     final controller = TextEditingController();
     final imported = await showDialog<StoredPreferences>(
       context: context,
@@ -165,14 +358,14 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             return AlertDialog(
-              title: const Text('Importar configuración JSON'),
+              title: Text(tr.s('jsonImportTitle')),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Pegá el JSON exportado desde Baquía Estacionar (Web o Android):',
-                    style: TextStyle(fontSize: 12),
+                  Text(
+                    tr.s('jsonImportHint'),
+                    style: const TextStyle(fontSize: 12),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -189,7 +382,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogCtx).pop(),
-                  child: const Text('Cancelar'),
+                  child: Text(tr.s('cancel')),
                 ),
                 FilledButton(
                   onPressed: () {
@@ -206,7 +399,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                       );
                     }
                   },
-                  child: const Text('Importar'),
+                  child: Text(tr.s('importJsonBtn')),
                 ),
               ],
             );
@@ -218,32 +411,33 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     if (imported == null || !mounted) return;
     widget.onImportAll(imported);
     setState(() {
-      _syncFromProps(imported.darkMode ?? _darkMode, _currentSnapshot().merge(imported));
+      _syncFromProps(
+        imported.darkMode ?? _darkMode,
+        _currentSnapshot().merge(imported),
+      );
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Preferencias importadas correctamente.'),
+      SnackBar(
+        content: Text(tr.s('jsonImportedToast')),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
-  Future<void> _handleResetDefaults() async {
+  Future<void> _handleResetDefaults(ParkingStrings tr) async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Restablecer ajustes'),
-        content: const Text(
-          'Se restaurarán el tema, radio cercano, recordatorios y chips visibles a sus valores por defecto.',
-        ),
+        title: Text(tr.s('resetConfirmTitle')),
+        content: Text(tr.s('resetConfirmBody')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(tr.s('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Restablecer'),
+            child: Text(tr.s('reset')),
           ),
         ],
       ),
@@ -255,629 +449,1444 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     });
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Ajustes restablecidos a valores por defecto.'),
+      SnackBar(
+        content: Text(tr.s('resetDoneToast')),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
+  Future<void> _handleCloudBackup(ParkingStrings tr) async {
+    if (_cloudBusy || widget.onBackupPreferencesToCloud == null) return;
+    setState(() => _cloudBusy = true);
+    try {
+      final json = exportPreferencesJson(_currentSnapshot());
+      await widget.onBackupPreferencesToCloud!(json);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr.s('cloudBackupSuccess')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$err'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _cloudBusy = false);
+    }
+  }
+
+  Future<void> _handleCloudRestore(ParkingStrings tr) async {
+    if (_cloudBusy || widget.onRestorePreferencesFromCloud == null) return;
+    setState(() => _cloudBusy = true);
+    try {
+      final restored = await widget.onRestorePreferencesFromCloud!();
+      if (!mounted) return;
+      if (restored == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr.s('cloudRestoreEmpty')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      widget.onImportAll(restored);
+      setState(() {
+        _syncFromProps(
+          restored.darkMode ?? _darkMode,
+          _currentSnapshot().merge(restored),
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr.s('cloudRestoreSuccess')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$err'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _cloudBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Ajustes · Baquía Estacionar'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'Alertas y Radio'),
-              Tab(text: 'Mapa e Interfaz'),
-              Tab(text: 'Offline y Legal'),
-            ],
-          ),
-        ),
-        body: TabBarView(
-          children: [
-            _buildAlertsAndRadiusTab(theme),
-            _buildMapAndInterfaceTab(theme),
-            _buildOfflineAndLegalTab(theme),
-          ],
-        ),
+    final lang = _effectiveLang;
+    final tr = ParkingStrings(lang);
+
+    final showAppearance = _matchesQuery([
+      tr.s('catAppearance'),
+      tr.s('languageTitle'),
+      tr.s('themeModeTitle'),
+      tr.s('amoledTitle'),
+      tr.s('uiScaleTitle'),
+      tr.s('highContrastTitle'),
+      tr.s('colorblindTitle'),
+      tr.s('highlightSelectedTitle'),
+      tr.s('reducedMotionTitle'),
+      tr.s('fullscreenSettingTitle'),
+      tr.s('backExitTitle'),
+      tr.s('visibleChipsTitle'),
+      'idioma language theme dark light amoled contrast scale chips order fullscreen back exit',
+    ]);
+
+    final showAlerts = _matchesQuery([
+      tr.s('catAlerts'),
+      tr.s('autoReminderTitle'),
+      tr.s('defaultStayTitle'),
+      tr.s('defaultLeadTitle'),
+      tr.s('alertProfileTitle'),
+      tr.s('alarmToneTitle'),
+      tr.s('vibrationPatternTitle'),
+      tr.s('vibrationOnlyTitle'),
+      tr.s('soundAlertsTitle'),
+      tr.s('hapticAlertsTitle'),
+      tr.s('ttsAlertsTitle'),
+      tr.s('confirmFinishTitle'),
+      tr.s('testAlarmBtn'),
+      tr.s('androidPermissionsTitle'),
+      'alarm reminder blinkay tone vibrate tts voice sound test notification exact',
+    ]);
+
+    final showVehicleMap = _matchesQuery([
+      tr.s('catVehicleMap'),
+      tr.s('vehicleProfileTitle'),
+      tr.s('residentMibaTitle'),
+      tr.s('nearbyFilterTitle'),
+      tr.s('coordFormatTitle'),
+      tr.s('mapOrientationTitle'),
+      'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading',
+    ]);
+
+    final showCloudOffline = _matchesQuery([
+      tr.s('catCloudOffline'),
+      tr.s('cloudBackupTitle'),
+      tr.s('searchHistoryTitle'),
+      tr.s('offlineModeTitle'),
+      tr.s('officialClockTitle'),
+      tr.s('jsonBackupTitle'),
+      'google account cloud backup restore history offline art clock json export import reset',
+    ]);
+
+    final showContactsLegal = _matchesQuery([
+      tr.s('catContactsLegal'),
+      tr.s('cabaUsefulTitle'),
+      tr.s('privacySectionTitle'),
+      tr.s('legalSectionTitle'),
+      '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
+    ]);
+
+    final hasAnySection = showAppearance ||
+        showAlerts ||
+        showVehicleMap ||
+        showCloudOffline ||
+        showContactsLegal;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr.s('settingsScreenTitle')),
       ),
-    );
-  }
-
-  Widget _buildAlertsAndRadiusTab(ThemeData theme) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      children: [
-        _SettingsSectionHeader(
-          icon: Icons.notifications_active_rounded,
-          title: 'Estacionamiento y alarma nativa',
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Activar recordatorio al guardar "Estacioné acá"'),
-          subtitle: const Text(
-            'Programa una alarma nativa Android que avisa aun con pantalla apagada',
-          ),
-          value: _remEnabled,
-          onChanged: (v) {
-            setState(() => _remEnabled = v);
-            _patch(StoredPreferences(remEnabled: v));
-          },
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Duración por defecto de estadía: $_stayHours h',
-          style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final h in _stayPresets)
-              ChoiceChip(
-                label: Text('$h h'),
-                selected: _stayHours == h,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) {
-                  setState(() => _stayHours = h);
-                  _patch(StoredPreferences(stayHours: h));
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Anticipación del aviso previo: $_remLeadMin min antes',
-          style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final m in _leadPresets)
-              ChoiceChip(
-                label: Text('$m min'),
-                selected: _remLeadMin == m,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) {
-                  setState(() => _remLeadMin = m);
-                  _patch(StoredPreferences(remLeadMin: m));
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Sonido de alarma'),
-          subtitle: const Text('Reproduce tono al disparar el aviso de vencimiento'),
-          value: _soundAlerts,
-          onChanged: (v) {
-            setState(() => _soundAlerts = v);
-            _patch(StoredPreferences(soundAlerts: v));
-          },
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Vibración háptica'),
-          subtitle: const Text('Vibra al disparar el recordatorio de estacionamiento'),
-          value: _hapticAlerts,
-          onChanged: (v) {
-            setState(() => _hapticAlerts = v);
-            _patch(StoredPreferences(hapticAlerts: v));
-          },
-        ),
-        const SizedBox(height: 6),
-        Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Permisos Android para recordatorios',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(
-                      _notifPermission == true
-                          ? Icons.check_circle_rounded
-                          : Icons.warning_amber_rounded,
-                      size: 16,
-                      color: _notifPermission == true
-                          ? const Color(0xFF10B981)
-                          : const Color(0xFFF59E0B),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _notifPermission == true
-                            ? 'Notificaciones habilitadas'
-                            : 'Notificaciones sin permiso',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    if (_notifPermission != true)
-                      TextButton(
-                        onPressed: () async {
-                          await widget.alarmService
-                              .requestNotificationPermission();
-                          await _refreshAndroidPermissions();
-                        },
-                        child: const Text('Habilitar'),
-                      ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    Icon(
-                      _exactAlarmGranted == true
-                          ? Icons.check_circle_rounded
-                          : Icons.schedule_rounded,
-                      size: 16,
-                      color: _exactAlarmGranted == true
-                          ? const Color(0xFF10B981)
-                          : theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _exactAlarmGranted == true
-                            ? 'Alarmas exactas habilitadas (precisión al minuto)'
-                            : 'Alarma aproximada (podés habilitar exactas)',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    if (_exactAlarmGranted != true)
-                      TextButton(
-                        onPressed: () async {
-                          await widget.alarmService.openExactAlarmSettings();
-                          await _refreshAndroidPermissions();
-                        },
-                        child: const Text('Configurar'),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const Divider(height: 28),
-        _SettingsSectionHeader(
-          icon: Icons.radar_rounded,
-          title: 'Radio de búsqueda cercana',
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Mostrar anillo de distancia en el mapa'),
-          subtitle: Text(
-            _nearbyEnabled
-                ? 'Anillo celeste de ${_fmtRadius(_nearbyRadiusMeters)} alrededor del punto de referencia'
-                : 'Todo CABA sin anillo de referencia',
-          ),
-          value: _nearbyEnabled,
-          onChanged: (v) {
-            setState(() => _nearbyEnabled = v);
-            _patch(StoredPreferences(nearbyEnabled: v));
-          },
-        ),
-        if (_nearbyEnabled) ...[
-          Text(
-            'Radio visible: ${_fmtRadius(_nearbyRadiusMeters)}',
-            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          Slider(
-            min: 100,
-            max: 3000,
-            divisions: 58,
-            value: _nearbyRadiusMeters.toDouble().clamp(100, 3000),
-            label: _fmtRadius(_nearbyRadiusMeters),
-            onChanged: (val) {
-              final snapped = ((val / 50).round() * 50).clamp(100, 3000);
-              setState(() => _nearbyRadiusMeters = snapped);
-            },
-            onChangeEnd: (val) {
-              final snapped = ((val / 50).round() * 50).clamp(100, 3000);
-              _patch(StoredPreferences(nearbyRadiusMeters: snapped));
-            },
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final r in _radiusPresets)
-                ChoiceChip(
-                  label: Text(_fmtRadius(r)),
-                  selected: _nearbyRadiusMeters == r,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) {
-                    setState(() => _nearbyRadiusMeters = r);
-                    _patch(StoredPreferences(nearbyRadiusMeters: r));
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Punto de referencia del radio',
-            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              ChoiceChip(
-                label: const Text('Automático'),
-                selected: _nearbyAnchor == NearbyAnchorMode.auto,
-                onSelected: (_) {
-                  setState(() => _nearbyAnchor = NearbyAnchorMode.auto);
-                  _patch(const StoredPreferences(nearbyAnchor: NearbyAnchorMode.auto));
-                },
-              ),
-              ChoiceChip(
-                label: Text(widget.hasGps ? 'Mi GPS (activo)' : 'Mi GPS'),
-                selected: _nearbyAnchor == NearbyAnchorMode.gps,
-                onSelected: (_) {
-                  setState(() => _nearbyAnchor = NearbyAnchorMode.gps);
-                  _patch(const StoredPreferences(nearbyAnchor: NearbyAnchorMode.gps));
-                },
-              ),
-              ChoiceChip(
-                label: Text(
-                  widget.hasSearchAnchor ? 'Destino (fijado)' : 'Destino buscado',
-                ),
-                selected: _nearbyAnchor == NearbyAnchorMode.search,
-                onSelected: (_) {
-                  setState(() => _nearbyAnchor = NearbyAnchorMode.search);
-                  _patch(
-                    const StoredPreferences(nearbyAnchor: NearbyAnchorMode.search),
-                  );
-                },
-              ),
-              ChoiceChip(
-                label: const Text('Centro del mapa'),
-                selected: _nearbyAnchor == NearbyAnchorMode.center,
-                onSelected: (_) {
-                  setState(() => _nearbyAnchor = NearbyAnchorMode.center);
-                  _patch(
-                    const StoredPreferences(nearbyAnchor: NearbyAnchorMode.center),
-                  );
-                },
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildMapAndInterfaceTab(ThemeData theme) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      children: [
-        _SettingsSectionHeader(
-          icon: Icons.palette_rounded,
-          title: 'Tema y accesibilidad',
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Mapa y tema oscuro'),
-          subtitle: const Text('Usa OpenFreeMap Dark y tarjetas oscuras'),
-          value: _darkMode,
-          onChanged: (v) {
-            setState(() => _darkMode = v);
-            _patch(StoredPreferences(darkMode: v));
-          },
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Resaltar elemento seleccionado'),
-          subtitle: const Text(
-            'Reborde oscuro (tema claro) o blanco (tema oscuro) alrededor del elemento en la ficha',
-          ),
-          value: _highlightSelected,
-          onChanged: (v) {
-            setState(() => _highlightSelected = v);
-            _patch(StoredPreferences(highlightSelectedElement: v));
-          },
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Paleta apta daltonismo (Okabe-Ito)'),
-          subtitle: const Text(
-            'Reemplaza verde/rojo por azul/bermellón en las veredas para evitar confusiones',
-          ),
-          value: _colorblindFriendly,
-          onChanged: (v) {
-            setState(() => _colorblindFriendly = v);
-            _patch(StoredPreferences(colorblindFriendly: v));
-          },
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Reducir animaciones'),
-          subtitle: const Text('Mueve la cámara al instante sin vuelos animados'),
-          value: _reducedMotion,
-          onChanged: (v) {
-            setState(() => _reducedMotion = v);
-            _patch(StoredPreferences(reducedMotion: v));
-          },
-        ),
-        if (widget.onToggleFullscreen != null)
-          ListTile(
-            key: const ValueKey('settings-fullscreen-tile'),
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              widget.isFullscreen
-                  ? Icons.fullscreen_exit_rounded
-                  : Icons.fullscreen_rounded,
-              color: theme.colorScheme.primary,
-            ),
-            title: Text(
-              widget.isFullscreen
-                  ? 'Salir de pantalla completa'
-                  : 'Pantalla completa del mapa',
-            ),
-            subtitle: const Text(
-              'Oculta barras del sistema y controles superiores para despejar el mapa',
-            ),
-            trailing: OutlinedButton(
-              onPressed: () {
-                Navigator.of(context).maybePop();
-                widget.onToggleFullscreen?.call();
-              },
-              child: Text(widget.isFullscreen ? 'Salir' : 'Activar'),
-            ),
-          ),
-        const Divider(height: 24),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Chips visibles en el mapa (${_visibleLayerChips.length}/${LayerChipKey.values.length})',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () {
-                final all = List<LayerChipKey>.from(LayerChipKey.values);
-                setState(() => _visibleLayerChips = all);
-                _patch(StoredPreferences(visibleLayerChips: all));
-              },
-              icon: const Icon(Icons.restart_alt_rounded, size: 16),
-              label: const Text('Todos'),
-            ),
-          ],
-        ),
-        Text(
-          'Ocultá chips que no usás para despejar la barra superior.',
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 8),
-        for (final chip in LayerChipKey.values)
-          CheckboxListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            contentPadding: EdgeInsets.zero,
-            title: Text(chip.label, style: theme.textTheme.bodyMedium),
-            value: _visibleLayerChips.contains(chip),
-            onChanged: (_) => _toggleVisibleChip(chip),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildOfflineAndLegalTab(ThemeData theme) {
-    final skewMin = (_clockStatus.skewMs.abs() / 60000).round();
-    final session = widget.authSession;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: Column(
         children: [
-        if (widget.onOpenAccount != null) ...[
-          _SettingsSectionHeader(
-            icon: Icons.cloud_outlined,
-            title: 'Cuenta Google y Nube (opcional)',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: TextField(
+              key: const ValueKey('settings-search-input'),
+              controller: _searchController,
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                hintText: tr.s('settingsSearchHint'),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onChanged: (v) => setState(() => _searchQuery = v),
+            ),
           ),
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: ListTile(
-              leading: Icon(
-                session != null
-                    ? Icons.cloud_done_rounded
-                    : Icons.account_circle_outlined,
-                color: session != null
-                    ? const Color(0xFF10B981)
-                    : theme.colorScheme.primary,
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              children: [
+
+          if (!hasAnySection)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Center(
+                child: Text(
+                  tr.s('settingsNoResults', {'query': _searchQuery.trim()}),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
-              title: Text(
-                session != null
-                    ? session.bestDisplayName
-                    : 'Uso anónimo (sin cuenta)',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+
+          // ===================================================================
+          // 1. APPEARANCE, LANGUAGE & INTERFACE
+          // ===================================================================
+          if (showAppearance) ...[
+            _SettingsSectionHeader(
+              icon: Icons.palette_outlined,
+              title: tr.s('catAppearance'),
+            ),
+            Text(
+              tr.s('languageTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              subtitle: Text(
-                session != null
-                    ? '${session.email ?? 'Google vinculado'} · Comunidad y sincronización activas'
-                    : 'Iniciá sesión en 1 toque para Comunidad, reportes, votos y sync en nube.',
-                style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (AppLanguagePreference.system, tr.s('langSystem')),
+                  (AppLanguagePreference.es, tr.s('langEs')),
+                  (AppLanguagePreference.en, tr.s('langEn')),
+                  (AppLanguagePreference.pt, tr.s('langPt')),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('settings-lang-${entry.$1.value}'),
+                    label: Text(entry.$2),
+                    selected: _languagePref == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _languagePref = entry.$1);
+                      _patch(StoredPreferences(language: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr.s('themeModeTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              trailing: TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  widget.onOpenAccount?.call();
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<ThemeModePref>(
+              segments: [
+                ButtonSegment(
+                  value: ThemeModePref.system,
+                  label: Text(tr.s('themeSystem')),
+                ),
+                ButtonSegment(
+                  value: ThemeModePref.light,
+                  label: Text(tr.s('themeLight')),
+                ),
+                ButtonSegment(
+                  value: ThemeModePref.dark,
+                  label: Text(tr.s('themeDark')),
+                ),
+              ],
+              selected: {_themeMode},
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                final isDarkNow = next == ThemeModePref.dark ||
+                    (next == ThemeModePref.system &&
+                        MediaQuery.platformBrightnessOf(context) ==
+                            Brightness.dark);
+                setState(() {
+                  _themeMode = next;
+                  _darkMode = isDarkNow;
+                });
+                _patch(StoredPreferences(themeMode: next, darkMode: isDarkNow));
+              },
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-amoled-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _amoledBlack,
+              onChanged: (v) {
+                setState(() => _amoledBlack = v);
+                _patch(StoredPreferences(amoledBlack: v));
+              },
+              title: Text(tr.s('amoledTitle')),
+              subtitle: Text(tr.s('amoledSub')),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              tr.s('uiScaleTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<UiScale>(
+              segments: [
+                ButtonSegment(
+                  value: UiScale.normal,
+                  label: Text(tr.s('uiScaleNormal')),
+                ),
+                ButtonSegment(
+                  value: UiScale.large,
+                  label: Text(tr.s('uiScaleLarge')),
+                ),
+                ButtonSegment(
+                  value: UiScale.xlarge,
+                  label: Text(tr.s('uiScaleXLarge')),
+                ),
+              ],
+              selected: {_uiScale},
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                setState(() => _uiScale = next);
+                _patch(StoredPreferences(uiScale: next));
+              },
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-high-contrast-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _highContrast,
+              onChanged: (v) {
+                setState(() => _highContrast = v);
+                _patch(StoredPreferences(highContrast: v));
+              },
+              title: Text(tr.s('highContrastTitle')),
+              subtitle: Text(tr.s('highContrastSub')),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _colorblindFriendly,
+              onChanged: (v) {
+                setState(() => _colorblindFriendly = v);
+                _patch(StoredPreferences(colorblindFriendly: v));
+              },
+              title: Text(tr.s('colorblindTitle')),
+              subtitle: Text(tr.s('colorblindSub')),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _highlightSelected,
+              onChanged: (v) {
+                setState(() => _highlightSelected = v);
+                _patch(StoredPreferences(highlightSelectedElement: v));
+              },
+              title: Text(tr.s('highlightSelectedTitle')),
+              subtitle: Text(tr.s('highlightSelectedSub')),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _reducedMotion,
+              onChanged: (v) {
+                setState(() => _reducedMotion = v);
+                _patch(StoredPreferences(reducedMotion: v));
+              },
+              title: Text(tr.s('reducedMotionTitle')),
+              subtitle: Text(tr.s('reducedMotionSub')),
+            ),
+            if (widget.onToggleFullscreen != null)
+              SwitchListTile.adaptive(
+                key: const ValueKey('settings-fullscreen-tile'),
+                contentPadding: EdgeInsets.zero,
+                value: widget.isFullscreen,
+                onChanged: (_) {
+                  widget.onToggleFullscreen!.call();
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  }
                 },
-                child: Text(session != null ? 'Gestionar' : 'Ingresar'),
+                title: Text(tr.s('fullscreenSettingTitle')),
+                subtitle: Text(tr.s('fullscreenSettingSub')),
               ),
+            const SizedBox(height: 6),
+            Text(
+              tr.s('backExitTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (BackExitBehavior.doubleTap, tr.s('backExitDoubleTap')),
+                  (BackExitBehavior.confirmDialog, tr.s('backExitConfirm')),
+                  (BackExitBehavior.instant, tr.s('backExitInstant')),
+                ])
+                  ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: _backExitBehavior == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _backExitBehavior = entry.$1);
+                      _patch(StoredPreferences(backExitBehavior: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr.s('visibleChipsTitle'),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _resetChipOrder,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(tr.s('resetChipOrderBtn')),
+                ),
+              ],
+            ),
+            Text(
+              tr.s('visibleChipsSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < _layerChipOrder.length; i += 1) ...[
+                    if (i > 0) const Divider(height: 1),
+                    Builder(
+                      builder: (_) {
+                        final chip = _layerChipOrder[i];
+                        final visible = _visibleLayerChips.contains(chip);
+                        return ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 10),
+                          leading: Checkbox(
+                            value: visible,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (_) => _toggleVisibleChip(chip),
+                          ),
+                          title: Text(
+                            localizeLayerChipLabel(chip, lang),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight:
+                                  visible ? FontWeight.w700 : FontWeight.w400,
+                            ),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.arrow_upward_rounded,
+                                    size: 16),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: i > 0 ? () => _moveChip(i, -1) : null,
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.arrow_downward_rounded,
+                                    size: 16),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: i < _layerChipOrder.length - 1
+                                    ? () => _moveChip(i, 1)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(height: 28),
+          ],
+
+          // ===================================================================
+          // 2. REMINDERS & ALARMS
+          // ===================================================================
+          if (showAlerts) ...[
+            _SettingsSectionHeader(
+              icon: Icons.notifications_active_outlined,
+              title: tr.s('catAlerts'),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _remEnabled,
+              onChanged: (v) {
+                setState(() => _remEnabled = v);
+                _patch(StoredPreferences(remEnabled: v));
+              },
+              title: Text(tr.s('autoReminderTitle')),
+              subtitle: Text(tr.s('autoReminderSub')),
+            ),
+            Text(
+              tr.s('defaultStayTitle', {'hours': _stayHours}),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final h in _stayPresets)
+                  ChoiceChip(
+                    label: Text('$h h'),
+                    selected: _stayHours == h,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _stayHours = h);
+                      _patch(StoredPreferences(stayHours: h));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr.s('defaultLeadTitle', {'min': _remLeadMin}),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final m in _leadPresets)
+                  ChoiceChip(
+                    label: Text('$m min'),
+                    selected: _remLeadMin == m,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _remLeadMin = m);
+                      _patch(StoredPreferences(remLeadMin: m));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr.s('alertProfileTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<AlertProfile>(
+              segments: [
+                ButtonSegment(
+                  value: AlertProfile.soft,
+                  label: Text(tr.s('profileSoft')),
+                ),
+                ButtonSegment(
+                  value: AlertProfile.medium,
+                  label: Text(tr.s('profileMedium')),
+                ),
+                ButtonSegment(
+                  value: AlertProfile.intense,
+                  label: Text(tr.s('profileIntense')),
+                ),
+              ],
+              selected: {_alertProfile},
+              onSelectionChanged: (sel) => _applyAlertProfile(sel.first),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr.s('alarmToneTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (AlarmTone.defaultTone, tr.s('toneDefault')),
+                  (AlarmTone.chime, tr.s('toneChime')),
+                  (AlarmTone.bell, tr.s('toneBell')),
+                  (AlarmTone.urgent, tr.s('toneUrgent')),
+                ])
+                  ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: _alarmTone == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _alarmTone = entry.$1);
+                      _patch(StoredPreferences(alarmTone: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr.s('vibrationPatternTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (VibrationPattern.off, tr.s('vibOff')),
+                  (VibrationPattern.gentle, tr.s('vibGentle')),
+                  (VibrationPattern.rapidPulses, tr.s('vibRapid')),
+                  (VibrationPattern.intense, tr.s('vibIntense')),
+                ])
+                  ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: _vibrationPattern == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _vibrationPattern = entry.$1);
+                      _patch(StoredPreferences(vibrationPattern: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _vibrationOnly,
+              onChanged: (v) {
+                setState(() => _vibrationOnly = v);
+                _patch(StoredPreferences(vibrationOnly: v));
+              },
+              title: Text(tr.s('vibrationOnlyTitle')),
+              subtitle: Text(tr.s('vibrationOnlySub')),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _soundAlerts,
+              onChanged: _vibrationOnly
+                  ? null
+                  : (v) {
+                      setState(() => _soundAlerts = v);
+                      _patch(StoredPreferences(soundAlerts: v));
+                    },
+              title: Text(tr.s('soundAlertsTitle')),
+              subtitle: Text(tr.s('soundAlertsSub')),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _hapticAlerts,
+              onChanged: (v) {
+                setState(() => _hapticAlerts = v);
+                _patch(StoredPreferences(hapticAlerts: v));
+              },
+              title: Text(tr.s('hapticAlertsTitle')),
+              subtitle: Text(tr.s('hapticAlertsSub')),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-tts-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _ttsAlerts,
+              onChanged: (v) {
+                setState(() => _ttsAlerts = v);
+                _patch(StoredPreferences(ttsAlerts: v));
+              },
+              title: Text(tr.s('ttsAlertsTitle')),
+              subtitle: Text(tr.s('ttsAlertsSub')),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-confirm-finish-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _confirmFinishSession,
+              onChanged: (v) {
+                setState(() => _confirmFinishSession = v);
+                _patch(StoredPreferences(confirmFinishSession: v));
+              },
+              title: Text(tr.s('confirmFinishTitle')),
+              subtitle: Text(tr.s('confirmFinishSub')),
+            ),
+            const SizedBox(height: 6),
+            FilledButton.tonalIcon(
+              key: const ValueKey('settings-test-alarm-btn'),
+              onPressed: _testingAlarm ? null : () => _handleTestAlarm(tr),
+              icon: const Icon(Icons.notifications_active_rounded, size: 18),
+              label: Text(tr.s('testAlarmBtn')),
+            ),
+            const SizedBox(height: 10),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr.s('androidPermissionsTitle'),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          (_notifPermission ?? false)
+                              ? Icons.check_circle_rounded
+                              : Icons.warning_amber_rounded,
+                          size: 18,
+                          color: (_notifPermission ?? false)
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            (_notifPermission ?? false)
+                                ? tr.s('notifAllowed')
+                                : tr.s('notifPending'),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        if (!(_notifPermission ?? false))
+                          TextButton(
+                            onPressed: () async {
+                              await widget.alarmService
+                                  .requestNotificationPermission();
+                              await _refreshAndroidPermissions();
+                            },
+                            child: Text(tr.s('enable')),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          (_exactAlarmGranted ?? false)
+                              ? Icons.check_circle_rounded
+                              : Icons.schedule_rounded,
+                          size: 18,
+                          color: (_exactAlarmGranted ?? false)
+                              ? const Color(0xFF10B981)
+                              : theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            (_exactAlarmGranted ?? false)
+                                ? tr.s('exactAlarmsEnabled')
+                                : tr.s('exactAlarmsFallback'),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        if (!(_exactAlarmGranted ?? false))
+                          TextButton(
+                            onPressed: () async {
+                              await widget.alarmService.openExactAlarmSettings();
+                              await _refreshAndroidPermissions();
+                            },
+                            child: Text(tr.s('configure')),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Divider(height: 28),
+          ],
+
+          // ===================================================================
+          // 3. VEHICLE, RESIDENT MIBA 300M & MAP
+          // ===================================================================
+          if (showVehicleMap) ...[
+            _SettingsSectionHeader(
+              icon: Icons.directions_car_outlined,
+              title: tr.s('catVehicleMap'),
+            ),
+            Text(
+              tr.s('vehicleProfileTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<VehicleProfile>(
+              segments: [
+                ButtonSegment(
+                  value: VehicleProfile.car,
+                  label: Text(tr.s('vehicleCar')),
+                ),
+                ButtonSegment(
+                  value: VehicleProfile.moto,
+                  label: Text(tr.s('vehicleMoto')),
+                ),
+                ButtonSegment(
+                  value: VehicleProfile.utility,
+                  label: Text(tr.s('vehicleUtility')),
+                ),
+              ],
+              selected: {_vehicleProfile},
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                setState(() => _vehicleProfile = next);
+                _patch(StoredPreferences(vehicleProfile: next));
+              },
+            ),
+            const SizedBox(height: 10),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-resident-miba-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _residentMibaEnabled,
+              onChanged: (v) {
+                setState(() => _residentMibaEnabled = v);
+                _patch(StoredPreferences(residentMibaEnabled: v));
+              },
+              title: Text(tr.s('residentMibaTitle')),
+              subtitle: Text(tr.s('residentMibaSub')),
+            ),
+            if (_residentMibaEnabled) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (_residentMibaLat != null && _residentMibaLng != null)
+                          ? tr.s('residentMibaSaved', {
+                              'label': _residentMibaLabel ??
+                                  formatCoordinates(
+                                    _residentMibaLat!,
+                                    _residentMibaLng!,
+                                    format: _coordinateFormat,
+                                  ),
+                            })
+                          : tr.s('residentMibaNotSet'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (widget.onSetResidentMibaHere != null)
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('settings-miba-set-btn'),
+                            onPressed: () async {
+                              final pt = await widget.onSetResidentMibaHere!();
+                              if (pt == null || !mounted) return;
+                              setState(() {
+                                _residentMibaEnabled = true;
+                                _residentMibaLat = pt.lat;
+                                _residentMibaLng = pt.lng;
+                                _residentMibaLabel = pt.label;
+                              });
+                            },
+                            icon: const Icon(Icons.home_rounded, size: 16),
+                            label: Text(tr.s('residentMibaSetHereBtn')),
+                          ),
+                        if (_residentMibaLat != null)
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              widget.onClearResidentMiba?.call();
+                              setState(() {
+                                _residentMibaEnabled = false;
+                                _residentMibaLat = null;
+                                _residentMibaLng = null;
+                                _residentMibaLabel = null;
+                              });
+                            },
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 16),
+                            label: Text(tr.s('residentMibaClearBtn')),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _nearbyEnabled,
+              onChanged: (v) {
+                setState(() => _nearbyEnabled = v);
+                _patch(StoredPreferences(nearbyEnabled: v));
+              },
+              title: Text(tr.s('nearbyFilterTitle')),
+              subtitle: Text(
+                tr.s('nearbyFilterSub', {
+                  'radius': _fmtRadius(_nearbyRadiusMeters),
+                }),
+              ),
+            ),
+            if (_nearbyEnabled) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final r in _radiusPresets)
+                    ChoiceChip(
+                      label: Text(_fmtRadius(r)),
+                      selected: _nearbyRadiusMeters == r,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _nearbyRadiusMeters = r);
+                        _patch(StoredPreferences(nearbyRadiusMeters: r));
+                      },
+                    ),
+                ],
+              ),
+              Slider(
+                min: 100,
+                max: 3000,
+                divisions: 58,
+                value: _nearbyRadiusMeters.toDouble().clamp(100, 3000),
+                label: _fmtRadius(_nearbyRadiusMeters),
+                onChanged: (v) {
+                  final snapped = (v / 50).round() * 50;
+                  setState(() => _nearbyRadiusMeters = snapped);
+                },
+                onChangeEnd: (v) {
+                  final snapped = (v / 50).round() * 50;
+                  _patch(StoredPreferences(nearbyRadiusMeters: snapped));
+                },
+              ),
+              Text(
+                tr.s('nearbyOriginTitle'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final entry in [
+                    (NearbyAnchorMode.auto, tr.s('anchorAuto')),
+                    (
+                      NearbyAnchorMode.gps,
+                      widget.hasGps ? tr.s('anchorGps') : tr.s('anchorGpsNoFix'),
+                    ),
+                    (
+                      NearbyAnchorMode.search,
+                      widget.hasSearchAnchor
+                          ? tr.s('anchorSearch')
+                          : tr.s('anchorSearchNone'),
+                    ),
+                    (NearbyAnchorMode.center, tr.s('anchorCenter')),
+                  ])
+                    ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: _nearbyAnchor == entry.$1,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _nearbyAnchor = entry.$1);
+                        _patch(StoredPreferences(nearbyAnchor: entry.$1));
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
+            Text(
+              tr.s('coordFormatTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<CoordinateFormat>(
+              segments: [
+                ButtonSegment(
+                  value: CoordinateFormat.decimal,
+                  label: Text(tr.s('coordDecimal')),
+                ),
+                ButtonSegment(
+                  value: CoordinateFormat.dms,
+                  label: Text(tr.s('coordDms')),
+                ),
+              ],
+              selected: {_coordinateFormat},
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                setState(() => _coordinateFormat = next);
+                _patch(StoredPreferences(coordinateFormat: next));
+              },
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr.s('mapOrientationTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<MapOrientation>(
+              segments: [
+                ButtonSegment(
+                  value: MapOrientation.northUp,
+                  label: Text(tr.s('mapOrientNorth')),
+                ),
+                ButtonSegment(
+                  value: MapOrientation.headingUp,
+                  label: Text(tr.s('mapOrientHeading')),
+                ),
+              ],
+              selected: {_mapOrientation},
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                setState(() => _mapOrientation = next);
+                _patch(StoredPreferences(mapOrientation: next));
+              },
+            ),
+            const Divider(height: 28),
+          ],
+
+          // ===================================================================
+          // 4. ACCOUNT, CLOUD BACKUP, SEARCH HISTORY & OFFLINE
+          // ===================================================================
+          if (showCloudOffline) ...[
+            _SettingsSectionHeader(
+              icon: Icons.cloud_sync_outlined,
+              title: tr.s('catCloudOffline'),
+            ),
+            if (widget.onOpenAccount != null) ...[
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: Icon(
+                    widget.authSession != null
+                        ? Icons.cloud_done_rounded
+                        : Icons.account_circle_outlined,
+                    color: widget.authSession != null
+                        ? const Color(0xFF10B981)
+                        : theme.colorScheme.primary,
+                  ),
+                  title: Text(
+                    widget.authSession != null
+                        ? widget.authSession!.bestDisplayName
+                        : tr.s('accountOptionalTitle'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    widget.authSession != null
+                        ? (widget.authSession!.email ??
+                            tr.s('accountConnectedSub'))
+                        : tr.s('accountOptionalSub'),
+                    style: theme.textTheme.labelSmall,
+                  ),
+                  trailing: FilledButton.tonal(
+                    onPressed: widget.onOpenAccount,
+                    child: Text(
+                      widget.authSession != null
+                          ? tr.s('manage')
+                          : tr.s('signIn'),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Text(
+              tr.s('cloudBackupTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              widget.authSession == null
+                  ? tr.s('cloudBackupNeedsLogin')
+                  : tr.s('cloudBackupSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('settings-cloud-backup-btn'),
+                  onPressed: (widget.authSession == null ||
+                          _offlineMode ||
+                          _cloudBusy ||
+                          widget.onBackupPreferencesToCloud == null)
+                      ? null
+                      : () => _handleCloudBackup(tr),
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 16),
+                  label: Text(tr.s('cloudBackupBtn')),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('settings-cloud-restore-btn'),
+                  onPressed: (widget.authSession == null ||
+                          _offlineMode ||
+                          _cloudBusy ||
+                          widget.onRestorePreferencesFromCloud == null)
+                      ? null
+                      : () => _handleCloudRestore(tr),
+                  icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                  label: Text(tr.s('cloudRestoreBtn')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _saveSearchHistory,
+              onChanged: (v) {
+                setState(() => _saveSearchHistory = v);
+                _patch(StoredPreferences(saveSearchHistory: v));
+              },
+              title: Text(tr.s('searchHistoryTitle')),
+              subtitle: Text(
+                tr.s('searchHistorySub', {'count': _searchHistoryCount}),
+              ),
+            ),
+            if (widget.onClearSearchHistory != null && _searchHistoryCount > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('settings-clear-history-btn'),
+                  onPressed: () async {
+                    await widget.onClearSearchHistory!();
+                    if (!mounted) return;
+                    setState(() => _searchHistoryCount = 0);
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      SnackBar(
+                        content: Text(tr.s('searchHistoryCleared')),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                  label: Text(tr.s('clearSearchHistoryBtn')),
+                ),
+              ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _offlineMode,
+              onChanged: (v) {
+                setState(() => _offlineMode = v);
+                _patch(StoredPreferences(offlineMode: v));
+              },
+              title: Text(tr.s('offlineModeTitle')),
+              subtitle: Text(tr.s('offlineModeSub')),
+            ),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.access_time_rounded),
+                title: Text(
+                  tr.s('officialClockTitle'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  switch (_clockStatus.source) {
+                    ClockSource.server => tr.s('clockSourceServer'),
+                    ClockSource.gps => tr.s('clockSourceGps'),
+                    ClockSource.device => tr.s('clockSourceDevice'),
+                  },
+                ),
+                trailing: _offlineMode
+                    ? null
+                    : TextButton(
+                        onPressed: _syncingClock
+                            ? null
+                            : () async {
+                                setState(() => _syncingClock = true);
+                                try {
+                                  final next = await widget.onSyncClock();
+                                  if (mounted) {
+                                    setState(() => _clockStatus = next);
+                                  }
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _syncingClock = false);
+                                  }
+                                }
+                              },
+                        child: _syncingClock
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Text(tr.s('syncClockBtn')),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr.s('jsonBackupTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => _handleExportJson(tr),
+                  icon: const Icon(Icons.copy_all_rounded, size: 16),
+                  label: Text(tr.s('exportJsonBtn')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _handleImportJson(tr),
+                  icon: const Icon(Icons.download_rounded, size: 16),
+                  label: Text(tr.s('importJsonBtn')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _handleResetDefaults(tr),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                  label: Text(tr.s('resetDefaultsBtn')),
+                ),
+              ],
+            ),
+            const Divider(height: 28),
+          ],
+
+          // ===================================================================
+          // 5. OFFLINE CABA USEFUL NUMBERS, PRIVACY & LEGAL
+          // ===================================================================
+          if (showContactsLegal) ...[
+            _SettingsSectionHeader(
+              icon: Icons.support_agent_rounded,
+              title: tr.s('catContactsLegal'),
+            ),
+            Text(
+              tr.s('cabaUsefulTitle'),
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              tr.s('cabaUsefulSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final contact in cabaUsefulContacts)
+              Card(
+                key: ValueKey('settings-contact-${contact.id}'),
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            contact.isWhatsApp
+                                ? Icons.chat_rounded
+                                : Icons.phone_in_talk_rounded,
+                            size: 18,
+                            color: contact.isWhatsApp
+                                ? const Color(0xFF16A34A)
+                                : theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              tr.s(contact.titleKey),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        tr.s(contact.subtitleKey),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () {
+                              if (contact.isWhatsApp) {
+                                if (widget.onOpenExternalUrl != null) {
+                                  widget.onOpenExternalUrl!(
+                                    contact.href,
+                                    tr.s(contact.titleKey),
+                                  );
+                                } else {
+                                  widget.alarmService
+                                      .openExternalUrl(contact.href);
+                                }
+                              } else {
+                                widget.alarmService
+                                    .dialPhoneNumber(contact.number);
+                              }
+                            },
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: Icon(
+                              contact.isWhatsApp
+                                  ? Icons.open_in_new_rounded
+                                  : Icons.call_rounded,
+                              size: 15,
+                            ),
+                            label: Text(
+                              contact.isWhatsApp
+                                  ? tr.s('whatsappAction')
+                                  : tr.s('callAction'),
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(text: contact.number),
+                              );
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    tr.s('copiedToast', {
+                                      'label': tr.s(contact.titleKey),
+                                      'value': contact.number,
+                                    }),
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: const Icon(Icons.content_copy_rounded,
+                                size: 14),
+                            label: Text(
+                              '${tr.s('copyNumberAction')} (${contact.number})',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.verified_user_outlined,
+                          size: 18,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tr.s('privacySectionTitle'),
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tr.s('privacyBullets'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (widget.onOpenPrivacyPolicy != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('settings-privacy-policy-btn'),
+                        onPressed: widget.onOpenPrivacyPolicy,
+                        icon: const Icon(Icons.privacy_tip_outlined, size: 16),
+                        label: Text(tr.s('privacyPolicyBtn')),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Text(
+              tr.s('legalSectionTitle'),
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              tr.s('legalBullets'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+          ],
+              ],
             ),
           ),
         ],
-        _SettingsSectionHeader(
-          icon: Icons.wifi_off_rounded,
-          title: 'Conectividad y reloj oficial',
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Modo sin conexión'),
-          subtitle: const Text(
-            'Pausa búsquedas online (Nominatim) y sync de reloj; usa solo el mapa vectorial offline y los barrios locales.',
-          ),
-          value: _offlineMode,
-          onChanged: (v) {
-            setState(() => _offlineMode = v);
-            _patch(StoredPreferences(offlineMode: v));
-          },
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(vertical: 8),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Reloj oficial Buenos Aires (ART · UTC-3)',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  switch (_clockStatus.source) {
-                    ClockSource.server => 'Fuente: servidor oficial (/api/time)',
-                    ClockSource.gps => 'Fuente: timestamp de señal GPS',
-                    ClockSource.device => 'Fuente: reloj local proyectado a ART',
-                  },
-                  style: theme.textTheme.bodySmall,
-                ),
-                if (_clockStatus.hasSignificantSkew) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    '⚠ El reloj de tu dispositivo difiere ~$skewMin min de la hora oficial de Buenos Aires. Las reglas y alarmas se calculan con hora oficial ART.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: (_offlineMode || _syncingClock)
-                      ? null
-                      : () async {
-                          setState(() => _syncingClock = true);
-                          try {
-                            final st = await widget.onSyncClock();
-                            if (mounted) {
-                              setState(() => _clockStatus = st);
-                            }
-                          } finally {
-                            if (mounted) {
-                              setState(() => _syncingClock = false);
-                            }
-                          }
-                        },
-                  icon: _syncingClock
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.sync_rounded, size: 16),
-                  label: const Text('Sincronizar reloj ahora'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const Divider(height: 24),
-        _SettingsSectionHeader(
-          icon: Icons.backup_rounded,
-          title: 'Respaldo y restablecimiento',
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _handleExportJson,
-              icon: const Icon(Icons.content_copy_rounded, size: 16),
-              label: const Text('Exportar JSON'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _handleImportJson,
-              icon: const Icon(Icons.file_upload_outlined, size: 16),
-              label: const Text('Importar JSON'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _handleResetDefaults,
-              icon: const Icon(Icons.restart_alt_rounded, size: 16),
-              label: const Text('Restablecer'),
-            ),
-          ],
-        ),
-        const Divider(height: 28),
-        _SettingsSectionHeader(
-          icon: Icons.privacy_tip_outlined,
-          title: 'Privacidad y cumplimiento Google Play',
-        ),
-        Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '• Ubicación GPS solo en primer plano cuando la solicitás (nunca rastreo en segundo plano).\n'
-                  '• Cuenta Google 100 % opcional; el mapa offline y las alarmas locales funcionan sin iniciar sesión.\n'
-                  '• Sin permisos invasivos ni exenciones de optimización de batería.',
-                  style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
-                ),
-                if (widget.onOpenPrivacyPolicy != null) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    key: const ValueKey('settings-privacy-policy-btn'),
-                    onPressed: widget.onOpenPrivacyPolicy,
-                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                    label: const Text('Ver Política de Privacidad (/privacy)'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        _SettingsSectionHeader(
-          icon: Icons.gavel_rounded,
-          title: 'Fuentes y atribución legal',
-        ),
-        Text(
-          '• Datos oficiales de estacionamiento, paradas, ferias FIAB, entornos, mapa del delito, riesgo hídrico, contenedores, cámaras y playas: Gobierno de la Ciudad Autónoma de Buenos Aires (GCBA Datos Abiertos · Ley 2.148).\n'
-          '• Cartografía base, ciclovías, obras viales y garajes: colaboradores de OpenStreetMap (ODbL) y OpenFreeMap.\n'
-          '• Señales viales relevadas en calle: Mapillary (CC BY-SA 4.0).\n'
-          '• Residentes registrados (CABA): en zona tarifada, los residentes empadronados vía MiBA estacionan gratis en un radio de 300 m sin reservar lugar exclusivo.\n'
-          '• Aviso legal: verificá siempre en el lugar cartelería vigente, ochavas, sendas peatonales, rampas de discapacidad, entradas de garaje (+1 m en calles angostas), reservas domiciliarias y operativos temporales.',
-          style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
-        ),
-      ],
       ),
     );
   }
@@ -898,11 +1907,13 @@ class _SettingsSectionHeader extends StatelessWidget {
         children: [
           Icon(icon, size: 18, color: theme.colorScheme.primary),
           const SizedBox(width: 8),
-          Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: theme.colorScheme.primary,
+          Expanded(
+            child: Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: theme.colorScheme.primary,
+              ),
             ),
           ),
         ],

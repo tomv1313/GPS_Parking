@@ -103,6 +103,7 @@ class ParkingNativeBridge(
                 result.success(ParkingAlarmScheduler.canScheduleExactAlarms(activity))
             "openExactAlarmSettings" -> openExactAlarmSettings(result)
             "scheduleParkingAlarm" -> handleScheduleParkingAlarm(call, result)
+            "testParkingAlarm" -> handleTestParkingAlarm(call, result)
             "cancelParkingAlarm" -> {
                 ParkingAlarmScheduler.cancelAlarm(activity)
                 result.success(true)
@@ -116,6 +117,7 @@ class ParkingNativeBridge(
                 result.success(code)
             }
             "openExternalUrl" -> handleOpenExternalUrl(call, result)
+            "dialPhoneNumber" -> handleDialPhoneNumber(call, result)
             "openBlinkay" -> handleOpenBlinkay(call, result)
             else -> result.notImplemented()
         }
@@ -202,6 +204,15 @@ class ParkingNativeBridge(
         val isMetered = args["isMetered"] as? Boolean ?: false
         val blinkayAddress = (args["blinkayAddress"] as? String).orEmpty()
         val showOngoing = args["showOngoing"] as? Boolean ?: true
+        val alarmTone = (args["alarmTone"] as? String).orEmpty().ifBlank { "default" }
+        val vibrationPattern = (args["vibrationPattern"] as? String).orEmpty().ifBlank { "rapidPulses" }
+        val vibrationOnly = args["vibrationOnly"] as? Boolean ?: false
+        val ttsEnabled = args["ttsEnabled"] as? Boolean ?: false
+        val ttsText = (args["ttsText"] as? String).orEmpty()
+        val ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" }
+        val markLeftLabel = (args["markLeftLabel"] as? String).orEmpty().ifBlank { "Ya salí" }
+        val openMapLabel = (args["openMapLabel"] as? String).orEmpty().ifBlank { "Abrir mapa" }
+        val openBlinkayLabel = (args["openBlinkayLabel"] as? String).orEmpty().ifBlank { "Abrir Blinkay" }
 
         val res = ParkingAlarmScheduler.scheduleAlarm(
             activity,
@@ -217,6 +228,15 @@ class ParkingNativeBridge(
                 isMetered = isMetered,
                 blinkayAddress = blinkayAddress,
                 showOngoing = showOngoing,
+                alarmTone = alarmTone,
+                vibrationPattern = vibrationPattern,
+                vibrationOnly = vibrationOnly,
+                ttsEnabled = ttsEnabled,
+                ttsText = ttsText,
+                ttsLocale = ttsLocale,
+                markLeftLabel = markLeftLabel,
+                openMapLabel = openMapLabel,
+                openBlinkayLabel = openBlinkayLabel,
             ),
         )
         result.success(
@@ -228,6 +248,24 @@ class ParkingNativeBridge(
         )
     }
 
+    private fun handleTestParkingAlarm(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+        val ok = ParkingAlarmScheduler.triggerTestAlarm(
+            context = activity,
+            title = (args["title"] as? String).orEmpty().ifBlank { "Baquía Estacionar" },
+            body = (args["body"] as? String).orEmpty().ifBlank { "Prueba de alarma" },
+            soundEnabled = args["soundEnabled"] as? Boolean ?: true,
+            hapticEnabled = args["hapticEnabled"] as? Boolean ?: true,
+            alarmTone = (args["alarmTone"] as? String).orEmpty().ifBlank { "default" },
+            vibrationPattern = (args["vibrationPattern"] as? String).orEmpty().ifBlank { "rapidPulses" },
+            vibrationOnly = args["vibrationOnly"] as? Boolean ?: false,
+            ttsEnabled = args["ttsEnabled"] as? Boolean ?: false,
+            ttsText = (args["ttsText"] as? String).orEmpty(),
+            ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" },
+        )
+        result.success(ok)
+    }
+
     private fun handleOpenExternalUrl(call: MethodCall, result: MethodChannel.Result) {
         val url = (call.argument<String>("url") ?: "").trim()
         if (url.isEmpty()) {
@@ -236,6 +274,23 @@ class ParkingNativeBridge(
         }
         val ok = runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        result.success(ok)
+    }
+
+    private fun handleDialPhoneNumber(call: MethodCall, result: MethodChannel.Result) {
+        val raw = (call.argument<String>("number") ?: "").trim()
+        val sanitized = raw.replace(Regex("[^0-9+#*]"), "")
+        if (sanitized.isEmpty()) {
+            result.success(false)
+            return
+        }
+        val ok = runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)

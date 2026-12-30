@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/parking_alarm_service.dart';
 import 'street_inspect_bar.dart';
 
 /// Persistent banner displayed while the user has an active parked car session,
 /// offering quick actions: "Ir a mi auto", walking navigation, Blinkay,
-/// expandable street inspection (Street View / Mapillary / KartaView / Satélite /
-/// Mapa BA), cloud sync, and "Ya salí".
+/// expandable street inspection (Street View / Mapillary / KartaView / Satellite /
+/// Mapa BA), cloud sync, and "Ya salí" — 100% localized in ES / EN / PT.
 class ActiveSessionBanner extends StatefulWidget {
   const ActiveSessionBanner({
     super.key,
@@ -20,6 +21,8 @@ class ActiveSessionBanner extends StatefulWidget {
     this.onOpenExternalUrl,
     this.isSyncedToCloud = false,
     this.onSyncToCloud,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
   });
 
   final ParkingSession session;
@@ -31,6 +34,8 @@ class ActiveSessionBanner extends StatefulWidget {
   final void Function(String url, String label)? onOpenExternalUrl;
   final bool isSyncedToCloud;
   final VoidCallback? onSyncToCloud;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
 
   @override
   State<ActiveSessionBanner> createState() => _ActiveSessionBannerState();
@@ -43,6 +48,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final tr = ParkingStrings(widget.lang);
     final session = widget.session;
     final nowMs = widget.nowMs;
     final addr = formatCabaAddress(session.street, session.altura);
@@ -50,7 +56,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
         ? addr
         : (session.barrio.isNotEmpty
             ? formatCabaBarrio(session.barrio)
-            : 'Auto estacionado');
+            : tr.s('parkedCarLabel'));
 
     final elapsedMin = ((nowMs - session.parkedAtMs) / 60000).floor();
     final target = computeSessionAlarmTarget(session, nowMs: nowMs);
@@ -61,15 +67,23 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
     if (target != null) {
       final minsToEvent = ((target.eventAtMs - nowMs) / 60000).round();
       final eventText = target.isRuleChange
-          ? (isMetered ? 'Blinkay arranca' : 'Cambio de regla')
-          : 'Fin estadía';
-      timingSummary =
-          '$eventText ${fmtArtHM(target.eventAtMs)} (en ${fmtDuration(minsToEvent)}) · Alarma ${fmtArtHM(target.triggerAtMs)}';
+          ? (isMetered ? tr.s('blinkayStarts') : tr.s('ruleChange'))
+          : tr.s('stayEnds');
+      timingSummary = tr.s('alarmTimingSummary', {
+        'event': eventText,
+        'eventTime': fmtArtHM(target.eventAtMs),
+        'inDur': fmtDuration(minsToEvent),
+        'alarmTime': fmtArtHM(target.triggerAtMs),
+      });
     } else if (elapsedMin >= 0) {
-      timingSummary =
-          'Estacionado desde ${fmtArtHM(session.parkedAtMs)} (${fmtDuration(elapsedMin)})';
+      timingSummary = tr.s('parkedSince', {
+        'time': fmtArtHM(session.parkedAtMs),
+        'dur': fmtDuration(elapsedMin),
+      });
     } else {
-      timingSummary = 'Planificado ${fmtArtShort(session.parkedAtMs, referenceMs: nowMs)}';
+      timingSummary = tr.s('plannedAt', {
+        'when': fmtArtShort(session.parkedAtMs, referenceMs: nowMs),
+      });
     }
 
     return Card(
@@ -110,7 +124,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                         children: [
                           Expanded(
                             child: Text(
-                              'Auto estacionado · $titleAddr',
+                              '${tr.s('parkedCarLabel')} · $titleAddr',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelLarge?.copyWith(
@@ -140,7 +154,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                       ),
                       if (session.note.isNotEmpty)
                         Text(
-                          'Nota: ${session.note}',
+                          '${tr.s('noteLabel')}: ${session.note}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -165,7 +179,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   icon: const Icon(Icons.my_location_rounded, size: 15),
-                  label: const Text('Ir a mi auto'),
+                  label: Text(tr.s('goToCarBtn')),
                 ),
                 OutlinedButton.icon(
                   onPressed: widget.onNavigateWalking,
@@ -174,7 +188,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   icon: const Icon(Icons.directions_walk_rounded, size: 15),
-                  label: const Text('Caminar'),
+                  label: Text(tr.s('walkBtn')),
                 ),
                 if (isMetered && widget.onOpenBlinkay != null)
                   OutlinedButton.icon(
@@ -201,7 +215,11 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                           : Icons.streetview_rounded,
                       size: 15,
                     ),
-                    label: Text(_showInspect ? 'Ocultar calle' : 'Ver calle'),
+                    label: Text(
+                      _showInspect
+                          ? tr.s('hideStreetBtn')
+                          : tr.s('seeStreetBtn'),
+                    ),
                   ),
                 if (!widget.isSyncedToCloud && widget.onSyncToCloud != null)
                   OutlinedButton.icon(
@@ -212,7 +230,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
                     icon: const Icon(Icons.cloud_upload_outlined, size: 15),
-                    label: const Text('Guardar en nube'),
+                    label: Text(tr.s('saveToCloudBtn')),
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('finish-session-btn'),
@@ -226,7 +244,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   icon: const Icon(Icons.check_circle_outline_rounded, size: 15),
-                  label: const Text('Ya salí'),
+                  label: Text(tr.s('iLeftBtn')),
                 ),
               ],
             ),
@@ -235,9 +253,11 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                 lat: session.lat,
                 lng: session.lng,
                 address: titleAddr,
-                caption: 'Ver dónde dejaste el auto:',
+                caption: tr.s('parkedCarInspectCaption'),
                 showDirections: false,
                 onOpenExternalUrl: widget.onOpenExternalUrl!,
+                lang: widget.lang,
+                coordinateFormat: widget.coordinateFormat,
               ),
           ],
         ),

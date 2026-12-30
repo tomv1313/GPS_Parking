@@ -1,12 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/parking_strings.dart';
 import '../../core/street_links.dart';
 
 /// Quick street-level & aerial inspection bar mirroring Web `StreetInspectBar.tsx`:
-/// - Copyable `Dirección` and `Ubicación` chips (tap or long-press)
+/// - Copyable localized Address and Coordinates (Decimal / DMS) chips
 /// - Caption row + optional `Mapillary (CC BY-SA 4.0)` attribution
-/// - Zero-cost external viewers: Street View, Mapillary, KartaView, Satélite, Mapa BA
+/// - Zero-cost external viewers: Street View, Mapillary, KartaView, Satellite, Mapa BA
 ///   (plus optional Google Maps directions).
 class StreetInspectBar extends StatelessWidget {
   const StreetInspectBar({
@@ -15,24 +16,28 @@ class StreetInspectBar extends StatelessWidget {
     required this.lng,
     required this.onOpenExternalUrl,
     this.address,
-    this.caption = 'Ver en la calle / vista aérea:',
+    this.caption,
     this.showMapillaryAttribution = false,
     this.showDirections = true,
     this.travelMode = 'driving',
     this.onCopied,
+    this.lang = AppLang.es,
+    this.coordinateFormat = CoordinateFormat.decimal,
   });
 
   final double lat;
   final double lng;
   final String? address;
-  final String caption;
+  final String? caption;
   final bool showMapillaryAttribution;
   final bool showDirections;
   final String travelMode;
   final void Function(String url, String label) onOpenExternalUrl;
   final void Function(String label, String value)? onCopied;
+  final AppLang lang;
+  final CoordinateFormat coordinateFormat;
 
-  void _copy(BuildContext context, String label, String value) {
+  void _copy(BuildContext context, ParkingStrings tr, String label, String value) {
     final clean = value.trim();
     if (clean.isEmpty) return;
     Clipboard.setData(ClipboardData(text: clean));
@@ -45,7 +50,7 @@ class StreetInspectBar extends StatelessWidget {
     messenger?.hideCurrentSnackBar();
     messenger?.showSnackBar(
       SnackBar(
-        content: Text('$label copiada: $clean'),
+        content: Text(tr.s('copiedToast', {'label': label, 'value': clean})),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),
@@ -55,9 +60,13 @@ class StreetInspectBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tr = ParkingStrings(lang);
     final links = buildStreetInspectLinks(lat, lng);
-    final coordsText = '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
+    final coordsText = formatCoordinates(lat, lng, format: coordinateFormat);
     final cleanAddress = (address ?? '').trim();
+    final effectiveCaption = caption ?? tr.s('streetInspectCaption');
+    final addrLabel = tr.s('addressLabel');
+    final locLabel = tr.s('locationLabel');
 
     return Container(
       key: const ValueKey('street-inspect-bar'),
@@ -81,15 +90,17 @@ class StreetInspectBar extends StatelessWidget {
               if (cleanAddress.isNotEmpty)
                 _CopyChip(
                   key: const ValueKey('street-inspect-copy-address'),
-                  prefix: 'Dirección',
+                  prefix: addrLabel,
                   value: cleanAddress,
-                  onCopy: () => _copy(context, 'Dirección', cleanAddress),
+                  tooltip: tr.s('copyHint', {'label': addrLabel.toLowerCase()}),
+                  onCopy: () => _copy(context, tr, addrLabel, cleanAddress),
                 ),
               _CopyChip(
                 key: const ValueKey('street-inspect-copy-coords'),
-                prefix: 'Ubicación',
+                prefix: locLabel,
                 value: coordsText,
-                onCopy: () => _copy(context, 'Ubicación', coordsText),
+                tooltip: tr.s('copyHint', {'label': locLabel.toLowerCase()}),
+                onCopy: () => _copy(context, tr, locLabel, coordsText),
               ),
             ],
           ),
@@ -104,7 +115,7 @@ class StreetInspectBar extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  caption,
+                  effectiveCaption,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
@@ -134,7 +145,7 @@ class StreetInspectBar extends StatelessWidget {
                   _InspectLinkChip(
                     key: const ValueKey('street-inspect-directions'),
                     icon: Icons.directions_rounded,
-                    label: 'Cómo llegar',
+                    label: tr.s('directionsBtn'),
                     highlighted: true,
                     onTap: () => onOpenExternalUrl(
                       buildGoogleMapsDirectionsUrl(
@@ -162,10 +173,16 @@ class StreetInspectBar extends StatelessWidget {
                         Icons.satellite_alt_rounded,
                       StreetInspectLinkId.mapaba => Icons.map_outlined,
                     },
-                    label: links[i].label,
+                    label: links[i].id == StreetInspectLinkId.satellite
+                        ? tr.s('satelliteBtn')
+                        : links[i].label,
                     tooltip: links[i].title,
-                    onTap: () =>
-                        onOpenExternalUrl(links[i].href, links[i].label),
+                    onTap: () => onOpenExternalUrl(
+                      links[i].href,
+                      links[i].id == StreetInspectLinkId.satellite
+                          ? tr.s('satelliteBtn')
+                          : links[i].label,
+                    ),
                   ),
                 ],
               ],
@@ -182,18 +199,20 @@ class _CopyChip extends StatelessWidget {
     super.key,
     required this.prefix,
     required this.value,
+    required this.tooltip,
     required this.onCopy,
   });
 
   final String prefix;
   final String value;
+  final String tooltip;
   final VoidCallback onCopy;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Tooltip(
-      message: 'Tocá o mantené presionado para copiar ${prefix.toLowerCase()}',
+      message: tooltip,
       child: Material(
         color: Colors.transparent,
         shape: RoundedRectangleBorder(

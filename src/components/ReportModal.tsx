@@ -1,5 +1,13 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import {
+  formatCoordinates,
+  localizeReportCategory,
+  localizeReportSchedule,
+  t,
+  type AppLang,
+  type CoordinateFormat,
+} from '../core/i18n';
 import { CATEGORY_LABELS, type SignReportCategory, type SignReportSchedule } from '../types/parking';
 
 export { CATEGORY_LABELS };
@@ -26,9 +34,20 @@ interface ReportModalProps {
     schedule: SignReportSchedule;
     note: string;
   }) => Promise<void>;
+  lang?: AppLang;
+  coordinateFormat?: CoordinateFormat;
 }
 
-export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportModalProps) {
+const REPORT_SCHEDULES: readonly SignReportSchedule[] = ['24h', 'weekdays_7_21', 'metered', 'other'];
+
+export function ReportModal({
+  initial,
+  submitting,
+  onClose,
+  onSubmit,
+  lang = 'es',
+  coordinateFormat = 'decimal',
+}: ReportModalProps) {
   const [street, setStreet] = useState(initial.street);
   const [altura, setAltura] = useState(initial.altura);
   const [lado, setLado] = useState<'I' | 'D' | ''>(initial.lado);
@@ -41,7 +60,7 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
   async function handleForm(e: React.FormEvent) {
     e.preventDefault();
     if (!street.trim()) {
-      setErr('Indicá al menos el nombre de la calle.');
+      setErr(`${t(lang, 'reportStreetLabel')} *`);
       return;
     }
     setErr('');
@@ -59,23 +78,28 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Reportar cartel o cambio">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t(lang, 'reportSheetTitle')}
+    >
       <div className="modal-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <div>
-            <strong style={{ fontSize: 15 }}>Reportar cartel o novedad</strong>
+            <strong style={{ fontSize: 15 }}>{t(lang, 'reportSheetTitle')}</strong>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-              Visible para toda la comunidad · publicado con tu cuenta de Google
+              {t(lang, 'reportSheetSubtitle')} · {formatCoordinates(initial.lat, initial.lng, coordinateFormat)}
             </div>
           </div>
-          <button className="btn chip" type="button" onClick={onClose} aria-label="Cerrar">
+          <button className="btn chip" type="button" onClick={onClose} aria-label={t(lang, 'close')}>
             <X size={14} />
           </button>
         </div>
 
         <form onSubmit={handleForm} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div>
-            <label className="field-label">Tipo de señal / novedad</label>
+            <label className="field-label">{t(lang, 'reportCategoryLabel')}</label>
             <select
               className="select"
               style={{ width: '100%' }}
@@ -84,7 +108,7 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
             >
               {(Object.keys(CATEGORY_LABELS) as SignReportCategory[]).map((k) => (
                 <option key={k} value={k}>
-                  {CATEGORY_LABELS[k]}
+                  {localizeReportCategory(k, lang)}
                 </option>
               ))}
             </select>
@@ -92,7 +116,7 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
             <div>
-              <label className="field-label">Calle</label>
+              <label className="field-label">{t(lang, 'reportStreetLabel')}</label>
               <input
                 className="input"
                 style={{ width: '100%' }}
@@ -103,7 +127,7 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
               />
             </div>
             <div>
-              <label className="field-label">Altura</label>
+              <label className="field-label">{t(lang, 'reportAlturaLabel')}</label>
               <input
                 className="input"
                 style={{ width: '100%' }}
@@ -117,34 +141,35 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
             <div>
-              <label className="field-label">Mano / Vereda</label>
+              <label className="field-label">{t(lang, 'reportSideLabel')}</label>
               <select
                 className="select"
                 style={{ width: '100%' }}
                 value={lado}
                 onChange={(e) => setLado(e.target.value as 'I' | 'D' | '')}
               >
-                <option value="">Sin especificar</option>
-                <option value="I">Izquierda</option>
-                <option value="D">Derecha</option>
+                <option value="">{t(lang, 'reportSideAny')}</option>
+                <option value="I">{t(lang, 'reportSideLeft')}</option>
+                <option value="D">{t(lang, 'reportSideRight')}</option>
               </select>
             </div>
             <div>
-              <label className="field-label">Horario</label>
+              <label className="field-label">{t(lang, 'reportScheduleLabel')}</label>
               <select
                 className="select"
                 style={{ width: '100%' }}
                 value={schedule}
                 onChange={(e) => setSchedule(e.target.value as SignReportSchedule)}
               >
-                <option value="24h">24 horas</option>
-                <option value="weekdays_7_21">Hábiles 7–21 h</option>
-                <option value="metered">Medido (8–20 / Sáb 8–13)</option>
-                <option value="other">Otro horario</option>
+                {REPORT_SCHEDULES.map((s) => (
+                  <option key={s} value={s}>
+                    {localizeReportSchedule(s, lang)}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="field-label">Barrio</label>
+              <label className="field-label">{t(lang, 'reportBarrioLabel')}</label>
               <input
                 className="input"
                 style={{ width: '100%' }}
@@ -157,14 +182,14 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
           </div>
 
           <div>
-            <label className="field-label">Detalle breve (opcional, máx. 280 caracteres)</label>
+            <label className="field-label">{t(lang, 'reportNoteLabel')}</label>
             <textarea
               className="input"
               style={{ width: '100%', minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }}
               maxLength={280}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Ej: Cartel nuevo en poste a mitad de cuadra, frente al 2542."
+              placeholder={t(lang, 'parkHereNoteHint')}
             />
           </div>
 
@@ -172,10 +197,10 @@ export function ReportModal({ initial, submitting, onClose, onSubmit }: ReportMo
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
             <button type="button" className="btn" onClick={onClose} disabled={submitting}>
-              Cancelar
+              {t(lang, 'cancel')}
             </button>
             <button type="submit" className="btn primary" disabled={submitting}>
-              {submitting ? 'Publicando...' : 'Publicar reporte'}
+              {submitting ? t(lang, 'loading') : t(lang, 'reportSubmitBtn')}
             </button>
           </div>
         </form>
