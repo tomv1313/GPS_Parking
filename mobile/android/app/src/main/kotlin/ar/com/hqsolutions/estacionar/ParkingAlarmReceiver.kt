@@ -1,4 +1,4 @@
-package com.baquia.gps_parking
+package ar.com.hqsolutions.estacionar
 
 import android.app.AlarmManager
 import android.content.BroadcastReceiver

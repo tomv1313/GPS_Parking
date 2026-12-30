@@ -90,7 +90,7 @@ class ParkingAlarmService {
   ParkingAlarmService({MethodChannel? methodChannel})
       : _methodChannel = methodChannel ?? const MethodChannel(methodChannelName);
 
-  static const String methodChannelName = 'com.baquia.gps_parking/native';
+  static const String methodChannelName = 'ar.com.hqsolutions.estacionar/native';
 
   final MethodChannel _methodChannel;
 

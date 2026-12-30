@@ -1,4 +1,4 @@
-package com.baquia.gps_parking
+package ar.com.hqsolutions.estacionar
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -27,8 +27,8 @@ import androidx.core.content.ContextCompat
  * - Never requests REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
  */
 object ParkingAlarmScheduler {
-    const val ACTION_PARKING_ALARM = "com.baquia.gps_parking.ACTION_PARKING_ALARM"
-    const val ACTION_MARK_LEFT = "com.baquia.gps_parking.ACTION_MARK_LEFT"
+    const val ACTION_PARKING_ALARM = "ar.com.hqsolutions.estacionar.ACTION_PARKING_ALARM"
+    const val ACTION_MARK_LEFT = "ar.com.hqsolutions.estacionar.ACTION_MARK_LEFT"
 
     private const val PREFS_NAME = "baquia_parking_alarm_prefs"
     private const val KEY_ACTIVE = "active"

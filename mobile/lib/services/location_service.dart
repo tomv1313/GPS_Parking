@@ -80,9 +80,9 @@ class LocationService {
         _eventChannel =
             eventChannel ?? const EventChannel(locationStreamChannelName);
 
-  static const String methodChannelName = 'com.baquia.gps_parking/native';
+  static const String methodChannelName = 'ar.com.hqsolutions.estacionar/native';
   static const String locationStreamChannelName =
-      'com.baquia.gps_parking/location_stream';
+      'ar.com.hqsolutions.estacionar/location_stream';
 
   final MethodChannel _methodChannel;
   final EventChannel _eventChannel;

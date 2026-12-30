@@ -1,4 +1,4 @@
-package com.baquia.gps_parking
+package ar.com.hqsolutions.estacionar
 
 import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity

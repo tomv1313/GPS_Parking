@@ -1,4 +1,4 @@
-package com.baquia.gps_parking
+package ar.com.hqsolutions.estacionar
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -42,8 +42,8 @@ class ParkingNativeBridge(
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     companion object {
-        const val METHOD_CHANNEL = "com.baquia.gps_parking/native"
-        const val LOCATION_STREAM_CHANNEL = "com.baquia.gps_parking/location_stream"
+        const val METHOD_CHANNEL = "ar.com.hqsolutions.estacionar/native"
+        const val LOCATION_STREAM_CHANNEL = "ar.com.hqsolutions.estacionar/location_stream"
         const val REQ_LOCATION_PERMISSION = 4102
         const val REQ_ENABLE_LOCATION = 4103
         const val REQ_NOTIFICATION_PERMISSION = 4104
