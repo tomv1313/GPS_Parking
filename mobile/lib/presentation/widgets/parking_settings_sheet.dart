@@ -5,6 +5,7 @@ import '../../data/preferences_repository.dart';
 import '../../domain/models/parking_models.dart';
 import '../../services/official_clock_service.dart';
 import '../../services/parking_alarm_service.dart';
+import '../../services/parking_cloud_service.dart';
 
 /// Full-featured Settings screen mirroring Web `SettingsModal.tsx` plus
 /// Android-specific alarm/notification permission controls and legal notices.
@@ -21,6 +22,8 @@ class ParkingSettingsScreen extends StatefulWidget {
     required this.onImportAll,
     required this.onResetDefaults,
     required this.onSyncClock,
+    this.authSession,
+    this.onOpenAccount,
   });
 
   final bool darkMode;
@@ -33,6 +36,8 @@ class ParkingSettingsScreen extends StatefulWidget {
   final ValueChanged<StoredPreferences> onImportAll;
   final Future<void> Function() onResetDefaults;
   final Future<ClockStatus> Function() onSyncClock;
+  final ParkingAuthSession? authSession;
+  final VoidCallback? onOpenAccount;
 
   @override
   State<ParkingSettingsScreen> createState() => _ParkingSettingsScreenState();
@@ -649,9 +654,50 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   Widget _buildOfflineAndLegalTab(ThemeData theme) {
     final skewMin = (_clockStatus.skewMs.abs() / 60000).round();
-    return ListView(
+    final session = widget.authSession;
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      children: [
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+        if (widget.onOpenAccount != null) ...[
+          _SettingsSectionHeader(
+            icon: Icons.cloud_outlined,
+            title: 'Cuenta Google y Nube (opcional)',
+          ),
+          Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: ListTile(
+              leading: Icon(
+                session != null
+                    ? Icons.cloud_done_rounded
+                    : Icons.account_circle_outlined,
+                color: session != null
+                    ? const Color(0xFF10B981)
+                    : theme.colorScheme.primary,
+              ),
+              title: Text(
+                session != null
+                    ? session.bestDisplayName
+                    : 'Uso anónimo (sin cuenta)',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                session != null
+                    ? '${session.email ?? 'Google vinculado'} · Comunidad y sincronización activas'
+                    : 'Iniciá sesión en 1 toque para Comunidad, reportes, votos y sync en nube.',
+                style: theme.textTheme.bodySmall,
+              ),
+              trailing: TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.onOpenAccount?.call();
+                },
+                child: Text(session != null ? 'Gestionar' : 'Ingresar'),
+              ),
+            ),
+          ),
+        ],
         _SettingsSectionHeader(
           icon: Icons.wifi_off_rounded,
           title: 'Conectividad y reloj oficial',
@@ -770,6 +816,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
         ),
       ],
+      ),
     );
   }
 }

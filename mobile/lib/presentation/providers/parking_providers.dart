@@ -6,6 +6,7 @@ import '../../services/local_pmtiles_provider.dart';
 import '../../services/location_service.dart';
 import '../../services/official_clock_service.dart';
 import '../../services/parking_alarm_service.dart';
+import '../../services/parking_cloud_service.dart';
 
 final officialClockServiceProvider = Provider<OfficialClockService>((ref) {
   final service = OfficialClockService();
@@ -34,6 +35,12 @@ final geocodeServiceProvider = Provider<GeocodeService>((ref) {
 
 final parkingAlarmServiceProvider = Provider<ParkingAlarmService>((ref) {
   return ParkingAlarmService();
+});
+
+final parkingCloudServiceProvider = Provider<ParkingCloudService>((ref) {
+  final service = ParkingCloudService();
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final offlineDataLoaderProvider = Provider<OfflineDataLoader>((ref) {

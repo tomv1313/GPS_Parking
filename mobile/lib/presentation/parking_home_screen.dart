@@ -11,8 +11,10 @@ import '../domain/parking_rules.dart';
 import '../services/geocode_service.dart';
 import '../services/location_service.dart';
 import '../services/parking_alarm_service.dart';
+import '../services/parking_cloud_service.dart';
 import 'map/parking_map_style.dart';
 import 'providers/parking_providers.dart';
+import 'widgets/account_cloud_sheet.dart';
 import 'widgets/active_session_banner.dart';
 import 'widgets/layer_chips_bar.dart';
 import 'widgets/park_here_sheet.dart';
@@ -20,6 +22,7 @@ import 'widgets/parking_legend_sheet.dart';
 import 'widgets/parking_map_widget.dart';
 import 'widgets/parking_search_bar.dart';
 import 'widgets/parking_settings_sheet.dart';
+import 'widgets/report_sign_sheet.dart';
 import 'widgets/selection_summary_card.dart';
 import 'widgets/time_control_sheet.dart';
 
@@ -58,6 +61,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     with WidgetsBindingObserver {
   PreferencesRepository? _prefsRepo;
   ParkingSessionRepository? _sessionRepo;
+  ParkingAlarmService? _alarmService;
   ParkingMapHandle? _mapHandle;
   StreamSubscription<GpsFix>? _locationSub;
   Timer? _clockTickTimer;
@@ -68,7 +72,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
 
   MapViewport _initialView = defaultCabaView;
   LngLat _mapCenter = LngLat(defaultCabaView.lng, defaultCabaView.lat);
-  LayerVisibility _layers = const LayerVisibility();
+  LayerVisibility _layers = const LayerVisibility(community: false);
   Map<String, String> _holidays = const {};
   List<BarrioIndexItem> _barrios = const [];
 
@@ -102,7 +106,25 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _locating = false;
   ParkingSession? _activeSession;
 
+  // Phase 4: Cloud Auth (1-tap deep-link), Community Reports & Votes
+  ParkingAuthSession? _authSession;
+  List<SignReport> _reports = const [];
+  bool _loadingReports = false;
+  Map<String, ReportVoteSummary> _votesByReport = const {};
+  bool _reportPickMode = false;
+  bool _accountSheetOpen = false;
+  Future<void> Function()? _pendingAuthAction;
+
   int get _activeStartMs => _isCustomTime ? _customStartMs : _liveNowMs;
+
+  bool get _isActiveSessionSyncedToCloud {
+    final s = _activeSession;
+    final auth = _authSession;
+    if (s == null || auth == null) return false;
+    return s.ownerId == auth.uid &&
+        !s.id.startsWith('local_') &&
+        !s.id.startsWith('local-');
+  }
 
   SelectedFeature? get _selectedFeature {
     if (_tappedFeatures.isEmpty) return null;
@@ -147,6 +169,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final alarmSvc = ref.read(parkingAlarmServiceProvider);
+    _alarmService = alarmSvc;
+    alarmSvc.setNativeAuthCodeHandler(_handleIncomingAuthCode);
     _bootstrap();
     _scheduleNextMinuteTick();
   }
@@ -154,6 +179,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _alarmService?.setNativeAuthCodeHandler(null);
     _clockTickTimer?.cancel();
     _locationSub?.cancel();
     super.dispose();
@@ -168,6 +194,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       }
       _scheduleNextMinuteTick();
       unawaited(_syncDismissedSessionFromNotification());
+      unawaited(_checkPendingNativeAuthCode());
       if (!_offlineMode) {
         unawaited(
           clock.syncOfficialClockIfStale(minIntervalMs: 10 * 60000).then((_) {
@@ -203,10 +230,73 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     final alarmSvc = ref.read(parkingAlarmServiceProvider);
     final dismissedId = await alarmSvc.consumeDismissedSessionId();
     if (!mounted || dismissedId == null || dismissedId.isEmpty) return;
-    if (_activeSession != null && _activeSession!.id == dismissedId) {
+    final current = _activeSession;
+    if (current != null && current.id == dismissedId) {
       await _sessionRepo?.clearActiveSession();
+      if (_authSession != null && !_offlineMode) {
+        unawaited(
+          ref
+              .read(parkingCloudServiceProvider)
+              .deleteParkingSessionFromCloud(current.id)
+              .catchError((_) {}),
+        );
+      }
       if (!mounted) return;
       setState(() => _activeSession = null);
+    }
+  }
+
+  Future<void> _checkPendingNativeAuthCode() async {
+    final code =
+        await ref.read(parkingAlarmServiceProvider).consumePendingAuthCode();
+    if (code != null && code.isNotEmpty) {
+      _handleIncomingAuthCode(code);
+    }
+  }
+
+  void _handleIncomingAuthCode(String code) {
+    unawaited(_exchangeAuthCode(code, fromDeepLink: true));
+  }
+
+  Future<String?> _exchangeAuthCode(
+    String code, {
+    bool fromDeepLink = false,
+  }) async {
+    final cloud = ref.read(parkingCloudServiceProvider);
+    try {
+      final session = await cloud.exchangeLinkCode(code);
+      if (!mounted) return null;
+      setState(() => _authSession = session);
+
+      if (fromDeepLink && _accountSheetOpen && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      _showSnack(
+        'Sesión iniciada como ${session.bestDisplayName}.',
+        duration: const Duration(seconds: 3),
+      );
+
+      if (!_offlineMode) {
+        unawaited(_syncSessionsWithCloud(silent: true));
+      }
+
+      final pending = _pendingAuthAction;
+      _pendingAuthAction = null;
+      if (pending != null) {
+        unawaited(pending());
+      }
+      return null;
+    } on ParkingCloudException catch (err) {
+      if (fromDeepLink && mounted) {
+        _showSnack(err.message);
+      }
+      return err.message;
+    } catch (_) {
+      const msg = 'No se pudo completar el inicio de sesión con Google.';
+      if (fromDeepLink && mounted) {
+        _showSnack(msg);
+      }
+      return msg;
     }
   }
 
@@ -214,6 +304,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     final pmtiles = ref.read(localPmtilesProvider);
     final loader = ref.read(offlineDataLoaderProvider);
     final clock = ref.read(officialClockServiceProvider);
+    final cloud = ref.read(parkingCloudServiceProvider);
 
     try {
       final results = await Future.wait<Object?>([
@@ -225,12 +316,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         ParkingSessionRepository.open()
             .then<ParkingSessionRepository?>((repo) => repo)
             .catchError((_) => null),
+        cloud.loadSession().catchError((_) => null),
+        cloud.readCachedReports().catchError((_) => null),
       ]);
 
       final pmtilesUrl = results[0]! as String;
       final holidayMap = results[1]! as Map<String, String>;
       final prefsRepo = results[2] as PreferencesRepository?;
       final sessionRepo = results[3] as ParkingSessionRepository?;
+      final authSession = results[4] as ParkingAuthSession?;
+      final cachedReports = results[5] as ReportsFetchResult?;
       final stored = prefsRepo?.load() ?? const StoredPreferences();
       final savedSession = sessionRepo?.loadActiveSession();
 
@@ -264,12 +359,20 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _soundAlerts = stored.soundAlerts ?? true;
         _offlineMode = stored.offlineMode ?? false;
         _activeSession = savedSession;
+        _authSession = authSession;
+        _reports = cachedReports?.items ?? const [];
         _liveNowMs = now;
         _customStartMs = now;
       });
 
       if (savedSession != null) {
         unawaited(_syncDismissedSessionFromNotification());
+      }
+
+      unawaited(_checkPendingNativeAuthCode());
+
+      if (authSession != null && !_offlineMode) {
+        unawaited(_syncSessionsWithCloud(silent: true));
       }
 
       unawaited(
@@ -460,6 +563,26 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   }
 
   void _handleToggleLayer(LayerChipKey chip) {
+    final turningCommunityOn = chip == LayerChipKey.community && !_layers.community;
+
+    if (turningCommunityOn && _authSession == null) {
+      if (_reports.isEmpty) {
+        _openAccountSheet(
+          reason:
+              'Iniciá sesión con Google (1 toque) para cargar y consultar los reportes de la Comunidad.',
+          afterLogin: () async {
+            if (!mounted) return;
+            setState(() => _layers = _layers.copyWith(community: true));
+            await _loadCommunityReports(force: false);
+          },
+        );
+        return;
+      }
+      _showSnack(
+        'Mostrando ${_reports.length} reporte${_reports.length == 1 ? '' : 's'} en caché. Iniciá sesión con Google para actualizar o votar.',
+      );
+    }
+
     setState(() {
       var nextLayers = _layers.toggle(chip);
       if (chip == LayerChipKey.onlyMapillaryAlerts &&
@@ -489,6 +612,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         }
       }
     });
+
+    if (turningCommunityOn && _authSession != null && !_offlineMode) {
+      unawaited(_loadCommunityReports(force: false));
+    }
   }
 
   void _handleViewportChanged(MapViewport view) {
@@ -510,6 +637,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _selectedFeatureIndex = 0;
       }
     });
+    if (feat is SelectedReport) {
+      unawaited(_loadVotesForReport(feat.report.id));
+    }
   }
 
   void _handleSelectFeatures(List<SelectedFeature> features) {
@@ -520,6 +650,511 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _selectionCardExpanded = false;
       }
     });
+    if (features.isNotEmpty && features.first is SelectedReport) {
+      unawaited(
+        _loadVotesForReport((features.first as SelectedReport).report.id),
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Phase 4: Account 1-tap, Community Reports, Votes & Cloud Session Sync
+  // ---------------------------------------------------------------------------
+
+  Future<void> _openAccountSheet({
+    String? reason,
+    Future<void> Function()? afterLogin,
+  }) async {
+    _pendingAuthAction = afterLogin;
+    final darkMode = ref.read(darkModeProvider);
+    final cloud = ref.read(parkingCloudServiceProvider);
+    _accountSheetOpen = true;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor:
+            darkMode ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (_) => AccountCloudSheet(
+          session: _authSession,
+          offlineMode: _offlineMode,
+          reasonMessage: reason,
+          onStartGoogleLogin: () async {
+            final url = cloud.buildLoginUrl();
+            await _handleOpenExternalUrl(url, 'inicio de sesión Google');
+          },
+          onSubmitManualCode: (code) =>
+              _exchangeAuthCode(code, fromDeepLink: false),
+          onSyncSessions: () => _syncSessionsWithCloud(silent: false),
+          onRefreshCommunity: () async {
+            setState(() => _layers = _layers.copyWith(community: true));
+            await _loadCommunityReports(force: true);
+          },
+          onSignOut: _handleSignOut,
+        ),
+      );
+    } finally {
+      _accountSheetOpen = false;
+    }
+  }
+
+  Future<void> _handleSignOut() async {
+    await ref.read(parkingCloudServiceProvider).signOut();
+    if (!mounted) return;
+    setState(() {
+      _authSession = null;
+      _votesByReport = const {};
+      _reportPickMode = false;
+      _pendingAuthAction = null;
+      if (_selectedFeature is SelectedReport) {
+        _tappedFeatures = const [];
+        _selectedFeatureIndex = 0;
+        _selectionCardExpanded = false;
+      }
+      _layers = _layers.copyWith(community: false);
+    });
+    _showSnack('Sesión cerrada. El mapa offline y tus alarmas siguen activos.');
+  }
+
+  void _handleAuthExpired(ParkingCloudException err, {Future<void> Function()? retry}) {
+    if (!mounted) return;
+    setState(() => _authSession = null);
+    _openAccountSheet(
+      reason: err.message,
+      afterLogin: retry,
+    );
+  }
+
+  Future<void> _loadCommunityReports({required bool force}) async {
+    if (_loadingReports) return;
+    if (_offlineMode) {
+      if (force) {
+        _showSnack('Desactivá el Modo sin conexión para actualizar Comunidad.');
+      }
+      return;
+    }
+    setState(() => _loadingReports = true);
+    try {
+      final res = await ref
+          .read(parkingCloudServiceProvider)
+          .fetchPublicSignReports(force: force);
+      if (!mounted) return;
+      setState(() => _reports = res.items);
+      if (force || !res.fromCache) {
+        _showSnack(
+          '${res.items.length} reporte${res.items.length == 1 ? '' : 's'} de Comunidad cargado${res.items.length == 1 ? '' : 's'}.',
+        );
+      }
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(
+          err,
+          retry: () => _loadCommunityReports(force: force),
+        );
+      } else {
+        _showSnack(err.message);
+      }
+    } catch (_) {
+      _showSnack('No se pudieron cargar los reportes de Comunidad.');
+    } finally {
+      if (mounted) setState(() => _loadingReports = false);
+    }
+  }
+
+  Future<void> _loadVotesForReport(String reportId, {bool force = false}) async {
+    final auth = _authSession;
+    if (auth == null || _offlineMode) return;
+    final current = _votesByReport[reportId];
+    if (current?.loading == true) return;
+
+    final cloud = ref.read(parkingCloudServiceProvider);
+    if (!force) {
+      final cached = await cloud.getCachedVoteSummary(reportId, auth.uid);
+      if (cached != null) {
+        if (!mounted) return;
+        setState(() {
+          _votesByReport = {..._votesByReport, reportId: cached};
+        });
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _votesByReport = {
+        ..._votesByReport,
+        reportId: ReportVoteSummary(
+          confirm: current?.confirm ?? 0,
+          gone: current?.gone ?? 0,
+          mine: current?.mine,
+          uid: auth.uid,
+          loadedAtMs: current?.loadedAtMs ?? 0,
+          loading: true,
+        ),
+      };
+    });
+
+    try {
+      final summary =
+          await cloud.fetchVotesForReport(reportId, force: force);
+      if (!mounted) return;
+      setState(() {
+        _votesByReport = {..._votesByReport, reportId: summary};
+      });
+    } on ParkingCloudException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        final prev = _votesByReport[reportId];
+        if (prev != null) {
+          _votesByReport = {
+            ..._votesByReport,
+            reportId: prev.copyWith(loading: false),
+          };
+        }
+      });
+      if (err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(err);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        final prev = _votesByReport[reportId];
+        if (prev != null) {
+          _votesByReport = {
+            ..._votesByReport,
+            reportId: prev.copyWith(loading: false),
+          };
+        }
+      });
+    }
+  }
+
+  Future<void> _handleVoteReport(
+    SignReport report,
+    SignReportVoteKind vote,
+  ) async {
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para votar reportes.');
+      return;
+    }
+    if (_authSession == null) {
+      await _openAccountSheet(
+        reason: 'Iniciá sesión con Google para votar este reporte comunitario.',
+        afterLogin: () => _handleVoteReport(report, vote),
+      );
+      return;
+    }
+    if (_authSession!.uid == report.ownerId) {
+      _showSnack('No podés votar tu propio reporte.');
+      return;
+    }
+
+    final prev = _votesByReport[report.id];
+    if (prev?.mine == vote) return;
+
+    try {
+      final updated = await ref
+          .read(parkingCloudServiceProvider)
+          .voteSignReport(
+            report: report,
+            vote: vote,
+            currentSummary: prev,
+          );
+      if (!mounted) return;
+      setState(() {
+        _votesByReport = {..._votesByReport, report.id: updated};
+      });
+      _showSnack(
+        vote == SignReportVoteKind.confirm
+            ? 'Confirmación registrada. ¡Gracias por aportar!'
+            : 'Reporte marcado como desactualizado.',
+      );
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(
+          err,
+          retry: () => _handleVoteReport(report, vote),
+        );
+      } else {
+        _showSnack(err.message);
+      }
+    } catch (_) {
+      _showSnack('No se pudo registrar tu voto. Intentá nuevamente.');
+    }
+  }
+
+  Future<void> _handleDeleteReport(SignReport report) async {
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para borrar tu reporte.');
+      return;
+    }
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Borrar reporte'),
+        content: Text(
+          '¿Querés eliminar tu reporte "${report.category.label}" en ${formatCabaAddress(report.street, report.altura)}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Borrar'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    try {
+      await ref.read(parkingCloudServiceProvider).deleteSignReport(report.id);
+      if (!mounted) return;
+      setState(() {
+        _reports = _reports.where((r) => r.id != report.id).toList(growable: false);
+        _tappedFeatures = const [];
+        _selectedFeatureIndex = 0;
+        _selectionCardExpanded = false;
+      });
+      _showSnack('Tu reporte fue eliminado del mapa.');
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(err);
+      } else {
+        _showSnack(err.message);
+      }
+    } catch (_) {
+      _showSnack('No se pudo eliminar el reporte.');
+    }
+  }
+
+  Future<void> _handleToggleReportPickMode() async {
+    if (_reportPickMode) {
+      setState(() => _reportPickMode = false);
+      return;
+    }
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para reportar un cartel.');
+      return;
+    }
+    if (_authSession == null) {
+      await _openAccountSheet(
+        reason:
+            'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+        afterLogin: () async {
+          if (!mounted) return;
+          setState(() {
+            _reportPickMode = true;
+            _tappedFeatures = const [];
+            _selectedFeatureIndex = 0;
+            _selectionCardExpanded = false;
+          });
+        },
+      );
+      return;
+    }
+
+    setState(() {
+      _reportPickMode = true;
+      _tappedFeatures = const [];
+      _selectedFeatureIndex = 0;
+      _selectionCardExpanded = false;
+    });
+  }
+
+  Future<void> _handlePickReportLocation(
+    LngLat point,
+    VeredaProps? prefill,
+  ) async {
+    if (!mounted) return;
+    setState(() => _reportPickMode = false);
+    if (!isWithinCabaFirestoreBounds(point.lat, point.lng)) {
+      _showSnack('Elegí un punto dentro de la Ciudad de Buenos Aires (CABA).');
+      return;
+    }
+    await _openReportSignSheet(
+      ReportSignDraft(
+        lat: point.lat,
+        lng: point.lng,
+        street: prefill?.calle ?? '',
+        altura: prefill?.alt ?? '',
+        lado: prefill?.lado ?? '',
+        barrio: prefill?.barrio ?? '',
+      ),
+    );
+  }
+
+  Future<void> _openReportSignSheet(ReportSignDraft draft) async {
+    final darkMode = ref.read(darkModeProvider);
+    final cloud = ref.read(parkingCloudServiceProvider);
+
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor:
+          darkMode ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => ReportSignSheet(
+        draft: draft,
+        onSubmit: (submission) async {
+          try {
+            final created = await cloud.createSignReport(
+              lat: submission.lat,
+              lng: submission.lng,
+              street: submission.street,
+              altura: submission.altura,
+              lado: submission.lado,
+              barrio: submission.barrio,
+              category: submission.category,
+              schedule: submission.schedule,
+              note: submission.note,
+            );
+            if (!mounted) return null;
+            setState(() {
+              _reports = [
+                created,
+                ..._reports.where((r) => r.id != created.id),
+              ];
+              _layers = _layers.copyWith(community: true);
+              _tappedFeatures = [
+                SelectedReport(LngLat(created.lng, created.lat), created),
+              ];
+              _selectedFeatureIndex = 0;
+            });
+            _showSnack(
+              'Reporte publicado: ${created.category.label} en ${formatCabaAddress(created.street, created.altura)}.',
+            );
+            return null;
+          } on ParkingCloudException catch (err) {
+            if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+              if (mounted) setState(() => _authSession = null);
+            }
+            return err.message;
+          } catch (_) {
+            return 'Error al publicar el reporte. Revisá tu conexión e intentá nuevamente.';
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _syncSessionsWithCloud({required bool silent}) async {
+    final auth = _authSession;
+    if (auth == null || _offlineMode) return;
+    final cloud = ref.read(parkingCloudServiceProvider);
+    final alarmSvc = ref.read(parkingAlarmServiceProvider);
+
+    try {
+      final remotes = await cloud.fetchUserSessions(force: !silent);
+      if (!mounted) return;
+
+      final decision = mergeLocalAndCloudSession(
+        local: _activeSession,
+        remoteSessions: remotes,
+        uid: auth.uid,
+      );
+
+      switch (decision.action) {
+        case SessionMergeAction.keepLocal:
+          if (!silent) {
+            _showSnack('Tu estacionamiento ya está sincronizado con la nube.');
+          }
+        case SessionMergeAction.uploadLocal:
+          final local = decision.session!;
+          if (!isWithinCabaFirestoreBounds(local.lat, local.lng)) {
+            if (!silent) {
+              _showSnack('Tu ubicación local está fuera de CABA; se mantiene solo local.');
+            }
+            return;
+          }
+          final synced = await cloud.saveParkingSessionToCloud(
+            local,
+            existingRemoteIds: decision.staleRemoteIds,
+          );
+          await _sessionRepo?.saveActiveSession(synced);
+          // Re-anchor native alarm payload with the cloud sessionId so notification "Ya salí" matches.
+          await alarmSvc.scheduleForSession(
+            synced,
+            soundEnabled: _soundAlerts,
+            hapticEnabled: _hapticAlerts,
+            nowMs: _liveNowMs,
+            showOngoing: true,
+          );
+          if (!mounted) return;
+          setState(() => _activeSession = synced);
+          if (!silent) {
+            _showSnack('Sesión local sincronizada con la nube.');
+          }
+        case SessionMergeAction.adoptRemote:
+          final remote = decision.session!;
+          await _sessionRepo?.saveActiveSession(remote);
+          await alarmSvc.scheduleForSession(
+            remote,
+            soundEnabled: _soundAlerts,
+            hapticEnabled: _hapticAlerts,
+            nowMs: _liveNowMs,
+            showOngoing: true,
+          );
+          if (!mounted) return;
+          setState(() => _activeSession = remote);
+          if (!silent) {
+            _showSnack(
+              'Auto recuperado desde la nube: ${formatCabaAddress(remote.street, remote.altura)}.',
+            );
+          }
+        case SessionMergeAction.clearLocal:
+          await alarmSvc.cancelAlarm();
+          await _sessionRepo?.clearActiveSession();
+          if (!mounted) return;
+          setState(() => _activeSession = null);
+          if (!silent) {
+            _showSnack('Sesión sincronizada (finalizada en otro dispositivo).');
+          }
+      }
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_EXPIRED') {
+        if (!silent) {
+          _handleAuthExpired(
+            err,
+            retry: () => _syncSessionsWithCloud(silent: false),
+          );
+        } else if (mounted) {
+          setState(() => _authSession = null);
+        }
+      } else if (!silent) {
+        _showSnack(err.message);
+      }
+    } catch (_) {
+      if (!silent) {
+        _showSnack('No se pudo sincronizar la sesión en la nube.');
+      }
+    }
+  }
+
+  Future<void> _handleSyncActiveSessionToCloud() async {
+    if (_activeSession == null) return;
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para guardar en la nube.');
+      return;
+    }
+    if (_authSession == null) {
+      await _openAccountSheet(
+        reason:
+            'Iniciá sesión con Google (1 toque) para guardar tu estacionamiento en la nube.',
+        afterLogin: () => _syncSessionsWithCloud(silent: false),
+      );
+      return;
+    }
+    await _syncSessionsWithCloud(silent: false);
   }
 
   Future<void> _handleOpenExternalUrl(String url, String label) async {
@@ -608,7 +1243,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     );
 
     if (submission == null || !mounted) return;
-    final session = submission.session;
+    final previousSessionId = _activeSession?.id;
+    var session = submission.session;
     final alarmSvc = ref.read(parkingAlarmServiceProvider);
 
     if (session.reminderEnabled || submission.showOngoingNotification) {
@@ -618,6 +1254,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       }
     }
 
+    // 1. Always persist offline + schedule native AlarmManager immediately (no login-wall).
     await _sessionRepo?.saveActiveSession(session);
     final outcome = await alarmSvc.scheduleForSession(
       session,
@@ -644,23 +1281,65 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       ),
     );
 
+    // 2. If signed in and online, sync to Firestore `parkingSessions` cleanly in the background.
+    var syncedToCloud = false;
+    if (_authSession != null &&
+        !_offlineMode &&
+        isWithinCabaFirestoreBounds(session.lat, session.lng)) {
+      try {
+        final cloud = ref.read(parkingCloudServiceProvider);
+        final synced = await cloud.saveParkingSessionToCloud(
+          session,
+          existingRemoteIds: previousSessionId != null
+              ? <String>[previousSessionId]
+              : const <String>[],
+        );
+        session = synced;
+        syncedToCloud = true;
+        await _sessionRepo?.saveActiveSession(synced);
+        await alarmSvc.scheduleForSession(
+          synced,
+          soundEnabled: _soundAlerts,
+          hapticEnabled: _hapticAlerts,
+          nowMs: _liveNowMs,
+          showOngoing: submission.showOngoingNotification,
+        );
+        if (mounted) {
+          setState(() => _activeSession = synced);
+        }
+      } catch (_) {
+        // Keep local offline session & AlarmManager intact if cloud is unreachable.
+      }
+    }
+
+    if (!mounted) return;
     final addr = formatCabaAddress(session.street, session.altura);
     final label = addr.isNotEmpty ? addr : session.street;
+    final cloudSuffix = syncedToCloud ? ' (sincronizado en nube)' : '';
     if (outcome.scheduled && outcome.triggerAtMs != null) {
       final modeTag = outcome.exact ? 'exacta' : 'aproximada';
       _showSnack(
-        'Auto guardado en $label · Alarma $modeTag a las ${fmtArtHM(outcome.triggerAtMs!)} ART.',
+        'Auto guardado en $label$cloudSuffix · Alarma $modeTag a las ${fmtArtHM(outcome.triggerAtMs!)} ART.',
         duration: const Duration(seconds: 4),
       );
     } else {
-      _showSnack('Auto guardado en $label.');
+      _showSnack('Auto guardado en $label$cloudSuffix.');
     }
   }
 
   Future<void> _handleFinishActiveSession() async {
+    final prev = _activeSession;
     final alarmSvc = ref.read(parkingAlarmServiceProvider);
     await alarmSvc.cancelAlarm();
     await _sessionRepo?.clearActiveSession();
+    if (prev != null && _authSession != null && !_offlineMode) {
+      unawaited(
+        ref
+            .read(parkingCloudServiceProvider)
+            .deleteParkingSessionFromCloud(prev.id)
+            .catchError((_) {}),
+      );
+    }
     if (!mounted) return;
     setState(() => _activeSession = null);
     _showSnack('Sesión finalizada y alarma cancelada.');
@@ -717,6 +1396,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           hasSearchAnchor: _searchAnchor != null,
           clockStatus: clock.status,
           alarmService: alarmSvc,
+          authSession: _authSession,
+          onOpenAccount: () => _openAccountSheet(),
           onApplyPatch: _handleApplyPreferencesPatch,
           onImportAll: _handleApplyPreferencesPatch,
           onResetDefaults: _handleResetPreferences,
@@ -802,6 +1483,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       nearbyCenter: _effectiveNearbyCenter,
       nearbyRadiusMeters: _nearbyEnabled ? _nearbyRadiusMeters : null,
       activeSession: _activeSession,
+      reports: _reports,
+      reportPickMode: _reportPickMode,
+      onPickReportLocation: _handlePickReportLocation,
       onSelectFeature: (_) {},
       onSelectFeatures: _handleSelectFeatures,
       onViewportChanged: _handleViewportChanged,
@@ -855,6 +1539,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       );
     }
 
+    final selectedFeat = _selectedFeature;
+    final selectedReportVotes = selectedFeat is SelectedReport
+        ? _votesByReport[selectedFeat.report.id]
+        : null;
+
     return Scaffold(
       body: Stack(
         children: [
@@ -903,14 +1592,28 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                             ),
                           ),
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 4),
+                        _RoundMapButton(
+                          key: const ValueKey('account-cloud-btn'),
+                          icon: _authSession != null
+                              ? Icons.cloud_done_rounded
+                              : Icons.account_circle_outlined,
+                          tooltip: _authSession != null
+                              ? 'Cuenta Google (${_authSession!.bestDisplayName})'
+                              : 'Cuenta Google y Nube (opcional)',
+                          isDark: darkMode,
+                          highlighted: _authSession != null,
+                          loading: _loadingReports,
+                          onPressed: () => _openAccountSheet(),
+                        ),
+                        const SizedBox(width: 4),
                         _RoundMapButton(
                           icon: Icons.legend_toggle_rounded,
                           tooltip: 'Ver leyenda y opciones',
                           isDark: darkMode,
                           onPressed: () => _openLegendSheet(darkMode, regime),
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 4),
                         _RoundMapButton(
                           icon: Icons.tune_rounded,
                           tooltip: 'Abrir ajustes',
@@ -918,7 +1621,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           highlighted: _nearbyEnabled || _offlineMode,
                           onPressed: () => _openSettingsScreen(darkMode),
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 4),
                         _RoundMapButton(
                           icon: darkMode
                               ? Icons.light_mode_rounded
@@ -962,6 +1665,58 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                     visibleChips: _visibleLayerChips,
                     onToggle: _handleToggleLayer,
                   ),
+                  if (_reportPickMode)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
+                      child: Material(
+                        key: const ValueKey('report-pick-banner'),
+                        elevation: 3,
+                        color: const Color(0xF0E11D48),
+                        shape: const StadiumBorder(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.touch_app_rounded,
+                                size: 15,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'Tocá en el mapa dónde está el cartel o novedad',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: () =>
+                                    setState(() => _reportPickMode = false),
+                                child: Text(
+                                  'Cancelar',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: const Color(0xFFFEF08A),
+                                    fontWeight: FontWeight.w800,
+                                    decoration: TextDecoration.underline,
+                                    decorationColor: const Color(0xFFFEF08A),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   if (_isCustomTime || clockStatus.hasSignificantSkew)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
@@ -1030,7 +1785,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             ),
           ),
 
-          // Bottom area: right-hand controls (Park Here / CABA / GPS),
+          // Bottom area: right-hand controls (Report / Park Here / CABA / GPS),
           // active parked car banner, expandable selection card, and attribution.
           Positioned(
             key: const ValueKey('map-bottom-overlay'),
@@ -1052,6 +1807,19 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           key: const ValueKey('map-right-controls'),
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            _RoundMapButton(
+                              key: const ValueKey('report-sign-btn'),
+                              icon: _reportPickMode
+                                  ? Icons.close_rounded
+                                  : Icons.flag_rounded,
+                              tooltip: _reportPickMode
+                                  ? 'Cancelar reporte'
+                                  : 'Reportar cartel o novedad',
+                              isDark: darkMode,
+                              highlighted: _reportPickMode,
+                              onPressed: _handleToggleReportPickMode,
+                            ),
+                            const SizedBox(height: 8),
                             if (_activeSession == null) ...[
                               _RoundMapButton(
                                 icon: Icons.directions_car_filled_rounded,
@@ -1059,8 +1827,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                                 isDark: darkMode,
                                 highlighted: true,
                                 onPressed: () => _openParkHereFlow(
-                                  vereda: _selectedFeature is SelectedVereda
-                                      ? _selectedFeature! as SelectedVereda
+                                  vereda: selectedFeat is SelectedVereda
+                                      ? selectedFeat
                                       : null,
                                 ),
                               ),
@@ -1095,6 +1863,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                     ActiveSessionBanner(
                       session: _activeSession!,
                       nowMs: _liveNowMs,
+                      isSyncedToCloud: _isActiveSessionSyncedToCloud,
+                      onSyncToCloud: _handleSyncActiveSessionToCloud,
                       onCenterOnCar: () {
                         final s = _activeSession!;
                         _mapHandle?.flyTo(s.lng, s.lat, zoom: 17.0);
@@ -1121,13 +1891,18 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           : null,
                       onFinishSession: _handleFinishActiveSession,
                     ),
-                  if (_selectedFeature != null)
+                  if (selectedFeat != null)
                     SelectionSummaryCard(
-                      feature: _selectedFeature!,
+                      feature: selectedFeat,
                       overlappingFeatures: _tappedFeatures,
                       selectedIndex: _selectedFeatureIndex,
-                      onSelectIndex: (idx) =>
-                          setState(() => _selectedFeatureIndex = idx),
+                      onSelectIndex: (idx) {
+                        setState(() => _selectedFeatureIndex = idx);
+                        final nextFeat = _selectedFeature;
+                        if (nextFeat is SelectedReport) {
+                          unawaited(_loadVotesForReport(nextFeat.report.id));
+                        }
+                      },
                       onExpandedChanged: (expanded) =>
                           setState(() => _selectionCardExpanded = expanded),
                       nowMs: startMs,
@@ -1138,6 +1913,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                       onParkHere: (vereda) => _openParkHereFlow(vereda: vereda),
                       onOpenBlinkay: _handleOpenBlinkay,
                       onOpenExternalUrl: _handleOpenExternalUrl,
+                      currentUserUid: _authSession?.uid,
+                      reportVoteSummary: selectedReportVotes,
+                      onVoteReport: _handleVoteReport,
+                      onDeleteReport: _handleDeleteReport,
                       onClose: () => _handleSelectFeatures(const []),
                     ),
                   Align(
@@ -1283,6 +2062,7 @@ class _BrandTimePill extends StatelessWidget {
 
 class _RoundMapButton extends StatelessWidget {
   const _RoundMapButton({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.isDark,

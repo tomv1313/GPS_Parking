@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/street_links.dart';
 import '../../domain/parking_rules.dart';
+import '../../services/parking_cloud_service.dart';
 import '../map/parking_map_style.dart';
 
 /// Expandable/maximizable floating card shown when a map feature is tapped.
 /// Supports switching between overlapping features at the tapped point,
 /// quick actions ("Estacioné acá", Blinkay, Google Maps, Street View/Mapillary/
-/// KartaView/Satélite/Mapa BA), and expanding up to ~68% of the viewport.
+/// KartaView/Satélite/Mapa BA), community report voting/deletion, and expanding
+/// up to ~68% of the viewport.
 class SelectionSummaryCard extends StatefulWidget {
   const SelectionSummaryCard({
     super.key,
@@ -28,6 +30,10 @@ class SelectionSummaryCard extends StatefulWidget {
     this.onParkHere,
     this.onOpenBlinkay,
     this.onOpenExternalUrl,
+    this.currentUserUid,
+    this.reportVoteSummary,
+    this.onVoteReport,
+    this.onDeleteReport,
   });
 
   final SelectedFeature feature;
@@ -44,6 +50,10 @@ class SelectionSummaryCard extends StatefulWidget {
   final ValueChanged<SelectedVereda>? onParkHere;
   final void Function(String normalizedAddress, String rawLabel)? onOpenBlinkay;
   final void Function(String url, String label)? onOpenExternalUrl;
+  final String? currentUserUid;
+  final ReportVoteSummary? reportVoteSummary;
+  final void Function(SignReport report, SignReportVoteKind vote)? onVoteReport;
+  final void Function(SignReport report)? onDeleteReport;
 
   @override
   State<SelectionSummaryCard> createState() => _SelectionSummaryCardState();
@@ -666,21 +676,183 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           formatCabaAddress(report.street, report.altura),
           formatCabaBarrio(report.barrio),
         ]);
-        return _SimpleCardBody(
-          title: report.category.label,
-          subtitle: repAddr,
-          copyAddressText: repAddr,
-          detail: report.note.isNotEmpty
-              ? report.note
-              : 'Reporte comunitario (${report.authorName}).',
-          accent: const Color(0xFFE11D48),
-          expanded: _expanded,
-          onToggleExpand: _toggleExpanded,
-          onClose: widget.onClose,
-          lngLat: feature.lngLat,
-          extraMeta: [
-            if (report.authorName.isNotEmpty)
-              _MetaLine(label: 'Autor', value: report.authorName),
+        final isOwnReport = widget.currentUserUid != null &&
+            widget.currentUserUid!.isNotEmpty &&
+            widget.currentUserUid == report.ownerId;
+        final votes = widget.reportVoteSummary;
+        final isVotesLoading = votes?.loading == true;
+        final confirmLbl = isVotesLoading ? '…' : '${votes?.confirm ?? 0}';
+        final goneLbl = isVotesLoading ? '…' : '${votes?.gone ?? 0}';
+        final schedLabel = switch (report.schedule) {
+          SignReportSchedule.always24h => '24 horas',
+          SignReportSchedule.weekdays7to21 => 'Hábiles 7–21 h',
+          SignReportSchedule.metered => 'Medido (8–20 / Sáb 8–13)',
+          SignReportSchedule.other => 'Otro horario',
+        };
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _HeaderRow(
+              title: report.category.label,
+              subtitle: repAddr.isNotEmpty ? repAddr : 'Reporte comunitario CABA',
+              copyAddressText: repAddr,
+              accent: const Color(0xFFE11D48),
+              expanded: _expanded,
+              onToggleExpand: _toggleExpanded,
+              onClose: widget.onClose,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Reporte comunitario · por ${report.authorName.isNotEmpty ? report.authorName : 'Conductor'} · Horario: $schedLabel',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: const Color(0xFFE11D48),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (report.note.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(report.note, style: theme.textTheme.bodySmall),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (isOwnReport) ...[
+                  Container(
+                    key: const ValueKey('report-own-badge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer.withValues(
+                        alpha: 0.65,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'Tu reporte · 👍 $confirmLbl · 👎 $goneLbl',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (widget.onDeleteReport != null)
+                    OutlinedButton.icon(
+                      key: const ValueKey('report-delete-btn'),
+                      onPressed: () => widget.onDeleteReport!(report),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: theme.colorScheme.error,
+                        side: BorderSide(
+                          color: theme.colorScheme.error.withValues(alpha: 0.6),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                      label: const Text('Borrar'),
+                    ),
+                ] else ...[
+                  if (votes?.mine == SignReportVoteKind.confirm)
+                    FilledButton.icon(
+                      key: const ValueKey('report-vote-confirm-btn'),
+                      onPressed: isVotesLoading || widget.onVoteReport == null
+                          ? null
+                          : () => widget.onVoteReport!(
+                                report,
+                                SignReportVoteKind.confirm,
+                              ),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.thumb_up_rounded, size: 14),
+                      label: Text('Sigue ahí ($confirmLbl)'),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      key: const ValueKey('report-vote-confirm-btn'),
+                      onPressed: isVotesLoading || widget.onVoteReport == null
+                          ? null
+                          : () => widget.onVoteReport!(
+                                report,
+                                SignReportVoteKind.confirm,
+                              ),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.thumb_up_outlined, size: 14),
+                      label: Text('Sigue ahí ($confirmLbl)'),
+                    ),
+                  if (votes?.mine == SignReportVoteKind.gone)
+                    FilledButton.icon(
+                      key: const ValueKey('report-vote-gone-btn'),
+                      onPressed: isVotesLoading || widget.onVoteReport == null
+                          ? null
+                          : () => widget.onVoteReport!(
+                                report,
+                                SignReportVoteKind.gone,
+                              ),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: theme.colorScheme.error,
+                        foregroundColor: theme.colorScheme.onError,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.thumb_down_rounded, size: 14),
+                      label: Text('Ya no está ($goneLbl)'),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      key: const ValueKey('report-vote-gone-btn'),
+                      onPressed: isVotesLoading || widget.onVoteReport == null
+                          ? null
+                          : () => widget.onVoteReport!(
+                                report,
+                                SignReportVoteKind.gone,
+                              ),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: theme.colorScheme.error,
+                        side: BorderSide(
+                          color: theme.colorScheme.error.withValues(alpha: 0.5),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.thumb_down_outlined, size: 14),
+                      label: Text('Ya no está ($goneLbl)'),
+                    ),
+                ],
+              ],
+            ),
+            if (_expanded) ...[
+              const SizedBox(height: 8),
+              _MetaLine(
+                label: 'Autor',
+                value: report.authorName.isNotEmpty
+                    ? report.authorName
+                    : 'Conductor',
+              ),
+              _MetaLine(label: 'Horario', value: schedLabel),
+              if (report.lado.isNotEmpty)
+                _MetaLine(
+                  label: 'Mano / Vereda',
+                  value: report.lado == 'I' ? 'Izquierda' : 'Derecha',
+                ),
+              if (report.createdAtMs > 0)
+                _MetaLine(
+                  label: 'Publicado',
+                  value: fmtArtShort(
+                    report.createdAtMs,
+                    referenceMs: widget.referenceMs ?? widget.nowMs,
+                  ),
+                ),
+            ],
+            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 

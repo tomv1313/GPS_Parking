@@ -145,6 +145,30 @@ export function subscribeAuth(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
 }
 
+export async function requestMobileLinkCode(): Promise<{ code: string; expiresAtMs: number }> {
+  const u = auth.currentUser;
+  if (!u) throw new Error('AUTH_REQUIRED');
+  const idToken = await u.getIdToken();
+  const refreshToken = typeof u.refreshToken === 'string' ? u.refreshToken : '';
+  const res = await fetch('/api/auth/mobile-code', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ refreshToken }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    expiresAtMs?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.code) {
+    throw new Error(data.error || 'No se pudo generar el código de vinculación.');
+  }
+  return { code: data.code, expiresAtMs: Number(data.expiresAtMs || 0) };
+}
+
 function tsToMs(val: unknown): number {
   if (val && typeof val === 'object' && 'toMillis' in val) {
     return (val as Timestamp).toMillis();

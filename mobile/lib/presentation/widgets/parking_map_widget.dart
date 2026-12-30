@@ -39,6 +39,8 @@ class ParkingMapWidget extends StatefulWidget {
     this.nearbyRadiusMeters,
     this.activeSession,
     this.reports = const [],
+    this.reportPickMode = false,
+    this.onPickReportLocation,
     this.colorblindFriendly = false,
     this.highlightSelectedElement = true,
     this.reducedMotion = false,
@@ -59,6 +61,9 @@ class ParkingMapWidget extends StatefulWidget {
   final int? nearbyRadiusMeters;
   final ParkingSession? activeSession;
   final List<SignReport> reports;
+  final bool reportPickMode;
+  final void Function(LngLat point, VeredaProps? prefillVereda)?
+      onPickReportLocation;
   final bool colorblindFriendly;
   final bool highlightSelectedElement;
   final bool reducedMotion;
@@ -358,6 +363,39 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
     final style = _style;
     if (controller == null || style == null || !_styleReady) return;
 
+    final tapLngLat = LngLat(event.point.lon, event.point.lat);
+
+    if (widget.reportPickMode && widget.onPickReportLocation != null) {
+      VeredaProps? prefill;
+      final veredaLayers = [
+        for (final lid in const ['veredas-solid', 'veredas-dashed'])
+          if (style.layers[lid] != null && style.layers[lid]!.visible) lid,
+      ];
+      if (veredaLayers.isNotEmpty) {
+        final pickRect = Rect.fromCenter(
+          center: event.screenPoint,
+          width: 24,
+          height: 24,
+        );
+        final vHits = await controller.queryRenderedFeatures(
+          QueryGeometry.rect(pickRect),
+          layerIds: veredaLayers,
+        );
+        if (!mounted) return;
+        for (final hit in vHits) {
+          final props = hit.properties;
+          if (props.isNotEmpty) {
+            prefill = VeredaProps.fromMap(
+              props.map((k, v) => MapEntry(k, v)),
+            );
+            break;
+          }
+        }
+      }
+      widget.onPickReportLocation!(tapLngLat, prefill);
+      return;
+    }
+
     final availableInteractive = [
       for (final lid in interactiveLayerIds)
         if (style.layers[lid] != null && style.layers[lid]!.visible) lid,
@@ -405,7 +443,6 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       return;
     }
 
-    final tapLngLat = LngLat(event.point.lon, event.point.lat);
     final hasVeredaHit = hits.any(
       (h) => h.layerId == 'veredas-solid' || h.layerId == 'veredas-dashed',
     );

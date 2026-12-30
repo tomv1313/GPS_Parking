@@ -14,6 +14,13 @@ class MainActivity : FlutterActivity() {
             activity = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger,
         )
+        nativeBridge?.handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        nativeBridge?.handleIncomingIntent(intent)
     }
 
     override fun onRequestPermissionsResult(

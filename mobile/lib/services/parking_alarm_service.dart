@@ -274,6 +274,35 @@ class ParkingAlarmService {
     }
   }
 
+  Future<String?> consumePendingAuthCode() async {
+    try {
+      final raw = await _methodChannel
+          .invokeMethod<String>('consumePendingAuthCode');
+      final trimmed = raw?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  void setNativeAuthCodeHandler(void Function(String code)? onAuthCode) {
+    if (onAuthCode == null) {
+      _methodChannel.setMethodCallHandler(null);
+      return;
+    }
+    _methodChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onNativeAuthCode' && call.arguments is String) {
+        final code = (call.arguments as String).trim();
+        if (code.isNotEmpty) {
+          onAuthCode(code);
+        }
+      }
+      return null;
+    });
+  }
+
   Future<bool> openExternalUrl(String url) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return false;

@@ -14,6 +14,8 @@ class ActiveSessionBanner extends StatelessWidget {
     required this.onNavigateWalking,
     required this.onFinishSession,
     this.onOpenBlinkay,
+    this.isSyncedToCloud = false,
+    this.onSyncToCloud,
   });
 
   final ParkingSession session;
@@ -22,6 +24,8 @@ class ActiveSessionBanner extends StatelessWidget {
   final VoidCallback onNavigateWalking;
   final VoidCallback onFinishSession;
   final VoidCallback? onOpenBlinkay;
+  final bool isSyncedToCloud;
+  final VoidCallback? onSyncToCloud;
 
   @override
   Widget build(BuildContext context) {
@@ -88,13 +92,29 @@ class ActiveSessionBanner extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Auto estacionado · $titleAddr',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Auto estacionado · $titleAddr',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            isSyncedToCloud
+                                ? Icons.cloud_done_rounded
+                                : Icons.phone_android_rounded,
+                            size: 14,
+                            color: isSyncedToCloud
+                                ? const Color(0xFF10B981)
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ],
                       ),
                       Text(
                         timingSummary,
@@ -151,6 +171,17 @@ class ActiveSessionBanner extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.payments_outlined, size: 15),
                     label: const Text('Blinkay'),
+                  ),
+                if (!isSyncedToCloud && onSyncToCloud != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('sync-session-cloud-btn'),
+                    onPressed: onSyncToCloud,
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: const Icon(Icons.cloud_upload_outlined, size: 15),
+                    label: const Text('Guardar en nube'),
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('finish-session-btn'),

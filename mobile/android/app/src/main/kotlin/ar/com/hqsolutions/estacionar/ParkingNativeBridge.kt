@@ -62,6 +62,7 @@ class ParkingNativeBridge(
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingEnableLocationResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingAuthCode: String? = null
     private var locationEventSink: EventChannel.EventSink? = null
     private var streamListener: LocationListener? = null
     private var activeSingleFixSignal: CancellationSignal? = null
@@ -71,6 +72,21 @@ class ParkingNativeBridge(
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
         ParkingAlarmScheduler.ensureNotificationChannels(activity)
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "baquiaparking" && uri.host == "auth") {
+            val code = uri.getQueryParameter("code")?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            pendingAuthCode = code
+            // Clear intent data so activity recreation does not re-dispatch a consumed link code.
+            intent.data = null
+            mainHandler.post {
+                runCatching {
+                    methodChannel.invokeMethod("onNativeAuthCode", code)
+                }
+            }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -93,6 +109,11 @@ class ParkingNativeBridge(
             }
             "consumeDismissedSessionId" -> {
                 result.success(ParkingAlarmScheduler.consumeDismissedSessionId(activity))
+            }
+            "consumePendingAuthCode" -> {
+                val code = pendingAuthCode
+                pendingAuthCode = null
+                result.success(code)
             }
             "openExternalUrl" -> handleOpenExternalUrl(call, result)
             "openBlinkay" -> handleOpenBlinkay(call, result)

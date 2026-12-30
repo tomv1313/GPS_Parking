@@ -431,6 +431,13 @@ export function App() {
   const userRef = useRef<User | null>(null);
   userRef.current = user;
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
+  const [mobileLoginOpen, setMobileLoginOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('mobileLogin') === '1';
+  });
+  const [mobileLinkCode, setMobileLinkCode] = useState<string | null>(null);
+  const [mobileLinkBusy, setMobileLinkBusy] = useState<boolean>(false);
+  const mobileAutoRedirectedRef = useRef<boolean>(false);
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
   const [reports, setReports] = useState<SignReport[]>([]);
   const [loadingReports, setLoadingReports] = useState<boolean>(false);
@@ -664,6 +671,12 @@ export function App() {
     let timeoutId: number | null = null;
 
     const rehydrate = () => {
+      if (mobileLoginOpen) {
+        loadFirebaseClient().then((fb) => {
+          if (active) attachFirebaseAuth(fb);
+        });
+        return;
+      }
       hasPriorFirebaseSession().then((hasPrior) => {
         if (!active || !hasPrior) return;
         loadFirebaseClient().then((fb) => {
@@ -673,7 +686,9 @@ export function App() {
     };
 
     const win = typeof window !== 'undefined' ? window : undefined;
-    if (win && typeof win.requestIdleCallback === 'function') {
+    if (mobileLoginOpen) {
+      rehydrate();
+    } else if (win && typeof win.requestIdleCallback === 'function') {
       idleId = win.requestIdleCallback(rehydrate, { timeout: 1200 });
     } else if (win) {
       timeoutId = globalThis.setTimeout(rehydrate, 150) as unknown as number;
@@ -690,7 +705,36 @@ export function App() {
       unsubAuthRef.current = null;
       authAttachedRef.current = false;
     };
-  }, [attachFirebaseAuth]);
+  }, [attachFirebaseAuth, mobileLoginOpen]);
+
+  useEffect(() => {
+    if (
+      !mobileLoginOpen ||
+      !user ||
+      user.isAnonymous ||
+      mobileLinkCode ||
+      mobileLinkBusy ||
+      mobileAutoRedirectedRef.current
+    ) {
+      return;
+    }
+    mobileAutoRedirectedRef.current = true;
+    setMobileLinkBusy(true);
+    void ensureFirebaseReady()
+      .then((fb) => fb.requestMobileLinkCode())
+      .then((res) => {
+        setMobileLinkCode(res.code);
+        if (typeof window !== 'undefined') {
+          window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+        }
+      })
+      .catch(() => {
+        mobileAutoRedirectedRef.current = false;
+      })
+      .finally(() => {
+        setMobileLinkBusy(false);
+      });
+  }, [ensureFirebaseReady, mobileLinkBusy, mobileLinkCode, mobileLoginOpen, user]);
 
   const loadCommunityReports = useCallback(
     async (force = false) => {
@@ -3696,6 +3740,149 @@ export function App() {
             onSubmit={handleCreateReport}
           />
         </Suspense>
+      )}
+
+      {/* ?mobileLogin=1 Quick Bridge Modal to link Google Account into Baquía Estacionar Android */}
+      {mobileLoginOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vincular cuenta Google con Baquía Estacionar Android"
+        >
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div>
+                <strong style={{ fontSize: 15 }}>Vincular cuenta Google</strong>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  Baquía Estacionar Android · retorno automático 1-tap
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn chip"
+                onClick={() => setMobileLoginOpen(false)}
+                aria-label="Cerrar"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {!user || user.isAnonymous ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
+                  Iniciá sesión con tu cuenta de Google acá y volverás automáticamente a Baquía Estacionar en Android sin copiar ningún código.
+                </p>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={mobileLinkBusy}
+                  onClick={async () => {
+                    const authCtx = await ensureSignedIn();
+                    if (!authCtx) return;
+                    mobileAutoRedirectedRef.current = true;
+                    setMobileLinkBusy(true);
+                    try {
+                      const res = await authCtx.fb.requestMobileLinkCode();
+                      setMobileLinkCode(res.code);
+                      if (typeof window !== 'undefined') {
+                        window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+                      }
+                    } catch (err) {
+                      mobileAutoRedirectedRef.current = false;
+                      pushToast(
+                        'No se pudo vincular',
+                        err instanceof Error ? err.message : 'Intentá nuevamente.',
+                        'danger',
+                      );
+                    } finally {
+                      setMobileLinkBusy(false);
+                    }
+                  }}
+                >
+                  <LogIn size={14} /> Iniciar sesión con Google y volver a la app
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+                  Sesión iniciada como <strong>{user.displayName || user.email}</strong>.
+                </div>
+                {mobileLinkCode ? (
+                  <>
+                    <a
+                      href={`baquiaparking://auth?code=${encodeURIComponent(mobileLinkCode)}`}
+                      className="btn primary"
+                      style={{ textAlign: 'center', textDecoration: 'none', justifyContent: 'center' }}
+                    >
+                      Volver automáticamente a Baquía Estacionar
+                    </a>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface-2, rgba(148,163,184,0.1))',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 10, color: 'var(--muted)' }}>Código de respaldo (5 min)</div>
+                        <code style={{ fontSize: 16, fontWeight: 800, letterSpacing: '0.16em' }}>
+                          {mobileLinkCode}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn chip"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(mobileLinkCode);
+                          pushToast(
+                            'Código copiado',
+                            'Pegalo en Baquía Estacionar Android si no volvió automáticamente.',
+                            'ok',
+                          );
+                        }}
+                      >
+                        <Copy size={12} /> Copiar
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={mobileLinkBusy}
+                    onClick={async () => {
+                      setMobileLinkBusy(true);
+                      try {
+                        const fb = await ensureFirebaseReady();
+                        const res = await fb.requestMobileLinkCode();
+                        setMobileLinkCode(res.code);
+                        if (typeof window !== 'undefined') {
+                          window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+                        }
+                      } catch (err) {
+                        pushToast(
+                          'No se pudo generar el código',
+                          err instanceof Error ? err.message : 'Intentá nuevamente.',
+                          'danger',
+                        );
+                      } finally {
+                        setMobileLinkBusy(false);
+                      }
+                    }}
+                  >
+                    {mobileLinkBusy ? 'Conectando con la app…' : 'Continuar en Baquía Estacionar'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Local Settings & Guide Modal (lazy-loaded on demand) */}
