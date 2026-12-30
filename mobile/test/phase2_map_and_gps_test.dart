@@ -359,6 +359,64 @@ void main() {
       expect((light['layers'] as List).length, 1);
       expect((dark['layers'] as List).length, 1);
     });
+
+    test('stacks riesgo-hidrico critico above cuenca and uses 5-level theme-aware arbolado ramp', () {
+      final lightSpecs = buildParkingLayerJsonSpecs(darkMode: false);
+      final darkSpecs = buildParkingLayerJsonSpecs(darkMode: true);
+      final lightIds = lightSpecs.map((s) => s['id'] as String).toList();
+
+      final cuencaIdx = lightIds.indexOf('riesgo-hidrico-cuenca-fill');
+      final monIdx = lightIds.indexOf('riesgo-hidrico-monitoreo-fill');
+      final critIdx = lightIds.indexOf('riesgo-hidrico-critico-fill');
+      expect(cuencaIdx, greaterThanOrEqualTo(0));
+      expect(monIdx, greaterThan(cuencaIdx));
+      expect(critIdx, greaterThan(monIdx));
+
+      // Overlapping cuenca + monitoreo + critico hits must resolve critico first
+      final tap = const LngLat(-58.43, -34.58);
+      final ordered = resolveAllSelectedFeatures(
+        tapLngLat: tap,
+        hits: const [
+          RenderedFeature(
+            id: 1,
+            layerId: 'riesgo-hidrico-cuenca-fill',
+            properties: {'id': 'rh_1', 'kind': 'cuenca_hidrica', 'nombre': 'Cuenca'},
+          ),
+          RenderedFeature(
+            id: 2,
+            layerId: 'riesgo-hidrico-monitoreo-fill',
+            properties: {'id': 'an_2', 'kind': 'sector_monitoreo', 'nombre': 'Monitoreo'},
+          ),
+          RenderedFeature(
+            id: 3,
+            layerId: 'riesgo-hidrico-critico-fill',
+            properties: {'id': 'an_3', 'kind': 'sector_critico', 'nombre': 'Crítico'},
+          ),
+        ],
+      );
+      expect(ordered.length, 3);
+      expect((ordered[0] as SelectedRiesgoHidrico).props.kind, 'sector_critico');
+      expect((ordered[1] as SelectedRiesgoHidrico).props.kind, 'sector_monitoreo');
+      expect((ordered[2] as SelectedRiesgoHidrico).props.kind, 'cuenca_hidrica');
+
+      // Polygon exact-point hit-test set includes all stacked fill layers & arbolado
+      expect(polygonInteractiveLayerIds, containsAll([
+        'riesgo-hidrico-critico-fill',
+        'riesgo-hidrico-monitoreo-fill',
+        'riesgo-hidrico-cuenca-fill',
+        'arbolado-riesgo-fill',
+        'estadios-acarreo-fill',
+      ]));
+
+      // Arbolado fill uses 5 levels (niv 5, 4, 3, 2, default=1) and adapts to dark mode
+      final lightArb = lightSpecs.firstWhere((s) => s['id'] == 'arbolado-riesgo-fill');
+      final darkArb = darkSpecs.firstWhere((s) => s['id'] == 'arbolado-riesgo-fill');
+      final lightColorExpr = (lightArb['paint'] as Map)['fill-color'] as List;
+      final darkColorExpr = (darkArb['paint'] as Map)['fill-color'] as List;
+      expect(lightColorExpr, containsAll([5, 4, 3, 2]));
+      expect(darkColorExpr, containsAll([5, 4, 3, 2]));
+      expect(darkColorExpr, isNot(equals(lightColorExpr)));
+    });
   });
 
   group('LocationService native MethodChannel bridge', () {

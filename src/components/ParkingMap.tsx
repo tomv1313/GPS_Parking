@@ -112,11 +112,23 @@ const INTERACTIVE_LAYERS = [
   'veredas-dashed',
   'vias-restringidas-line',
   'estadios-acarreo-fill',
-  'riesgo-hidrico-fill',
+  'riesgo-hidrico-critico-fill',
+  'riesgo-hidrico-monitoreo-fill',
+  'riesgo-hidrico-cuenca-fill',
   'delito-automotor-fill',
   'arbolado-riesgo-fill',
   'zonas-restringidas-fill',
 ];
+
+const POLYGON_INTERACTIVE_LAYERS = new Set<string>([
+  'estadios-acarreo-fill',
+  'riesgo-hidrico-critico-fill',
+  'riesgo-hidrico-monitoreo-fill',
+  'riesgo-hidrico-cuenca-fill',
+  'delito-automotor-fill',
+  'arbolado-riesgo-fill',
+  'zonas-restringidas-fill',
+]);
 
 const CONTEXT_CHECK_LAYERS = [
   'entornos-circle',
@@ -692,8 +704,12 @@ export const ParkingMap = memo(function ParkingMap({
       // 9 new CABA context layers
       ['delito-automotor-fill', ly.delitoAutomotor],
       ['delito-automotor-line', ly.delitoAutomotor],
-      ['riesgo-hidrico-fill', ly.riesgoHidrico],
-      ['riesgo-hidrico-line', ly.riesgoHidrico],
+      ['riesgo-hidrico-cuenca-fill', ly.riesgoHidrico],
+      ['riesgo-hidrico-cuenca-line', ly.riesgoHidrico],
+      ['riesgo-hidrico-monitoreo-fill', ly.riesgoHidrico],
+      ['riesgo-hidrico-monitoreo-line', ly.riesgoHidrico],
+      ['riesgo-hidrico-critico-fill', ly.riesgoHidrico],
+      ['riesgo-hidrico-critico-line', ly.riesgoHidrico],
       ['cortes-obras-line', ly.cortesTransito],
       ['cortes-live-line', ly.cortesTransito],
       ['cortes-live-circle', ly.cortesTransito],
@@ -959,43 +975,91 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 0b. Zonas de Riesgo Hídrico y Anegamiento (GCBA Plano 7.2.8.3.1 + Sectores críticos)
+    // 0b. Zonas de Riesgo Hídrico y Anegamiento apiladas por prioridad:
+    //     cuenca general abajo -> sector a monitorear -> sector crítico ARRIBA (siempre seleccionable)
     map.addLayer({
-      id: 'riesgo-hidrico-fill',
+      id: 'riesgo-hidrico-cuenca-fill',
       type: 'fill',
       source: 'caba_parking',
       'source-layer': 'riesgo_hidrico',
       minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'cuenca_hidrica'],
       paint: {
-        'fill-color': [
-          'match',
-          ['get', 'kind'],
-          'sector_critico', 'rgba(2, 132, 199, 0.42)',
-          'sector_monitoreo', 'rgba(56, 189, 248, 0.28)',
-          'rgba(14, 165, 233, 0.24)',
-        ],
+        'fill-color': propsRef.current.darkMode
+          ? 'rgba(14, 165, 233, 0.22)'
+          : 'rgba(14, 165, 233, 0.18)',
       },
     });
     map.addLayer({
-      id: 'riesgo-hidrico-line',
+      id: 'riesgo-hidrico-cuenca-line',
       type: 'line',
       source: 'caba_parking',
       'source-layer': 'riesgo_hidrico',
       minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'cuenca_hidrica'],
       paint: {
-        'line-color': [
-          'match',
-          ['get', 'kind'],
-          'sector_critico', '#0369a1',
-          '#0284c7',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 2.4],
+        'line-color': '#0284c7',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 15, 2.0],
         'line-dasharray': [3, 2],
-        'line-opacity': 0.88,
+        'line-opacity': 0.82,
+      },
+    });
+    map.addLayer({
+      id: 'riesgo-hidrico-monitoreo-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'sector_monitoreo'],
+      paint: {
+        'fill-color': propsRef.current.darkMode
+          ? 'rgba(56, 189, 248, 0.36)'
+          : 'rgba(56, 189, 248, 0.30)',
+      },
+    });
+    map.addLayer({
+      id: 'riesgo-hidrico-monitoreo-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'sector_monitoreo'],
+      paint: {
+        'line-color': '#38bdf8',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.3, 15, 2.2],
+        'line-dasharray': [2.5, 1.5],
+        'line-opacity': 0.9,
+      },
+    });
+    map.addLayer({
+      id: 'riesgo-hidrico-critico-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'sector_critico'],
+      paint: {
+        'fill-color': propsRef.current.darkMode
+          ? 'rgba(37, 99, 235, 0.56)'
+          : 'rgba(2, 132, 199, 0.48)',
+      },
+    });
+    map.addLayer({
+      id: 'riesgo-hidrico-critico-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'sector_critico'],
+      paint: {
+        'line-color': propsRef.current.darkMode ? '#60a5fa' : '#0369a1',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 15, 2.6],
+        'line-opacity': 0.95,
       },
     });
 
-    // 0c. Arbolado público lineal de gran porte (celdas hexagonales 140m)
+    // 0c. Arbolado público lineal de gran porte (5 rangos calibrados por quintiles, paleta adaptada claro/oscuro)
+    const isDark = propsRef.current.darkMode;
     map.addLayer({
       id: 'arbolado-riesgo-fill',
       type: 'fill',
@@ -1003,13 +1067,25 @@ export const ParkingMap = memo(function ParkingMap({
       'source-layer': 'arbolado_riesgo',
       minzoom: 12,
       paint: {
-        'fill-color': [
-          'match',
-          ['get', 'niv'],
-          3, 'rgba(21, 128, 61, 0.44)',
-          2, 'rgba(22, 163, 74, 0.30)',
-          'rgba(74, 222, 128, 0.20)',
-        ],
+        'fill-color': isDark
+          ? [
+              'match',
+              ['get', 'niv'],
+              5, 'rgba(217, 249, 157, 0.76)',
+              4, 'rgba(163, 230, 53, 0.60)',
+              3, 'rgba(74, 222, 128, 0.46)',
+              2, 'rgba(22, 163, 74, 0.34)',
+              'rgba(20, 83, 45, 0.24)',
+            ]
+          : [
+              'match',
+              ['get', 'niv'],
+              5, 'rgba(20, 83, 45, 0.70)',
+              4, 'rgba(21, 128, 61, 0.56)',
+              3, 'rgba(34, 197, 94, 0.44)',
+              2, 'rgba(134, 239, 172, 0.38)',
+              'rgba(187, 247, 208, 0.30)',
+            ],
       },
     });
     map.addLayer({
@@ -1019,8 +1095,8 @@ export const ParkingMap = memo(function ParkingMap({
       'source-layer': 'arbolado_riesgo',
       minzoom: 13.5,
       paint: {
-        'line-color': 'rgba(21, 128, 61, 0.45)',
-        'line-width': 0.9,
+        'line-color': isDark ? 'rgba(134, 239, 172, 0.32)' : 'rgba(21, 128, 61, 0.38)',
+        'line-width': 0.85,
       },
     });
 
@@ -2014,11 +2090,21 @@ export const ParkingMap = memo(function ParkingMap({
         propsRef.current;
 
       const availableLayers = INTERACTIVE_LAYERS.filter((l) => map.getLayer(l));
+      const pointLineLayers = availableLayers.filter((l) => !POLYGON_INTERACTIVE_LAYERS.has(l));
+      const polygonLayers = availableLayers.filter((l) => POLYGON_INTERACTIVE_LAYERS.has(l));
       const box: [maplibregl.PointLike, maplibregl.PointLike] = [
         [e.point.x - 8, e.point.y - 8],
         [e.point.x + 8, e.point.y + 8],
       ];
-      const hits = map.queryRenderedFeatures(box, { layers: availableLayers });
+      const ptLineHits = pointLineLayers.length
+        ? map.queryRenderedFeatures(box, { layers: pointLineLayers })
+        : [];
+      const polyHits = polygonLayers.length
+        ? map.queryRenderedFeatures(e.point, { layers: polygonLayers })
+        : [];
+      const hits = [...ptLineHits, ...polyHits].sort(
+        (a, b) => INTERACTIVE_LAYERS.indexOf(a.layer.id) - INTERACTIVE_LAYERS.indexOf(b.layer.id),
+      );
 
       if (picking) {
         const verHit = hits.find((h) => h.layer.id === 'veredas-solid' || h.layer.id === 'veredas-dashed');
@@ -2174,7 +2260,11 @@ export const ParkingMap = memo(function ParkingMap({
         selCb({ type: 'zona_restringida', props: top.properties as unknown as ZonaRestringidaProps, lngLat, geometry: geom });
       } else if (lid === 'delito-automotor-fill') {
         selCb({ type: 'delito_automotor', props: top.properties as unknown as DelitoAutomotorProps, lngLat, geometry: geom });
-      } else if (lid === 'riesgo-hidrico-fill') {
+      } else if (
+        lid === 'riesgo-hidrico-critico-fill' ||
+        lid === 'riesgo-hidrico-monitoreo-fill' ||
+        lid === 'riesgo-hidrico-cuenca-fill'
+      ) {
         selCb({ type: 'riesgo_hidrico', props: top.properties as unknown as RiesgoHidricoProps, lngLat, geometry: geom });
       } else if (lid === 'cortes-obras-line' || lid === 'cortes-live-line' || lid === 'cortes-live-circle') {
         selCb({

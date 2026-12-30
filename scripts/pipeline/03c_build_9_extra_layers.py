@@ -25,15 +25,29 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pyproj import Transformer
 from shapely import wkt as shapely_wkt
-from shapely.geometry import Point, Polygon, mapping, shape
-from shapely.ops import transform as shapely_transform
+from shapely.geometry import LineString, Point, Polygon, mapping, shape
+from shapely.ops import transform as shapely_transform, unary_union
+from shapely.prepared import prep
 
 RAW_DIR = os.environ.get("BAQUIA_EXTRA_RAW_DIR", "/tmp/baquia_new_layers/raw")
 OUT_DIR = os.environ.get("BAQUIA_EXTRA_OUT_DIR", "/tmp/baquia_new_layers/out")
 os.makedirs(OUT_DIR, exist_ok=True)
 
-# CABA bounding box sanity filter
+# CABA bounding box quick pre-filter
 MIN_LON, MIN_LAT, MAX_LON, MAX_LAT = -58.54, -34.71, -58.32, -34.52
+
+# Official CABA boundary polygon (loaded from comunas_caba.geojson when available)
+_CABA_POLY = None
+_CABA_POLY_PREP = None
+_comunas_path = os.path.join(RAW_DIR, "comunas_caba.geojson")
+if os.path.exists(_comunas_path):
+    with open(_comunas_path, encoding="utf-8") as _cf:
+        _cj = json.load(_cf)
+    _polys = [shape(ft["geometry"]) for ft in _cj.get("features", []) if ft.get("geometry")]
+    if _polys:
+        _CABA_POLY = unary_union(_polys).buffer(0.00015)  # ~15m margin for border curbs
+        _CABA_POLY_PREP = prep(_CABA_POLY)
+        print(f"Loaded exact CABA boundary polygon from {_comunas_path} ({len(_polys)} comunas)")
 
 # Exact GKBA (Gauss-Krüger Buenos Aires) -> WGS84 (0.00m error verified against GCBA dual-coord datasets)
 GKBA_PROJ = (
@@ -46,7 +60,21 @@ T_9498_TO_WGS = Transformer.from_crs("EPSG:9498", "EPSG:4326", always_xy=True)
 
 
 def in_caba(lon: float, lat: float) -> bool:
-    return MIN_LON <= lon <= MAX_LON and MIN_LAT <= lat <= MAX_LAT
+    if not (MIN_LON <= lon <= MAX_LON and MIN_LAT <= lat <= MAX_LAT):
+        return False
+    if _CABA_POLY_PREP is not None:
+        return bool(_CABA_POLY_PREP.covers(Point(lon, lat)))
+    return True
+
+
+def clip_geom_to_caba(geom):
+    if _CABA_POLY is None:
+        return geom
+    try:
+        clipped = geom.intersection(_CABA_POLY)
+        return None if clipped.is_empty else clipped
+    except Exception:
+        return geom
 
 
 def parse_float(val: Any) -> Optional[float]:
@@ -348,12 +376,16 @@ def build_cortes_obras(osm_extras: Dict[str, Any]) -> None:
             detalle_parts.append("Calzada en obra / corte registrado en OSM")
         if note:
             detalle_parts.append(note[:120])
+        line_geom = clip_geom_to_caba(LineString(coords))
+        if line_geom is None or line_geom.is_empty:
+            continue
+        geom_map = mapping(line_geom)
+        if geom_map["type"] not in ("LineString", "MultiLineString"):
+            continue
+        geom_map["coordinates"] = round_coords(geom_map["coordinates"], 5)
         features.append({
             "type": "Feature",
-            "geometry": {
-                "type": "LineString",
-                "coordinates": [[round(p[0], 5), round(p[1], 5)] for p in coords],
-            },
+            "geometry": geom_map,
             "properties": {
                 "id": str(item.get("id", "")),
                 "kind": "obra_vial",
@@ -839,17 +871,36 @@ def build_arbolado_riesgo() -> None:
                 if com:
                     cell["com"][com] += 1
 
+    valid_cells = [(k, c) for k, c in cells.items() if c["cnt"] >= 6]
+    # Calibrate 5 balanced levels (1..5) using real CABA quintiles of canopy score
+    def canopy_score(c: Dict[str, Any]) -> float:
+        return float(c["cnt"]) + max(0.0, float(c["max_h"]) - 14.0) * 0.65
+
+    scores = sorted(canopy_score(c) for _, c in valid_cells)
+    def qval(p: float) -> float:
+        if not scores:
+            return 1.0
+        idx = min(len(scores) - 1, max(0, int(len(scores) * p)))
+        return scores[idx]
+
+    q20, q40, q60, q80 = qval(0.20), qval(0.40), qval(0.60), qval(0.80)
+    level_counts = Counter()
+
     features: List[Dict[str, Any]] = []
-    for (q, r), c in cells.items():
-        if c["cnt"] < 6:
-            continue
+    for (q, r), c in valid_cells:
         max_h = int(round(c["max_h"]))
-        if c["cnt"] >= 28 or (c["cnt"] >= 14 and max_h >= 22):
+        sc = canopy_score(c)
+        if sc >= q80:
+            niv = 5
+        elif sc >= q60:
+            niv = 4
+        elif sc >= q40:
             niv = 3
-        elif c["cnt"] >= 14 or max_h >= 18:
+        elif sc >= q20:
             niv = 2
         else:
             niv = 1
+        level_counts[niv] += 1
         ring = hex_polygon_wgs84(q, r, HEX_M)
         esp = c["esp"].most_common(1)[0][0] if c["esp"] else "Arbolado mixto"
         com = c["com"].most_common(1)[0][0] if c["com"] else ""
@@ -865,7 +916,10 @@ def build_arbolado_riesgo() -> None:
                 "com": com,
             },
         })
-    print(f"    Large canopy trees counted={large_trees} -> hex cells={len(features)}")
+    print(
+        f"    Large canopy trees counted={large_trees} -> hex cells={len(features)} "
+        f"| quintiles=({q20:.1f},{q40:.1f},{q60:.1f},{q80:.1f}) | levels={dict(sorted(level_counts.items()))}"
+    )
     write_geojson("arbolado_riesgo.geojson", features)
 
 
@@ -937,7 +991,7 @@ MAJOR_EVENT_VENUES_EXTRA = [
 
 
 def build_estadios_acarreo(osm_extras: Dict[str, Any]) -> None:
-    print("[9/9] Building estadios_acarreo (GCBA estadios + OSM arenas + 4 playas de acarreo)...")
+    print("[9/9] Building estadios_acarreo (GCBA estadios + OSM arenas strictly inside CABA + 4 playas de acarreo)...")
     features: List[Dict[str, Any]] = []
     stadium_pts: List[Tuple[float, float]] = []
 
@@ -948,20 +1002,24 @@ def build_estadios_acarreo(osm_extras: Dict[str, Any]) -> None:
             if abs(plon - lon) < 0.0014 and abs(plat - lat) < 0.0014:
                 return
         stadium_pts.append((lon, lat))
-        # 1) 320m event operational zone polygon
+        # 1) 320m event operational zone polygon (clipped strictly to CABA)
         ring = circle_polygon_wgs84(lon, lat, 320.0, steps=24)
-        features.append({
-            "type": "Feature",
-            "geometry": {"type": "Polygon", "coordinates": [ring]},
-            "properties": {
-                "kind": "estadio_zona",
-                "nombre": f"Entorno operativo: {nombre}",
-                "dir": direccion,
-                "barrio": barrio,
-                "horario": "Operativos de corte, prohibición temporal y acarreo en días de partidos o recitales.",
-                "src": src,
-            },
-        })
+        z_poly = clip_geom_to_caba(Polygon(ring))
+        if z_poly is not None and not z_poly.is_empty:
+            z_map = mapping(z_poly)
+            z_map["coordinates"] = round_coords(z_map["coordinates"], 5)
+            features.append({
+                "type": "Feature",
+                "geometry": z_map,
+                "properties": {
+                    "kind": "estadio_zona",
+                    "nombre": f"Entorno operativo: {nombre}",
+                    "dir": direccion,
+                    "barrio": barrio,
+                    "horario": "Operativos de corte, prohibición temporal y acarreo en días de partidos o recitales.",
+                    "src": src,
+                },
+            })
         # 2) Stadium center point
         features.append({
             "type": "Feature",
@@ -995,7 +1053,7 @@ def build_estadios_acarreo(osm_extras: Dict[str, Any]) -> None:
     for v in MAJOR_EVENT_VENUES_EXTRA:
         add_stadium(v["nombre"], v["dir"], v["barrio"], v["lon"], v["lat"], "baquia_eventos")
 
-    # OSM stadiums fallback
+    # OSM stadiums fallback (strictly filtered to CABA polygon via in_caba)
     for item in osm_extras.get("stadiums", []):
         lon = parse_float(item.get("lon"))
         lat = parse_float(item.get("lat"))
@@ -1026,6 +1084,15 @@ def build_estadios_acarreo(osm_extras: Dict[str, Any]) -> None:
 
 
 def main() -> None:
+    only_set = set()
+    if "--only" in sys.argv:
+        idx = sys.argv.index("--only")
+        if idx + 1 < len(sys.argv):
+            only_set = {x.strip() for x in sys.argv[idx + 1].split(",") if x.strip()}
+
+    def wanted(name: str) -> bool:
+        return not only_set or name in only_set
+
     osm_path = os.path.join(RAW_DIR, "osm_caba_extras.json")
     osm_extras: Dict[str, Any] = {}
     if os.path.exists(osm_path):
@@ -1038,16 +1105,25 @@ def main() -> None:
     else:
         print("WARN: osm_caba_extras.json not found yet; OSM-derived features will be empty", file=sys.stderr)
 
-    build_delito_automotor()
-    build_riesgo_hidrico()
-    build_cortes_obras(osm_extras)
-    build_contenedores()
-    build_playas_concesionadas()
-    build_camaras_control()
-    build_cargadores_ev(osm_extras)
-    build_arbolado_riesgo()
-    build_estadios_acarreo(osm_extras)
-    print("All 9 extra layers built successfully.")
+    if wanted("delito_automotor"):
+        build_delito_automotor()
+    if wanted("riesgo_hidrico"):
+        build_riesgo_hidrico()
+    if wanted("cortes_obras"):
+        build_cortes_obras(osm_extras)
+    if wanted("contenedores"):
+        build_contenedores()
+    if wanted("playas_concesionadas"):
+        build_playas_concesionadas()
+    if wanted("camaras_control"):
+        build_camaras_control()
+    if wanted("cargadores_ev"):
+        build_cargadores_ev(osm_extras)
+    if wanted("arbolado_riesgo"):
+        build_arbolado_riesgo()
+    if wanted("estadios_acarreo"):
+        build_estadios_acarreo(osm_extras)
+    print("Selected extra layers built successfully.")
 
 
 if __name__ == "__main__":

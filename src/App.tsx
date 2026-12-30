@@ -3403,7 +3403,16 @@ export function App() {
               (() => {
                 const ap = selected.props;
                 const niv = Number(ap.niv || 1);
-                const nivLabel = niv >= 3 ? 'Copa muy densa / gran porte' : niv === 2 ? 'Arbolado denso' : 'Arbolado moderado';
+                const nivLabel =
+                  niv >= 5
+                    ? 'Nivel 5/5 · Arbolado extremo / gran porte'
+                    : niv === 4
+                      ? 'Nivel 4/5 · Arbolado muy denso'
+                      : niv === 3
+                        ? 'Nivel 3/5 · Arbolado denso'
+                        : niv === 2
+                          ? 'Nivel 2/5 · Arbolado moderado'
+                          : 'Nivel 1/5 · Arbolado bajo';
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -3418,7 +3427,7 @@ export function App() {
                       </button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                      <span className={`badge ${niv >= 3 ? 'warn' : 'ok'}`}>{nivLabel}</span>
+                      <span className={`badge ${niv >= 4 ? 'warn' : 'ok'}`}>{nivLabel}</span>
                       {climaSnapshot?.ok && (
                         <span className={`badge ${climaSnapshot.windAlert ? 'danger' : 'ok'}`}>
                           {climaSnapshot.windAlert

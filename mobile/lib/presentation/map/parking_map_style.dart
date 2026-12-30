@@ -78,11 +78,25 @@ const List<String> interactiveLayerIds = [
   'veredas-dashed',
   'vias-restringidas-line',
   'estadios-acarreo-fill',
-  'riesgo-hidrico-fill',
+  'riesgo-hidrico-critico-fill',
+  'riesgo-hidrico-monitoreo-fill',
+  'riesgo-hidrico-cuenca-fill',
   'delito-automotor-fill',
   'arbolado-riesgo-fill',
   'zonas-restringidas-fill',
 ];
+
+/// Polygon fill layers queried with exact tap point (instead of wide tap box)
+/// to avoid selecting adjacent hexes or background polygons unintentionally.
+const Set<String> polygonInteractiveLayerIds = {
+  'estadios-acarreo-fill',
+  'riesgo-hidrico-critico-fill',
+  'riesgo-hidrico-monitoreo-fill',
+  'riesgo-hidrico-cuenca-fill',
+  'delito-automotor-fill',
+  'arbolado-riesgo-fill',
+  'zonas-restringidas-fill',
+};
 
 /// Layers queried in a wider box around a tapped vereda to collect nearby alerts.
 const List<String> contextCheckLayerIds = [
@@ -387,8 +401,12 @@ Map<String, bool> buildLayerVisibilityMap(LayerVisibility ly) {
     // 9 new CABA context layers
     'delito-automotor-fill': ly.delitoAutomotor,
     'delito-automotor-line': ly.delitoAutomotor,
-    'riesgo-hidrico-fill': ly.riesgoHidrico,
-    'riesgo-hidrico-line': ly.riesgoHidrico,
+    'riesgo-hidrico-cuenca-fill': ly.riesgoHidrico,
+    'riesgo-hidrico-cuenca-line': ly.riesgoHidrico,
+    'riesgo-hidrico-monitoreo-fill': ly.riesgoHidrico,
+    'riesgo-hidrico-monitoreo-line': ly.riesgoHidrico,
+    'riesgo-hidrico-critico-fill': ly.riesgoHidrico,
+    'riesgo-hidrico-critico-line': ly.riesgoHidrico,
     'cortes-obras-line': ly.cortesTransito,
     'contenedores-circle': ly.contenedores,
     'playas-concesionadas-circle': ly.playasPublicas,
@@ -472,45 +490,89 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         'line-width': 0.9,
       },
     },
-    // 0b. Zonas de Riesgo Hídrico / Anegamiento
+    // 0b. Zonas de Riesgo Hídrico y Anegamiento apiladas por prioridad:
+    //     cuenca general abajo -> sector a monitorear -> sector crítico ARRIBA (siempre seleccionable)
     {
-      'id': 'riesgo-hidrico-fill',
+      'id': 'riesgo-hidrico-cuenca-fill',
       'type': 'fill',
       'source': cabaParkingSourceId,
       'source-layer': 'riesgo_hidrico',
       'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'cuenca_hidrica'],
       'paint': {
-        'fill-color': [
-          'match',
-          ['get', 'kind'],
-          'sector_critico',
-          'rgba(2, 132, 199, 0.42)',
-          'sector_monitoreo',
-          'rgba(56, 189, 248, 0.28)',
-          'rgba(14, 165, 233, 0.24)',
-        ],
+        'fill-color': darkMode
+            ? 'rgba(14, 165, 233, 0.22)'
+            : 'rgba(14, 165, 233, 0.18)',
       },
     },
     {
-      'id': 'riesgo-hidrico-line',
+      'id': 'riesgo-hidrico-cuenca-line',
       'type': 'line',
       'source': cabaParkingSourceId,
       'source-layer': 'riesgo_hidrico',
       'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'cuenca_hidrica'],
       'paint': {
-        'line-color': [
-          'match',
-          ['get', 'kind'],
-          'sector_critico',
-          '#0369a1',
-          '#0284c7',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 2.4],
+        'line-color': '#0284c7',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 15, 2.0],
         'line-dasharray': [3, 2],
-        'line-opacity': 0.88,
+        'line-opacity': 0.82,
       },
     },
-    // 0c. Arbolado público lineal de gran porte
+    {
+      'id': 'riesgo-hidrico-monitoreo-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'sector_monitoreo'],
+      'paint': {
+        'fill-color': darkMode
+            ? 'rgba(56, 189, 248, 0.36)'
+            : 'rgba(56, 189, 248, 0.30)',
+      },
+    },
+    {
+      'id': 'riesgo-hidrico-monitoreo-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'sector_monitoreo'],
+      'paint': {
+        'line-color': '#38bdf8',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.3, 15, 2.2],
+        'line-dasharray': [2.5, 1.5],
+        'line-opacity': 0.90,
+      },
+    },
+    {
+      'id': 'riesgo-hidrico-critico-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'sector_critico'],
+      'paint': {
+        'fill-color': darkMode
+            ? 'rgba(37, 99, 235, 0.56)'
+            : 'rgba(2, 132, 199, 0.48)',
+      },
+    },
+    {
+      'id': 'riesgo-hidrico-critico-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'sector_critico'],
+      'paint': {
+        'line-color': darkMode ? '#60a5fa' : '#0369a1',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 15, 2.6],
+        'line-opacity': 0.95,
+      },
+    },
+    // 0c. Arbolado público lineal de gran porte (5 rangos por quintiles, paleta adaptada claro/oscuro)
     {
       'id': 'arbolado-riesgo-fill',
       'type': 'fill',
@@ -518,15 +580,33 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'source-layer': 'arbolado_riesgo',
       'minzoom': 12.0,
       'paint': {
-        'fill-color': [
-          'match',
-          ['get', 'niv'],
-          3,
-          'rgba(21, 128, 61, 0.44)',
-          2,
-          'rgba(22, 163, 74, 0.30)',
-          'rgba(74, 222, 128, 0.20)',
-        ],
+        'fill-color': darkMode
+            ? [
+                'match',
+                ['get', 'niv'],
+                5,
+                'rgba(217, 249, 157, 0.76)',
+                4,
+                'rgba(163, 230, 53, 0.60)',
+                3,
+                'rgba(74, 222, 128, 0.46)',
+                2,
+                'rgba(22, 163, 74, 0.34)',
+                'rgba(20, 83, 45, 0.24)',
+              ]
+            : [
+                'match',
+                ['get', 'niv'],
+                5,
+                'rgba(20, 83, 45, 0.70)',
+                4,
+                'rgba(21, 128, 61, 0.56)',
+                3,
+                'rgba(34, 197, 94, 0.44)',
+                2,
+                'rgba(134, 239, 172, 0.38)',
+                'rgba(187, 247, 208, 0.30)',
+              ],
       },
     },
     {
@@ -536,8 +616,10 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'source-layer': 'arbolado_riesgo',
       'minzoom': 13.5,
       'paint': {
-        'line-color': 'rgba(21, 128, 61, 0.45)',
-        'line-width': 0.9,
+        'line-color': darkMode
+            ? 'rgba(134, 239, 172, 0.32)'
+            : 'rgba(21, 128, 61, 0.38)',
+        'line-width': 0.85,
       },
     },
     // 0d. Estadios y polos de eventos masivos (±320m)
@@ -2526,7 +2608,9 @@ SelectedFeature? _resolveSingleHit({
         DelitoAutomotorProps.fromMap(props),
         geometry: geom,
       );
-    case 'riesgo-hidrico-fill':
+    case 'riesgo-hidrico-critico-fill':
+    case 'riesgo-hidrico-monitoreo-fill':
+    case 'riesgo-hidrico-cuenca-fill':
       return SelectedRiesgoHidrico(
         tapLngLat,
         RiesgoHidricoProps.fromMap(props),

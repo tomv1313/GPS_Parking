@@ -335,11 +335,29 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       width: boxSize,
       height: boxSize,
     );
-    final hits = await controller.queryRenderedFeatures(
-      QueryGeometry.rect(tapRect),
-      layerIds: availableInteractive,
-    );
+    final pointLineLayers = [
+      for (final lid in availableInteractive)
+        if (!polygonInteractiveLayerIds.contains(lid)) lid,
+    ];
+    final polygonLayers = [
+      for (final lid in availableInteractive)
+        if (polygonInteractiveLayerIds.contains(lid)) lid,
+    ];
+    final ptLineHits = pointLineLayers.isEmpty
+        ? const <RenderedFeature>[]
+        : await controller.queryRenderedFeatures(
+            QueryGeometry.rect(tapRect),
+            layerIds: pointLineLayers,
+          );
     if (!mounted) return;
+    final polyHits = polygonLayers.isEmpty
+        ? const <RenderedFeature>[]
+        : await controller.queryRenderedFeatures(
+            QueryGeometry.point(event.screenPoint),
+            layerIds: polygonLayers,
+          );
+    if (!mounted) return;
+    final hits = <RenderedFeature>[...ptLineHits, ...polyHits];
 
     if (hits.isEmpty) {
       widget.onSelectFeatures?.call(const []);

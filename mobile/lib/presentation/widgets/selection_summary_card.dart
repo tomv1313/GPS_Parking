@@ -772,11 +772,20 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         );
 
       case SelectedArboladoRiesgo(:final props):
-        final nivLabel = props.niv >= 3
-            ? 'Copa muy densa / gran porte'
-            : props.niv == 2
-                ? 'Arbolado denso'
-                : 'Arbolado moderado';
+        final nivLabel = switch (props.niv) {
+          >= 5 => 'Nivel 5/5 · Arbolado extremo / gran porte',
+          4 => 'Nivel 4/5 · Arbolado muy denso',
+          3 => 'Nivel 3/5 · Arbolado denso',
+          2 => 'Nivel 2/5 · Arbolado moderado',
+          _ => 'Nivel 1/5 · Arbolado bajo',
+        };
+        final accent = switch (props.niv) {
+          >= 5 => const Color(0xFF14532D),
+          4 => const Color(0xFF15803D),
+          3 => const Color(0xFF22C55E),
+          2 => const Color(0xFF4ADE80),
+          _ => const Color(0xFF86EFAC),
+        };
         return _SimpleCardBody(
           title: 'Arbolado Lineal de Gran Porte',
           subtitle: _joinNonEmpty([
@@ -786,7 +795,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           copyAddressText: 'Arbolado ${props.esp}',
           detail:
               '$nivLabel · ${props.cnt} árboles grandes (hasta ${props.maxH} m, especie dominante: ${props.esp}). Útil para sombra y para evitar caída de ramas con viento fuerte o tormenta.',
-          accent: const Color(0xFF15803D),
+          accent: accent,
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
@@ -1081,15 +1090,22 @@ String _shortLayerTag(SelectedFeature feat) {
     SelectedZonaRestringida() => 'Zona restr.',
     SelectedReport() => 'Comunidad',
     SelectedDelitoAutomotor() => 'Delito auto',
-    SelectedRiesgoHidrico() => 'Inundable',
+    SelectedRiesgoHidrico(:final props) => switch (props.kind) {
+      'sector_critico' => 'Sector crítico',
+      'sector_monitoreo' => 'A monitorear',
+      _ => 'Cuenca hídrica',
+    },
     SelectedCorteObra() => 'Corte/Obra',
     SelectedContenedor() => 'Contenedor',
     SelectedPlayaPublica() => 'Playa púb.',
     SelectedCamaraControl() => 'Cámara',
     SelectedCargadorEv() => 'Cargador EV',
     SelectedArboladoRiesgo() => 'Arbolado',
-    SelectedEstadioAcarreo(:final props) =>
-      props.kind == 'playa_acarreo' ? 'Playa grúa' : 'Estadio',
+    SelectedEstadioAcarreo(:final props) => switch (props.kind) {
+      'playa_acarreo' => 'Playa grúa',
+      'estadio_zona' => 'Zona estadio',
+      _ => 'Estadio',
+    },
   };
 }
 
