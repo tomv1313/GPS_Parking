@@ -1097,5 +1097,23 @@ export function isSelectedFeatureVisibleInLayers(
       return layers.mapillary;
     case 'report':
       return layers.community;
+    case 'delito_automotor':
+      return layers.delitoAutomotor;
+    case 'riesgo_hidrico':
+      return layers.riesgoHidrico;
+    case 'corte_obra':
+      return layers.cortesTransito;
+    case 'contenedor':
+      return layers.contenedores;
+    case 'playa_publica':
+      return layers.playasPublicas;
+    case 'camara_control':
+      return layers.camarasControl;
+    case 'cargador_ev':
+      return layers.cargadoresEv;
+    case 'arbolado_riesgo':
+      return layers.arboladoRiesgo;
+    case 'estadio_acarreo':
+      return layers.estadiosAcarreo;
   }
 }

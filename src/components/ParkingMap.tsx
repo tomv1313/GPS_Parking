@@ -3,14 +3,23 @@ import maplibregl from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
 import { CachedPmtilesSource } from '../core/pmtilesCacheSource';
 import type {
+  ArboladoRiesgoProps,
   BusZoneProps,
   CajonProps,
+  CamaraControlProps,
+  CargadorEvProps,
+  ContenedorProps,
+  CorteObraProps,
+  DelitoAutomotorProps,
   EntornoProps,
+  EstadioAcarreoProps,
   ExtraUrbanoProps,
   GarageProps,
   LayerVisibility,
   MapillarySignProps,
   ParkingSession,
+  PlayaPublicaProps,
+  RiesgoHidricoProps,
   SelectedFeature,
   SignReport,
   VeredaProps,
@@ -56,6 +65,8 @@ interface ParkingMapProps {
   embajadaWindow: RegimeWindowResult;
   feriaActiveDows: number[];
   feriaCrossingDows: number[];
+  isNightTime?: boolean;
+  liveCortesFeatures?: GeoJSON.Feature[];
   reports: SignReport[];
   activeSession: ParkingSession | null;
   reportPickMode: boolean;
@@ -81,10 +92,18 @@ interface ParkingMapProps {
 
 const INTERACTIVE_LAYERS = [
   'community-reports-circle',
+  'estadios-acarreo-circle',
+  'cargadores-ev-circle',
+  'playas-concesionadas-circle',
+  'camaras-control-circle',
+  'cortes-live-circle',
+  'cortes-live-line',
+  'cortes-obras-line',
   'entornos-circle',
   'extras-urbanos-circle',
   'ferias-line',
   'mapillary-signs-circle',
+  'contenedores-circle',
   'garajes-circle',
   'cajones-circle',
   'paradas-zonas-line',
@@ -92,6 +111,10 @@ const INTERACTIVE_LAYERS = [
   'veredas-solid',
   'veredas-dashed',
   'vias-restringidas-line',
+  'estadios-acarreo-fill',
+  'riesgo-hidrico-fill',
+  'delito-automotor-fill',
+  'arbolado-riesgo-fill',
   'zonas-restringidas-fill',
 ];
 
@@ -121,6 +144,15 @@ const RADIUS_ONLY_LAYERS = [
   'zonas-restringidas-line',
   'zonas-tarifadas-fill',
   'zonas-tarifadas-line',
+  'playas-concesionadas-circle',
+  'playas-concesionadas-label',
+  'camaras-control-circle',
+  'cargadores-ev-circle',
+  'cargadores-ev-label',
+  'contenedores-circle',
+  'cortes-obras-line',
+  'estadios-acarreo-circle',
+  'estadios-acarreo-label',
 ];
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -265,6 +297,8 @@ export const ParkingMap = memo(function ParkingMap({
   embajadaWindow,
   feriaActiveDows,
   feriaCrossingDows,
+  isNightTime = false,
+  liveCortesFeatures = [],
   reports,
   activeSession,
   reportPickMode,
@@ -299,6 +333,8 @@ export const ParkingMap = memo(function ParkingMap({
     embajadaWindow,
     feriaActiveDows,
     feriaCrossingDows,
+    isNightTime,
+    liveCortesFeatures,
     reports,
     activeSession,
     reportPickMode,
@@ -325,6 +361,8 @@ export const ParkingMap = memo(function ParkingMap({
     embajadaWindow,
     feriaActiveDows,
     feriaCrossingDows,
+    isNightTime,
+    liveCortesFeatures,
     reports,
     activeSession,
     reportPickMode,
@@ -604,6 +642,20 @@ export const ParkingMap = memo(function ParkingMap({
       }
     }
 
+    // Dynamic day vs. night risk coloring for Delito Automotor hex grid
+    if (map.getLayer('delito-automotor-fill')) {
+      const nivField = propsRef.current.isNightTime ? 'niv_n' : 'niv_d';
+      map.setPaintProperty('delito-automotor-fill', 'fill-color', [
+        'match',
+        ['get', nivField],
+        4, 'rgba(185, 28, 28, 0.56)',
+        3, 'rgba(234, 88, 12, 0.44)',
+        2, 'rgba(245, 158, 11, 0.30)',
+        1, 'rgba(253, 224, 71, 0.18)',
+        'rgba(253, 224, 71, 0.08)',
+      ]);
+    }
+
     syncNearbyOverlay(map);
   }
 
@@ -637,6 +689,26 @@ export const ParkingMap = memo(function ParkingMap({
       ['garajes-label', ly.garages],
       ['mapillary-signs-circle', ly.mapillary],
       ['community-reports-circle', ly.community],
+      // 9 new CABA context layers
+      ['delito-automotor-fill', ly.delitoAutomotor],
+      ['delito-automotor-line', ly.delitoAutomotor],
+      ['riesgo-hidrico-fill', ly.riesgoHidrico],
+      ['riesgo-hidrico-line', ly.riesgoHidrico],
+      ['cortes-obras-line', ly.cortesTransito],
+      ['cortes-live-line', ly.cortesTransito],
+      ['cortes-live-circle', ly.cortesTransito],
+      ['contenedores-circle', ly.contenedores],
+      ['playas-concesionadas-circle', ly.playasPublicas],
+      ['playas-concesionadas-label', ly.playasPublicas],
+      ['camaras-control-circle', ly.camarasControl],
+      ['cargadores-ev-circle', ly.cargadoresEv],
+      ['cargadores-ev-label', ly.cargadoresEv],
+      ['arbolado-riesgo-fill', ly.arboladoRiesgo],
+      ['arbolado-riesgo-line', ly.arboladoRiesgo],
+      ['estadios-acarreo-fill', ly.estadiosAcarreo],
+      ['estadios-acarreo-line', ly.estadiosAcarreo],
+      ['estadios-acarreo-circle', ly.estadiosAcarreo],
+      ['estadios-acarreo-label', ly.estadiosAcarreo],
     ];
     let anyHidden = false;
     for (const [lid, on] of visMap) {
@@ -653,6 +725,14 @@ export const ParkingMap = memo(function ParkingMap({
         map.getCanvas().style.cursor = '';
       }
     }
+  }
+
+  function syncLiveCortesSource(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
+    const src = map.getSource('cortes-live') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    const feats = propsRef.current.liveCortesFeatures || [];
+    src.setData({ type: 'FeatureCollection', features: feats });
   }
 
   function syncReportsSource(map: maplibregl.Map) {
@@ -803,6 +883,33 @@ export const ParkingMap = memo(function ParkingMap({
           features.push(
             isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_sm' } } : ptFallback('point_sm'),
           );
+        } else if (
+          active.type === 'playa_publica' ||
+          active.type === 'cargador_ev' ||
+          active.type === 'camara_control' ||
+          (active.type === 'estadio_acarreo' && active.props.kind !== 'estadio_zona')
+        ) {
+          features.push(
+            isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_lg' } } : ptFallback('point_lg'),
+          );
+        } else if (active.type === 'contenedor') {
+          features.push(
+            isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_sm' } } : ptFallback('point_sm'),
+          );
+        } else if (active.type === 'corte_obra') {
+          features.push(
+            isLine && g ? { type: 'Feature', geometry: g, properties: { kind: 'extra_line' } } : ptFallback('point_lg'),
+          );
+        } else if (
+          active.type === 'delito_automotor' ||
+          active.type === 'riesgo_hidrico' ||
+          active.type === 'arbolado_riesgo' ||
+          (active.type === 'estadio_acarreo' && active.props.kind === 'estadio_zona')
+        ) {
+          const isPoly = g?.type === 'Polygon' || g?.type === 'MultiPolygon';
+          features.push(
+            isPoly && g ? { type: 'Feature', geometry: g, properties: { kind: 'extra_poly' } } : ptFallback('point_lg'),
+          );
         }
       }
       ptSrc.setData({ type: 'FeatureCollection', features });
@@ -818,6 +925,131 @@ export const ParkingMap = memo(function ParkingMap({
         url: pmtilesUrl,
       });
     }
+
+    // 0. Thematic background polygon layers (opt-in, rendered underneath street veredas)
+    // 0a. Mapa del Delito Automotor (GCBA 2024-2025 hex grid, dynamic day/night level)
+    map.addLayer({
+      id: 'delito-automotor-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'delito_automotor',
+      minzoom: 10,
+      paint: {
+        'fill-color': [
+          'match',
+          ['get', 'niv_d'],
+          4, 'rgba(185, 28, 28, 0.56)',
+          3, 'rgba(234, 88, 12, 0.44)',
+          2, 'rgba(245, 158, 11, 0.30)',
+          1, 'rgba(253, 224, 71, 0.18)',
+          'rgba(253, 224, 71, 0.08)',
+        ],
+        'fill-opacity': 0.85,
+      },
+    });
+    map.addLayer({
+      id: 'delito-automotor-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'delito_automotor',
+      minzoom: 12,
+      paint: {
+        'line-color': 'rgba(220, 38, 38, 0.38)',
+        'line-width': 0.9,
+      },
+    });
+
+    // 0b. Zonas de Riesgo Hídrico y Anegamiento (GCBA Plano 7.2.8.3.1 + Sectores críticos)
+    map.addLayer({
+      id: 'riesgo-hidrico-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      paint: {
+        'fill-color': [
+          'match',
+          ['get', 'kind'],
+          'sector_critico', 'rgba(2, 132, 199, 0.42)',
+          'sector_monitoreo', 'rgba(56, 189, 248, 0.28)',
+          'rgba(14, 165, 233, 0.24)',
+        ],
+      },
+    });
+    map.addLayer({
+      id: 'riesgo-hidrico-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'riesgo_hidrico',
+      minzoom: 10,
+      paint: {
+        'line-color': [
+          'match',
+          ['get', 'kind'],
+          'sector_critico', '#0369a1',
+          '#0284c7',
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 2.4],
+        'line-dasharray': [3, 2],
+        'line-opacity': 0.88,
+      },
+    });
+
+    // 0c. Arbolado público lineal de gran porte (celdas hexagonales 140m)
+    map.addLayer({
+      id: 'arbolado-riesgo-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'arbolado_riesgo',
+      minzoom: 12,
+      paint: {
+        'fill-color': [
+          'match',
+          ['get', 'niv'],
+          3, 'rgba(21, 128, 61, 0.44)',
+          2, 'rgba(22, 163, 74, 0.30)',
+          'rgba(74, 222, 128, 0.20)',
+        ],
+      },
+    });
+    map.addLayer({
+      id: 'arbolado-riesgo-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'arbolado_riesgo',
+      minzoom: 13.5,
+      paint: {
+        'line-color': 'rgba(21, 128, 61, 0.45)',
+        'line-width': 0.9,
+      },
+    });
+
+    // 0d. Estadios y polos de eventos masivos — radio operativo 320m
+    map.addLayer({
+      id: 'estadios-acarreo-fill',
+      type: 'fill',
+      source: 'caba_parking',
+      'source-layer': 'estadios_acarreo',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'estadio_zona'],
+      paint: {
+        'fill-color': 'rgba(124, 58, 237, 0.16)',
+      },
+    });
+    map.addLayer({
+      id: 'estadios-acarreo-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'estadios_acarreo',
+      minzoom: 10,
+      filter: ['==', ['get', 'kind'], 'estadio_zona'],
+      paint: {
+        'line-color': '#7c3aed',
+        'line-width': 1.8,
+        'line-dasharray': [4, 2.5],
+        'line-opacity': 0.8,
+      },
+    });
 
     // 1. Metered zones polygon (overview z10..z14.5 with smooth fade-out into veredas)
     map.addLayer({
@@ -1235,6 +1467,202 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
+    // 7b. Cortes y Obras viales (OSM offline + opcional live GCBA)
+    map.addLayer({
+      id: 'cortes-obras-line',
+      type: 'line',
+      source: 'caba_parking',
+      'source-layer': 'cortes_obras',
+      minzoom: 12,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#dc2626',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 16, 6.5],
+        'line-dasharray': [2.2, 1.5],
+        'line-opacity': 0.92,
+      },
+    });
+    map.addSource('cortes-live', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'cortes-live-line',
+      type: 'line',
+      source: 'cortes-live',
+      filter: ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]],
+      paint: {
+        'line-color': '#b91c1c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.5, 16, 7],
+        'line-dasharray': [1.8, 1.2],
+        'line-opacity': 0.95,
+      },
+    });
+    map.addLayer({
+      id: 'cortes-live-circle',
+      type: 'circle',
+      source: 'cortes-live',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 16, 8.5],
+        'circle-color': '#dc2626',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fef08a',
+      },
+    });
+
+    // 7c. Contenedores de residuos en calzada (z15+ para no saturar mapa alejado)
+    map.addLayer({
+      id: 'contenedores-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'contenedores',
+      minzoom: 15,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 3.2, 17.5, 5.8],
+        'circle-color': [
+          'match',
+          ['get', 'kind'],
+          'verde', '#16a34a',
+          '#475569',
+        ],
+        'circle-stroke-width': 1.2,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.55, 15.6, 0.95],
+      },
+    });
+
+    // 7d. Estacionamientos concesionados / playas públicas GCBA
+    map.addLayer({
+      id: 'playas-concesionadas-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'playas_concesionadas',
+      minzoom: 11,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 16, 10],
+        'circle-color': '#0f766e',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#ccfbf1',
+      },
+    });
+    map.addLayer({
+      id: 'playas-concesionadas-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'playas_concesionadas',
+      minzoom: 12.5,
+      layout: {
+        'text-field': 'P',
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 10.5,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+      },
+    });
+
+    // 7e. Cámaras fijas de control vehicular (fotomultas GCBA)
+    map.addLayer({
+      id: 'camaras-control-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'camaras_control',
+      minzoom: 12,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4.2, 16, 7.8],
+        'circle-color': [
+          'match',
+          ['get', 'tipo'],
+          'Analítica de video', '#c026d3',
+          'Control de pesados', '#7e22ce',
+          '#e11d48',
+        ],
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+
+    // 7f. Cargadores Eléctricos (EV) — extensión unificada Baquía (OSM + red CABA)
+    map.addLayer({
+      id: 'cargadores-ev-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'cargadores_ev',
+      minzoom: 10.5,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 5.5, 16, 10],
+        'circle-color': '#059669',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fef08a',
+      },
+    });
+    map.addLayer({
+      id: 'cargadores-ev-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'cargadores_ev',
+      minzoom: 12,
+      layout: {
+        'text-field': 'EV',
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 8.5,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+      },
+    });
+
+    // 7g. Estadios y Playas Oficiales de Acarreo GCBA (puntos)
+    map.addLayer({
+      id: 'estadios-acarreo-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'estadios_acarreo',
+      minzoom: 10,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 16, 10.5],
+        'circle-color': [
+          'match',
+          ['get', 'kind'],
+          'playa_acarreo', '#ea580c',
+          '#7c3aed',
+        ],
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': [
+          'match',
+          ['get', 'kind'],
+          'playa_acarreo', '#fef08a',
+          '#ffffff',
+        ],
+      },
+    });
+    map.addLayer({
+      id: 'estadios-acarreo-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'estadios_acarreo',
+      minzoom: 11.5,
+      filter: ['==', ['geometry-type'], 'Point'],
+      layout: {
+        'text-field': [
+          'match',
+          ['get', 'kind'],
+          'playa_acarreo', 'G',
+          '★',
+        ],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 10,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+      },
+    });
+
     // 8. Community Sign Reports (on-demand GeoJSON)
     map.addSource('community-reports', {
       type: 'geojson',
@@ -1432,6 +1860,33 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
     map.addLayer({
+      id: 'selected-extra-poly-outline',
+      type: 'line',
+      source: 'selected-point',
+      filter: ['==', ['get', 'kind'], 'extra_poly'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 3.6,
+      },
+    });
+    map.addLayer(
+      {
+        id: 'selected-extra-line-outline',
+        type: 'line',
+        source: 'selected-point',
+        filter: ['==', ['get', 'kind'], 'extra_line'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': selBorder,
+          'line-opacity': 0.96,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 9.0, 16, 13.5],
+        },
+      },
+      'cortes-obras-line',
+    );
+    map.addLayer({
       id: 'selected-point-ring-lg',
       type: 'circle',
       source: 'selected-point',
@@ -1463,6 +1918,7 @@ export const ParkingMap = memo(function ParkingMap({
     prevLayerVisRef.current = {};
     syncRegimeStyle(map);
     syncLayerVisibility(map, true);
+    syncLiveCortesSource(map);
     syncReportsSource(map);
     syncParkedCarSource(map);
     syncSelectionHighlight(map);
@@ -1716,6 +2172,34 @@ export const ParkingMap = memo(function ParkingMap({
         selCb({ type: 'via_restringida', props: top.properties as unknown as ViaRestringidaProps, lngLat, geometry: geom });
       } else if (lid === 'zonas-restringidas-fill') {
         selCb({ type: 'zona_restringida', props: top.properties as unknown as ZonaRestringidaProps, lngLat, geometry: geom });
+      } else if (lid === 'delito-automotor-fill') {
+        selCb({ type: 'delito_automotor', props: top.properties as unknown as DelitoAutomotorProps, lngLat, geometry: geom });
+      } else if (lid === 'riesgo-hidrico-fill') {
+        selCb({ type: 'riesgo_hidrico', props: top.properties as unknown as RiesgoHidricoProps, lngLat, geometry: geom });
+      } else if (lid === 'cortes-obras-line' || lid === 'cortes-live-line' || lid === 'cortes-live-circle') {
+        selCb({
+          type: 'corte_obra',
+          props: top.properties as unknown as CorteObraProps,
+          lngLat: lid === 'cortes-live-circle' ? pointLngLat : lngLat,
+          geometry: geom,
+        });
+      } else if (lid === 'contenedores-circle') {
+        selCb({ type: 'contenedor', props: top.properties as unknown as ContenedorProps, lngLat: pointLngLat, geometry: geom });
+      } else if (lid === 'playas-concesionadas-circle') {
+        selCb({ type: 'playa_publica', props: top.properties as unknown as PlayaPublicaProps, lngLat: pointLngLat, geometry: geom });
+      } else if (lid === 'camaras-control-circle') {
+        selCb({ type: 'camara_control', props: top.properties as unknown as CamaraControlProps, lngLat: pointLngLat, geometry: geom });
+      } else if (lid === 'cargadores-ev-circle') {
+        selCb({ type: 'cargador_ev', props: top.properties as unknown as CargadorEvProps, lngLat: pointLngLat, geometry: geom });
+      } else if (lid === 'arbolado-riesgo-fill') {
+        selCb({ type: 'arbolado_riesgo', props: top.properties as unknown as ArboladoRiesgoProps, lngLat, geometry: geom });
+      } else if (lid === 'estadios-acarreo-circle' || lid === 'estadios-acarreo-fill') {
+        selCb({
+          type: 'estadio_acarreo',
+          props: top.properties as unknown as EstadioAcarreoProps,
+          lngLat: lid === 'estadios-acarreo-circle' ? pointLngLat : lngLat,
+          geometry: geom,
+        });
       }
     });
 
@@ -1769,6 +2253,7 @@ export const ParkingMap = memo(function ParkingMap({
     embajadaWindow.crossesIntoActive,
     feriaActiveDows.join(','),
     feriaCrossingDows.join(','),
+    isNightTime,
     layers.onlyMapillaryAlerts,
     colorblindFriendly,
     nearbyKey,
@@ -1792,12 +2277,27 @@ export const ParkingMap = memo(function ParkingMap({
     layers.ciclovias,
     layers.metrobus,
     layers.community,
+    layers.delitoAutomotor,
+    layers.riesgoHidrico,
+    layers.cortesTransito,
+    layers.contenedores,
+    layers.playasPublicas,
+    layers.camarasControl,
+    layers.cargadoresEv,
+    layers.arboladoRiesgo,
+    layers.estadiosAcarreo,
   ].join('|');
 
   useEffect(() => {
     const map = mapRef.current;
     if (map) syncLayerVisibility(map, false);
   }, [layerVisKey]);
+
+  // 1c. Update live GCBA cortes GeoJSON when fetched
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncLiveCortesSource(map);
+  }, [liveCortesFeatures]);
 
   // 2. Update community GeoJSON source when reports list or nearby radius filter changes
   useEffect(() => {

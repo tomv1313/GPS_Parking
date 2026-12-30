@@ -137,7 +137,16 @@ enum LayerChipKey {
   ciclovias('ciclovias', 'Ciclovías'),
   metrobus('metrobus', 'Metrobus'),
   community('community', 'Comunidad'),
-  onlyMapillaryAlerts('onlyMapillaryAlerts', '⚠ Solo alertas');
+  onlyMapillaryAlerts('onlyMapillaryAlerts', '⚠ Solo alertas'),
+  delitoAutomotor('delitoAutomotor', 'Delito auto'),
+  riesgoHidrico('riesgoHidrico', 'Inundable'),
+  cortesTransito('cortesTransito', 'Cortes/Obras'),
+  contenedores('contenedores', 'Contenedores'),
+  playasPublicas('playasPublicas', 'Playas púb.'),
+  camarasControl('camarasControl', 'Cámaras'),
+  cargadoresEv('cargadoresEv', 'Cargadores EV'),
+  arboladoRiesgo('arboladoRiesgo', 'Arbolado'),
+  estadiosAcarreo('estadiosAcarreo', 'Estadios/Grúa');
 
   const LayerChipKey(this.key, this.label);
 
@@ -166,6 +175,15 @@ class LayerVisibility {
     this.metrobus = true,
     this.community = true,
     this.onlyMapillaryAlerts = false,
+    this.delitoAutomotor = false,
+    this.riesgoHidrico = false,
+    this.cortesTransito = false,
+    this.contenedores = false,
+    this.playasPublicas = false,
+    this.camarasControl = false,
+    this.cargadoresEv = false,
+    this.arboladoRiesgo = false,
+    this.estadiosAcarreo = false,
   });
 
   final bool veredas;
@@ -180,6 +198,15 @@ class LayerVisibility {
   final bool metrobus;
   final bool community;
   final bool onlyMapillaryAlerts;
+  final bool delitoAutomotor;
+  final bool riesgoHidrico;
+  final bool cortesTransito;
+  final bool contenedores;
+  final bool playasPublicas;
+  final bool camarasControl;
+  final bool cargadoresEv;
+  final bool arboladoRiesgo;
+  final bool estadiosAcarreo;
 
   bool isVisible(LayerChipKey chip) {
     switch (chip) {
@@ -207,6 +234,24 @@ class LayerVisibility {
         return community;
       case LayerChipKey.onlyMapillaryAlerts:
         return onlyMapillaryAlerts;
+      case LayerChipKey.delitoAutomotor:
+        return delitoAutomotor;
+      case LayerChipKey.riesgoHidrico:
+        return riesgoHidrico;
+      case LayerChipKey.cortesTransito:
+        return cortesTransito;
+      case LayerChipKey.contenedores:
+        return contenedores;
+      case LayerChipKey.playasPublicas:
+        return playasPublicas;
+      case LayerChipKey.camarasControl:
+        return camarasControl;
+      case LayerChipKey.cargadoresEv:
+        return cargadoresEv;
+      case LayerChipKey.arboladoRiesgo:
+        return arboladoRiesgo;
+      case LayerChipKey.estadiosAcarreo:
+        return estadiosAcarreo;
     }
   }
 
@@ -240,6 +285,24 @@ class LayerVisibility {
         return copyWith(community: value);
       case LayerChipKey.onlyMapillaryAlerts:
         return copyWith(onlyMapillaryAlerts: value);
+      case LayerChipKey.delitoAutomotor:
+        return copyWith(delitoAutomotor: value);
+      case LayerChipKey.riesgoHidrico:
+        return copyWith(riesgoHidrico: value);
+      case LayerChipKey.cortesTransito:
+        return copyWith(cortesTransito: value);
+      case LayerChipKey.contenedores:
+        return copyWith(contenedores: value);
+      case LayerChipKey.playasPublicas:
+        return copyWith(playasPublicas: value);
+      case LayerChipKey.camarasControl:
+        return copyWith(camarasControl: value);
+      case LayerChipKey.cargadoresEv:
+        return copyWith(cargadoresEv: value);
+      case LayerChipKey.arboladoRiesgo:
+        return copyWith(arboladoRiesgo: value);
+      case LayerChipKey.estadiosAcarreo:
+        return copyWith(estadiosAcarreo: value);
     }
   }
 
@@ -256,6 +319,15 @@ class LayerVisibility {
     bool? metrobus,
     bool? community,
     bool? onlyMapillaryAlerts,
+    bool? delitoAutomotor,
+    bool? riesgoHidrico,
+    bool? cortesTransito,
+    bool? contenedores,
+    bool? playasPublicas,
+    bool? camarasControl,
+    bool? cargadoresEv,
+    bool? arboladoRiesgo,
+    bool? estadiosAcarreo,
   }) {
     return LayerVisibility(
       veredas: veredas ?? this.veredas,
@@ -270,6 +342,15 @@ class LayerVisibility {
       metrobus: metrobus ?? this.metrobus,
       community: community ?? this.community,
       onlyMapillaryAlerts: onlyMapillaryAlerts ?? this.onlyMapillaryAlerts,
+      delitoAutomotor: delitoAutomotor ?? this.delitoAutomotor,
+      riesgoHidrico: riesgoHidrico ?? this.riesgoHidrico,
+      cortesTransito: cortesTransito ?? this.cortesTransito,
+      contenedores: contenedores ?? this.contenedores,
+      playasPublicas: playasPublicas ?? this.playasPublicas,
+      camarasControl: camarasControl ?? this.camarasControl,
+      cargadoresEv: cargadoresEv ?? this.cargadoresEv,
+      arboladoRiesgo: arboladoRiesgo ?? this.arboladoRiesgo,
+      estadiosAcarreo: estadiosAcarreo ?? this.estadiosAcarreo,
     );
   }
 
@@ -287,10 +368,19 @@ class LayerVisibility {
       other.ciclovias == ciclovias &&
       other.metrobus == metrobus &&
       other.community == community &&
-      other.onlyMapillaryAlerts == onlyMapillaryAlerts;
+      other.onlyMapillaryAlerts == onlyMapillaryAlerts &&
+      other.delitoAutomotor == delitoAutomotor &&
+      other.riesgoHidrico == riesgoHidrico &&
+      other.cortesTransito == cortesTransito &&
+      other.contenedores == contenedores &&
+      other.playasPublicas == playasPublicas &&
+      other.camarasControl == camarasControl &&
+      other.cargadoresEv == cargadoresEv &&
+      other.arboladoRiesgo == arboladoRiesgo &&
+      other.estadiosAcarreo == estadiosAcarreo;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         veredas,
         busZones,
         garages,
@@ -303,7 +393,16 @@ class LayerVisibility {
         metrobus,
         community,
         onlyMapillaryAlerts,
-      );
+        delitoAutomotor,
+        riesgoHidrico,
+        cortesTransito,
+        contenedores,
+        playasPublicas,
+        camarasControl,
+        cargadoresEv,
+        arboladoRiesgo,
+        estadiosAcarreo,
+      ]);
 }
 
 enum TarifaType {
@@ -1148,6 +1247,324 @@ final class SelectedMapillarySign extends SelectedFeature {
 final class SelectedReport extends SelectedFeature {
   const SelectedReport(super.lngLat, this.report, {super.geometry});
   final SignReport report;
+}
+
+class DelitoAutomotorProps {
+  const DelitoAutomotorProps({
+    required this.id,
+    required this.tot,
+    required this.dia,
+    required this.noc,
+    required this.robo,
+    required this.hurto,
+    required this.niv,
+    required this.nivD,
+    required this.nivN,
+    required this.barrio,
+    this.per = '2024–2025',
+  });
+
+  final String id;
+  final int tot;
+  final int dia;
+  final int noc;
+  final int robo;
+  final int hurto;
+  final int niv;
+  final int nivD;
+  final int nivN;
+  final String barrio;
+  final String per;
+
+  factory DelitoAutomotorProps.fromMap(Map<String, dynamic> m) {
+    return DelitoAutomotorProps(
+      id: (m['id'] ?? '').toString(),
+      tot: _asInt(m['tot']),
+      dia: _asInt(m['dia']),
+      noc: _asInt(m['noc']),
+      robo: _asInt(m['robo']),
+      hurto: _asInt(m['hurto']),
+      niv: _asInt(m['niv']),
+      nivD: _asInt(m['niv_d']),
+      nivN: _asInt(m['niv_n']),
+      barrio: (m['barrio'] ?? '').toString(),
+      per: (m['per'] ?? '2024–2025').toString(),
+    );
+  }
+}
+
+class RiesgoHidricoProps {
+  const RiesgoHidricoProps({
+    required this.id,
+    required this.kind,
+    required this.nombre,
+    required this.detalle,
+    this.comuna = '',
+    this.supM2 = 0,
+    this.src,
+  });
+
+  final String id;
+  final String kind;
+  final String nombre;
+  final String detalle;
+  final String comuna;
+  final int supM2;
+  final String? src;
+
+  factory RiesgoHidricoProps.fromMap(Map<String, dynamic> m) {
+    return RiesgoHidricoProps(
+      id: (m['id'] ?? '').toString(),
+      kind: (m['kind'] ?? 'cuenca_hidrica').toString(),
+      nombre: (m['nombre'] ?? '').toString(),
+      detalle: (m['detalle'] ?? '').toString(),
+      comuna: (m['comuna'] ?? '').toString(),
+      supM2: _asInt(m['sup_m2']),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+class CorteObraProps {
+  const CorteObraProps({
+    required this.id,
+    required this.kind,
+    required this.nombre,
+    required this.detalle,
+    required this.horario,
+    this.src,
+  });
+
+  final String id;
+  final String kind;
+  final String nombre;
+  final String detalle;
+  final String horario;
+  final String? src;
+
+  factory CorteObraProps.fromMap(Map<String, dynamic> m) {
+    return CorteObraProps(
+      id: (m['id'] ?? '').toString(),
+      kind: (m['kind'] ?? 'obra_vial').toString(),
+      nombre: (m['nombre'] ?? '').toString(),
+      detalle: (m['detalle'] ?? '').toString(),
+      horario: (m['horario'] ?? '').toString(),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+class ContenedorProps {
+  const ContenedorProps({
+    required this.kind,
+    required this.dir,
+    required this.barrio,
+    required this.eq,
+  });
+
+  final String kind;
+  final String dir;
+  final String barrio;
+  final String eq;
+
+  factory ContenedorProps.fromMap(Map<String, dynamic> m) {
+    return ContenedorProps(
+      kind: (m['kind'] ?? 'humedo').toString(),
+      dir: (m['dir'] ?? '').toString(),
+      barrio: (m['barrio'] ?? '').toString(),
+      eq: (m['eq'] ?? '').toString(),
+    );
+  }
+}
+
+class PlayaPublicaProps {
+  const PlayaPublicaProps({
+    required this.nombre,
+    required this.tipo,
+    required this.dir,
+    required this.barrio,
+    this.src,
+  });
+
+  final String nombre;
+  final String tipo;
+  final String dir;
+  final String barrio;
+  final String? src;
+
+  factory PlayaPublicaProps.fromMap(Map<String, dynamic> m) {
+    return PlayaPublicaProps(
+      nombre: (m['nombre'] ?? '').toString(),
+      tipo: (m['tipo'] ?? '').toString(),
+      dir: (m['dir'] ?? '').toString(),
+      barrio: (m['barrio'] ?? '').toString(),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+class CamaraControlProps {
+  const CamaraControlProps({
+    required this.id,
+    required this.tipo,
+    required this.dir,
+    this.src,
+  });
+
+  final String id;
+  final String tipo;
+  final String dir;
+  final String? src;
+
+  factory CamaraControlProps.fromMap(Map<String, dynamic> m) {
+    return CamaraControlProps(
+      id: (m['id'] ?? '').toString(),
+      tipo: (m['tipo'] ?? '').toString(),
+      dir: (m['dir'] ?? '').toString(),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+class CargadorEvProps {
+  const CargadorEvProps({
+    required this.nombre,
+    required this.op,
+    required this.conn,
+    required this.dir,
+    required this.barrio,
+    required this.acceso,
+    required this.horas,
+    required this.cap,
+    this.src,
+  });
+
+  final String nombre;
+  final String op;
+  final String conn;
+  final String dir;
+  final String barrio;
+  final String acceso;
+  final String horas;
+  final String cap;
+  final String? src;
+
+  factory CargadorEvProps.fromMap(Map<String, dynamic> m) {
+    return CargadorEvProps(
+      nombre: (m['nombre'] ?? '').toString(),
+      op: (m['op'] ?? '').toString(),
+      conn: (m['conn'] ?? '').toString(),
+      dir: (m['dir'] ?? '').toString(),
+      barrio: (m['barrio'] ?? '').toString(),
+      acceso: (m['acceso'] ?? '').toString(),
+      horas: (m['horas'] ?? '').toString(),
+      cap: (m['cap'] ?? '').toString(),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+class ArboladoRiesgoProps {
+  const ArboladoRiesgoProps({
+    required this.id,
+    required this.cnt,
+    required this.maxH,
+    required this.esp,
+    required this.niv,
+    this.com = '',
+  });
+
+  final String id;
+  final int cnt;
+  final int maxH;
+  final String esp;
+  final int niv;
+  final String com;
+
+  factory ArboladoRiesgoProps.fromMap(Map<String, dynamic> m) {
+    return ArboladoRiesgoProps(
+      id: (m['id'] ?? '').toString(),
+      cnt: _asInt(m['cnt']),
+      maxH: _asInt(m['max_h']),
+      esp: (m['esp'] ?? '').toString(),
+      niv: _asInt(m['niv']),
+      com: (m['com'] ?? '').toString(),
+    );
+  }
+}
+
+class EstadioAcarreoProps {
+  const EstadioAcarreoProps({
+    required this.kind,
+    required this.nombre,
+    required this.dir,
+    required this.barrio,
+    required this.horario,
+    this.src,
+  });
+
+  final String kind;
+  final String nombre;
+  final String dir;
+  final String barrio;
+  final String horario;
+  final String? src;
+
+  factory EstadioAcarreoProps.fromMap(Map<String, dynamic> m) {
+    return EstadioAcarreoProps(
+      kind: (m['kind'] ?? 'estadio').toString(),
+      nombre: (m['nombre'] ?? '').toString(),
+      dir: (m['dir'] ?? '').toString(),
+      barrio: (m['barrio'] ?? '').toString(),
+      horario: (m['horario'] ?? '').toString(),
+      src: m['src']?.toString(),
+    );
+  }
+}
+
+final class SelectedDelitoAutomotor extends SelectedFeature {
+  const SelectedDelitoAutomotor(super.lngLat, this.props, {super.geometry});
+  final DelitoAutomotorProps props;
+}
+
+final class SelectedRiesgoHidrico extends SelectedFeature {
+  const SelectedRiesgoHidrico(super.lngLat, this.props, {super.geometry});
+  final RiesgoHidricoProps props;
+}
+
+final class SelectedCorteObra extends SelectedFeature {
+  const SelectedCorteObra(super.lngLat, this.props, {super.geometry});
+  final CorteObraProps props;
+}
+
+final class SelectedContenedor extends SelectedFeature {
+  const SelectedContenedor(super.lngLat, this.props, {super.geometry});
+  final ContenedorProps props;
+}
+
+final class SelectedPlayaPublica extends SelectedFeature {
+  const SelectedPlayaPublica(super.lngLat, this.props, {super.geometry});
+  final PlayaPublicaProps props;
+}
+
+final class SelectedCamaraControl extends SelectedFeature {
+  const SelectedCamaraControl(super.lngLat, this.props, {super.geometry});
+  final CamaraControlProps props;
+}
+
+final class SelectedCargadorEv extends SelectedFeature {
+  const SelectedCargadorEv(super.lngLat, this.props, {super.geometry});
+  final CargadorEvProps props;
+}
+
+final class SelectedArboladoRiesgo extends SelectedFeature {
+  const SelectedArboladoRiesgo(super.lngLat, this.props, {super.geometry});
+  final ArboladoRiesgoProps props;
+}
+
+final class SelectedEstadioAcarreo extends SelectedFeature {
+  const SelectedEstadioAcarreo(super.lngLat, this.props, {super.geometry});
+  final EstadioAcarreoProps props;
 }
 
 String _parseLado(Object? raw) {

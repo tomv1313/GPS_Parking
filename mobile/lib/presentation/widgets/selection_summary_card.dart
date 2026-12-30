@@ -564,6 +564,277 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               _MetaLine(label: 'Autor', value: report.authorName),
           ],
         );
+
+      case SelectedDelitoAutomotor(:final props):
+        final artHour = toArtParts(widget.nowMs).hour;
+        final isNight = artHour >= 20 || artHour < 6;
+        final activeNiv = isNight
+            ? (props.nivN > 0 ? props.nivN : props.niv)
+            : (props.nivD > 0 ? props.nivD : props.niv);
+        final nivLabel = activeNiv >= 4
+            ? 'Incidencia muy alta'
+            : activeNiv == 3
+                ? 'Incidencia alta'
+                : activeNiv == 2
+                    ? 'Incidencia moderada'
+                    : 'Incidencia baja';
+        final accent = activeNiv >= 4
+            ? const Color(0xFFB91C1C)
+            : activeNiv == 3
+                ? const Color(0xFFEA580C)
+                : activeNiv == 2
+                    ? const Color(0xFFF59E0B)
+                    : const Color(0xFF16A34A);
+        final barrio = formatCabaBarrio(props.barrio);
+        final sub = _joinNonEmpty([
+          barrio,
+          'Grilla 200 m (${props.per})',
+        ]);
+        return _SimpleCardBody(
+          title: 'Zona de Robo / Hurto Automotor',
+          subtitle: sub,
+          copyAddressText: barrio.isNotEmpty ? barrio : 'CABA',
+          detail:
+              '$nivLabel (${isNight ? 'horario nocturno' : 'horario diurno'}) · ${props.tot} hechos totales (${props.dia} día · ${props.noc} noche). Fuente: Mapa del Delito GCBA.',
+          accent: accent,
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            _MetaLine(
+              label: 'Día (06–19 h) / Noche (20–05 h)',
+              value: '${props.dia} día · ${props.noc} noche',
+            ),
+            _MetaLine(
+              label: 'Modalidad',
+              value: '${props.hurto} hurtos · ${props.robo} robos',
+            ),
+          ],
+        );
+
+      case SelectedRiesgoHidrico(:final props):
+        final isCrit = props.kind == 'sector_critico';
+        return _SimpleCardBody(
+          title: props.nombre.isNotEmpty
+              ? props.nombre
+              : 'Zona de Riesgo Hídrico',
+          subtitle: props.comuna.isNotEmpty
+              ? 'Comuna ${props.comuna} · CABA'
+              : 'Código Urbanístico GCBA',
+          copyAddressText: props.nombre,
+          detail: props.detalle.isNotEmpty
+              ? props.detalle
+              : 'Evitá estacionar en zonas bajas o bocacalles anegables ante pronóstico de lluvias intensas o tormenta.',
+          accent: isCrit ? const Color(0xFF0369A1) : const Color(0xFF0284C7),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            _MetaLine(
+              label: 'Clasificación',
+              value: isCrit
+                  ? 'Sector crítico de anegamiento'
+                  : 'Cuenca / zona inundable',
+            ),
+            if (props.supM2 > 0)
+              _MetaLine(
+                label: 'Superficie',
+                value: '${(props.supM2 / 10000).toStringAsFixed(1)} ha',
+              ),
+          ],
+        );
+
+      case SelectedCorteObra(:final props):
+        final isLive = props.kind == 'corte_vivo';
+        final cleanStreet = formatCabaAddress(props.nombre);
+        return _SimpleCardBody(
+          title: isLive
+              ? 'Corte de Tránsito en Vivo'
+              : 'Obra Vial / Tramo en Construcción',
+          subtitle: cleanStreet.isNotEmpty ? cleanStreet : props.nombre,
+          copyAddressText: cleanStreet.isNotEmpty ? cleanStreet : props.nombre,
+          detail: _joinNonEmpty([props.detalle, props.horario]),
+          accent: const Color(0xFFDC2626),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            _MetaLine(
+              label: 'Fuente',
+              value: isLive
+                  ? 'API Transporte GCBA (en vivo)'
+                  : 'OpenStreetMap (obras viales)',
+            ),
+          ],
+        );
+
+      case SelectedContenedor(:final props):
+        final isVerde = props.kind == 'verde';
+        final cleanAddr = formatCabaAddress(props.dir);
+        final sub = _joinNonEmpty([cleanAddr, formatCabaBarrio(props.barrio)]);
+        return _SimpleCardBody(
+          title: isVerde
+              ? 'Contenedor Verde (Reciclables)'
+              : 'Contenedor de Residuos en Calzada',
+          subtitle: sub,
+          copyAddressText: cleanAddr.isNotEmpty ? cleanAddr : sub,
+          detail:
+              'Ocupa ~2–3 m de cordón. Dejá margen para la maniobra del camión recolector y evitar obstrucciones o roces.',
+          accent: isVerde ? const Color(0xFF16A34A) : const Color(0xFF475569),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            if (props.eq.isNotEmpty)
+              _MetaLine(label: 'Tipo de carga', value: props.eq),
+            const _MetaLine(label: 'Fuente', value: 'GCBA Higiene Urbana'),
+          ],
+        );
+
+      case SelectedPlayaPublica(:final props):
+        final cleanAddr = formatCabaAddress(props.dir);
+        final sub = _joinNonEmpty([cleanAddr, formatCabaBarrio(props.barrio)]);
+        return _SimpleCardBody(
+          title: props.nombre.isNotEmpty
+              ? props.nombre
+              : 'Playa Pública Concesionada',
+          subtitle: sub,
+          copyAddressText: cleanAddr.isNotEmpty ? cleanAddr : props.nombre,
+          detail: props.tipo.isNotEmpty
+              ? '${props.tipo} · Playa concesionada GCBA.'
+              : 'Estacionamiento público concesionado GCBA (movilidad sustentable).',
+          accent: const Color(0xFF0F766E),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            if (props.tipo.isNotEmpty)
+              _MetaLine(label: 'Modalidad', value: props.tipo),
+            const _MetaLine(label: 'Fuente', value: 'GCBA Datos Abiertos'),
+          ],
+        );
+
+      case SelectedCamaraControl(:final props):
+        final cleanAddr = formatCabaAddress(props.dir);
+        return _SimpleCardBody(
+          title: 'Cámara Fija de Control Vehicular',
+          subtitle: cleanAddr.isNotEmpty ? cleanAddr : props.id,
+          copyAddressText: cleanAddr.isNotEmpty ? cleanAddr : props.id,
+          detail:
+              '${props.tipo.isNotEmpty ? props.tipo : 'Fiscalización electrónica'} · Control oficial de tránsito y mal estacionamiento (GCBA).',
+          accent: const Color(0xFFC026D3),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            if (props.tipo.isNotEmpty)
+              _MetaLine(label: 'Tipo', value: props.tipo),
+            if (props.id.isNotEmpty)
+              _MetaLine(label: 'Equipo GCBA', value: props.id),
+          ],
+        );
+
+      case SelectedCargadorEv(:final props):
+        final cleanAddr = formatCabaAddress(props.dir);
+        final sub = _joinNonEmpty([cleanAddr, formatCabaBarrio(props.barrio)]);
+        return _SimpleCardBody(
+          title: props.nombre.isNotEmpty
+              ? props.nombre
+              : 'Cargador Eléctrico (EV)',
+          subtitle: sub.isNotEmpty ? sub : props.op,
+          copyAddressText: cleanAddr.isNotEmpty ? cleanAddr : props.nombre,
+          detail: _joinNonEmpty([
+            if (props.op.isNotEmpty) 'Red: ${props.op}',
+            props.conn,
+            props.acceso,
+          ]),
+          accent: const Color(0xFF059669),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            if (props.conn.isNotEmpty)
+              _MetaLine(label: 'Conectores', value: props.conn),
+            if (props.acceso.isNotEmpty)
+              _MetaLine(label: 'Acceso', value: props.acceso),
+            if (props.horas.isNotEmpty)
+              _MetaLine(label: 'Horario', value: props.horas),
+            if (props.cap.isNotEmpty)
+              _MetaLine(label: 'Puestos', value: props.cap),
+          ],
+        );
+
+      case SelectedArboladoRiesgo(:final props):
+        final nivLabel = props.niv >= 3
+            ? 'Copa muy densa / gran porte'
+            : props.niv == 2
+                ? 'Arbolado denso'
+                : 'Arbolado moderado';
+        return _SimpleCardBody(
+          title: 'Arbolado Lineal de Gran Porte',
+          subtitle: _joinNonEmpty([
+            if (props.com.isNotEmpty) 'Comuna ${props.com}',
+            'Celda 140 m (árboles ≥ 12 m)',
+          ]),
+          copyAddressText: 'Arbolado ${props.esp}',
+          detail:
+              '$nivLabel · ${props.cnt} árboles grandes (hasta ${props.maxH} m, especie dominante: ${props.esp}). Útil para sombra y para evitar caída de ramas con viento fuerte o tormenta.',
+          accent: const Color(0xFF15803D),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            _MetaLine(label: 'Ejemplares', value: '${props.cnt} árboles'),
+            _MetaLine(label: 'Altura máx.', value: '${props.maxH} m'),
+            if (props.esp.isNotEmpty)
+              _MetaLine(label: 'Especie', value: props.esp),
+          ],
+        );
+
+      case SelectedEstadioAcarreo(:final props):
+        final isPlaya = props.kind == 'playa_acarreo';
+        final cleanAddr = formatCabaAddress(props.dir);
+        final sub = _joinNonEmpty([cleanAddr, formatCabaBarrio(props.barrio)]);
+        return _SimpleCardBody(
+          title: isPlaya
+              ? props.nombre
+              : props.kind == 'estadio_zona'
+                  ? props.nombre
+                  : 'Estadio / Eventos: ${props.nombre}',
+          subtitle: sub,
+          copyAddressText: cleanAddr.isNotEmpty ? cleanAddr : props.nombre,
+          detail: isPlaya
+              ? '${props.horario}. Llevá DNI, licencia, cédula y seguro al día. Consultá primero tu patente en "Dónde está mi auto" (buenosaires.gob.ar).'
+              : props.horario.isNotEmpty
+                  ? props.horario
+                  : 'Operativos de corte, prohibición temporal y acarreo en días de partidos o recitales.',
+          accent: isPlaya ? const Color(0xFFEA580C) : const Color(0xFF7C3AED),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+          extraMeta: [
+            _MetaLine(
+              label: 'Tipo',
+              value: isPlaya
+                  ? 'Playa Oficial de Acarreo GCBA (24 h)'
+                  : 'Polo de eventos masivos (±320 m)',
+            ),
+            if (isPlaya)
+              const _MetaLine(
+                label: 'WhatsApp / Línea',
+                value: '+54 11 4025-9298 · 147',
+              ),
+          ],
+        );
     }
   }
 }
@@ -809,6 +1080,16 @@ String _shortLayerTag(SelectedFeature feat) {
     SelectedViaRestringida() => 'Vía restr.',
     SelectedZonaRestringida() => 'Zona restr.',
     SelectedReport() => 'Comunidad',
+    SelectedDelitoAutomotor() => 'Delito auto',
+    SelectedRiesgoHidrico() => 'Inundable',
+    SelectedCorteObra() => 'Corte/Obra',
+    SelectedContenedor() => 'Contenedor',
+    SelectedPlayaPublica() => 'Playa púb.',
+    SelectedCamaraControl() => 'Cámara',
+    SelectedCargadorEv() => 'Cargador EV',
+    SelectedArboladoRiesgo() => 'Arbolado',
+    SelectedEstadioAcarreo(:final props) =>
+      props.kind == 'playa_acarreo' ? 'Playa grúa' : 'Estadio',
   };
 }
 

@@ -132,21 +132,33 @@ test('FIAB street fair evaluator warns when parking overnight before fair mornin
   assert.deepEqual(dowStates.crossingDows, [2]);
 });
 
-test('sanitizePreferences migrates v1 visibleLayerChips to include new v2 restriction chips', () => {
+test('sanitizePreferences migrates v1/v2 visibleLayerChips to include v2 and v3 chips', () => {
   const migrated = sanitizePreferences({
     visibleLayerChips: ['veredas', 'busZones', 'garages'],
   });
-  assert.equal(migrated.layerChipsVersion, 2);
+  assert.equal(migrated.layerChipsVersion, 3);
   assert.ok(migrated.visibleLayerChips.includes('entornos'));
   assert.ok(migrated.visibleLayerChips.includes('zonasRestringidas'));
   assert.ok(migrated.visibleLayerChips.includes('extrasUrbanos'));
+  assert.ok(migrated.visibleLayerChips.includes('delitoAutomotor'));
+  assert.ok(migrated.visibleLayerChips.includes('cargadoresEv'));
+  assert.ok(migrated.visibleLayerChips.includes('estadiosAcarreo'));
 
-  // Explicit v2 user hiding entornos must be respected
+  // Explicit v2 user hiding entornos stays hidden, while new v3 chips are added
   const explicitV2 = sanitizePreferences({
     layerChipsVersion: 2,
     visibleLayerChips: ['veredas', 'busZones'],
   });
+  assert.equal(explicitV2.layerChipsVersion, 3);
   assert.ok(!explicitV2.visibleLayerChips.includes('entornos'));
+  assert.ok(explicitV2.visibleLayerChips.includes('delitoAutomotor'));
+
+  // Explicit v3 user hiding delitoAutomotor must be respected
+  const explicitV3 = sanitizePreferences({
+    layerChipsVersion: 3,
+    visibleLayerChips: ['veredas', 'busZones'],
+  });
+  assert.ok(!explicitV3.visibleLayerChips.includes('delitoAutomotor'));
 });
 
 test('normalizeStreetForBlinkay formats GCBA names, Spanish accents, and preserves parity', () => {
@@ -396,6 +408,15 @@ test('isSelectedFeatureVisibleInLayers hides selected feature when its layer is 
     metrobus: true,
     community: true,
     onlyMapillaryAlerts: false,
+    delitoAutomotor: false,
+    riesgoHidrico: false,
+    cortesTransito: false,
+    contenedores: false,
+    playasPublicas: false,
+    camarasControl: false,
+    cargadoresEv: false,
+    arboladoRiesgo: false,
+    estadiosAcarreo: false,
   };
 
   const cajon = {
@@ -405,6 +426,22 @@ test('isSelectedFeatureVisibleInLayers hides selected feature when its layer is 
   };
   assert.equal(isSelectedFeatureVisibleInLayers(cajon, baseLayers), true);
   assert.equal(isSelectedFeatureVisibleInLayers(cajon, { ...baseLayers, cajones: false }), false);
+
+  const evCharger = {
+    type: 'cargador_ev',
+    lngLat: [-58.4141, -34.5762],
+    props: { nombre: 'YPF Punto Eléctrico', op: 'YPF', conn: 'CCS2', dir: 'Av. del Libertador', barrio: 'Palermo', acceso: 'Público', horas: '24 h', cap: '2' },
+  };
+  assert.equal(isSelectedFeatureVisibleInLayers(evCharger, baseLayers), false);
+  assert.equal(isSelectedFeatureVisibleInLayers(evCharger, { ...baseLayers, cargadoresEv: true }), true);
+
+  const delito = {
+    type: 'delito_automotor',
+    lngLat: [-58.4, -34.6],
+    props: { id: 'hx_1', tot: 12, dia: 5, noc: 7, robo: 2, hurto: 10, niv: 3, niv_d: 2, niv_n: 4, barrio: 'Almagro' },
+  };
+  assert.equal(isSelectedFeatureVisibleInLayers(delito, baseLayers), false);
+  assert.equal(isSelectedFeatureVisibleInLayers(delito, { ...baseLayers, delitoAutomotor: true }), true);
 
   const normalVereda = {
     type: 'vereda',

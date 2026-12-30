@@ -301,6 +301,83 @@ class ParkingLegendSheet extends StatelessWidget {
                       detail: 'Señales relevadas automáticamente (CC BY-SA 4.0)',
                       dimmed: !layers.mapillary,
                     ),
+                    const SizedBox(height: 14),
+                    const _SectionTitle(title: 'Capas de contexto urbano y seguridad'),
+                    _LegendItem(
+                      swatch: const _LineSwatch(color: Color(0xFFDC2626)),
+                      label:
+                          'Delito automotor (${regimeSnapshot.isNightTime ? 'noche 20–05 h' : 'día 06–19 h'})',
+                      detail:
+                          'Grilla 200 m de robo/hurto automotor (GCBA 2024–2025) con color dinámico día/noche',
+                      dimmed: !layers.delitoAutomotor,
+                    ),
+                    _LegendItem(
+                      swatch: const _LineSwatch(
+                        color: Color(0xFF0284C7),
+                        dashed: true,
+                      ),
+                      label: 'Zonas inundables / riesgo hídrico',
+                      detail:
+                          'Plano 7.2.8.3.1 GCBA y sectores críticos de anegamiento por precipitación',
+                      dimmed: !layers.riesgoHidrico,
+                    ),
+                    _LegendItem(
+                      swatch: const _LineSwatch(
+                        color: Color(0xFFDC2626),
+                        dashed: true,
+                      ),
+                      label: 'Cortes y obras viales',
+                      detail: 'Tramos en obra registrados en OSM (verificá vallado y desvíos)',
+                      dimmed: !layers.cortesTransito,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(color: Color(0xFF475569)),
+                      label: 'Contenedores en calzada (zoom ≥ 15)',
+                      detail: 'Gris: residuos húmedos · Verde: reciclables (dejar margen para camión)',
+                      dimmed: !layers.contenedores,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFF0F766E),
+                        borderColor: Color(0xFFCCFBF1),
+                        letter: 'P',
+                      ),
+                      label: 'Playas públicas concesionadas (P)',
+                      detail: 'Estacionamientos concesionados de movilidad sustentable GCBA',
+                      dimmed: !layers.playasPublicas,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(color: Color(0xFFC026D3)),
+                      label: 'Cámaras fijas de control vehicular',
+                      detail: 'Fiscalización electrónica (analítica de video, cinemómetros y pesados)',
+                      dimmed: !layers.camarasControl,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFF059669),
+                        borderColor: Color(0xFFFEF08A),
+                        letter: '⚡',
+                      ),
+                      label: 'Cargadores eléctricos (EV)',
+                      detail: 'Catálogo EV Baquía extendido (OSM + YPF, Chargebox, Shell y garajes EV)',
+                      dimmed: !layers.cargadoresEv,
+                    ),
+                    _LegendItem(
+                      swatch: const _LineSwatch(color: Color(0xFF15803D)),
+                      label: 'Arbolado de gran porte',
+                      detail: 'Celdas 140 m con árboles ≥ 12 m o DAP ≥ 45 cm (sombra / riesgo de ramas)',
+                      dimmed: !layers.arboladoRiesgo,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFFEA580C),
+                        borderColor: Color(0xFFFEF08A),
+                        letter: 'G',
+                      ),
+                      label: 'Estadios (±320 m) y Playas de acarreo (G)',
+                      detail: 'Polos de eventos masivos (★) y playas oficiales de retiro de grúa 24 h (G)',
+                      dimmed: !layers.estadiosAcarreo,
+                    ),
                   ],
                 ),
               ),

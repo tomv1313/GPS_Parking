@@ -39,8 +39,19 @@ export interface StoredPreferences {
 }
 
 const PREFS_KEY = 'baquia_prefs_v1';
-const CURRENT_CHIPS_VERSION = 2;
+const CURRENT_CHIPS_VERSION = 3;
 const V2_NEW_CHIPS: LayerChipKey[] = ['entornos', 'zonasRestringidas', 'extrasUrbanos'];
+const V3_NEW_CHIPS: LayerChipKey[] = [
+  'delitoAutomotor',
+  'riesgoHidrico',
+  'cortesTransito',
+  'contenedores',
+  'playasPublicas',
+  'camarasControl',
+  'cargadoresEv',
+  'arboladoRiesgo',
+  'estadiosAcarreo',
+];
 const VALID_CHIP_SET = new Set<LayerChipKey>(ALL_LAYER_CHIP_KEYS);
 const VALID_SCALES = new Set<UiScale>(['normal', 'large', 'xlarge']);
 const VALID_ANCHORS = new Set<NearbyAnchorMode>(['auto', 'gps', 'search', 'center']);
@@ -99,8 +110,16 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
         chips.push(item as LayerChipKey);
       }
     }
-    if (savedVer < CURRENT_CHIPS_VERSION) {
+    if (savedVer < 2) {
       for (const added of V2_NEW_CHIPS) {
+        if (!seen.has(added)) {
+          seen.add(added);
+          chips.push(added);
+        }
+      }
+    }
+    if (savedVer < 3) {
+      for (const added of V3_NEW_CHIPS) {
         if (!seen.has(added)) {
           seen.add(added);
           chips.push(added);

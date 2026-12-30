@@ -125,6 +125,18 @@ interface CachedGeocodeEntry {
   ts: number;
 }
 
+interface CabaClimaSnapshot {
+  ok: boolean;
+  rainMm: number;
+  maxRain6h: number;
+  windKmh: number;
+  gustKmh: number;
+  rainAlert: boolean;
+  windAlert: boolean;
+  stormActive: boolean;
+  source: string;
+}
+
 const DEFAULT_LAYERS: LayerVisibility = {
   veredas: true,
   busZones: true,
@@ -138,6 +150,15 @@ const DEFAULT_LAYERS: LayerVisibility = {
   metrobus: true,
   community: false,
   onlyMapillaryAlerts: false,
+  delitoAutomotor: false,
+  riesgoHidrico: false,
+  cortesTransito: false,
+  contenedores: false,
+  playasPublicas: false,
+  camarasControl: false,
+  cargadoresEv: false,
+  arboladoRiesgo: false,
+  estadiosAcarreo: false,
 };
 
 const ENTORNO_META: Record<
@@ -1314,9 +1335,52 @@ export function App() {
   const nearbyRadiusMeters = appSettings.nearbyEnabled ? appSettings.nearbyRadiusMeters : null;
 
   const artStart = toArtParts(activeStartMs);
+  const isNightTime = artStart.hour >= 20 || artStart.hour < 6;
   const todayHolidayName = HOLIDAY_MAP.get(artStart.isoDate);
   const tomorrowIso = toArtParts(activeStartMs + 86_400_000).isoDate;
   const tomorrowHolidayName = HOLIDAY_MAP.get(tomorrowIso);
+
+  // Lazy weather snapshot (Open-Meteo via /api/clima) when flood or tree layers are active
+  const [climaSnapshot, setClimaSnapshot] = useState<CabaClimaSnapshot | null>(null);
+  const [liveCortes, setLiveCortes] = useState<GeoJSON.Feature[]>([]);
+  const [liveCortesStatus, setLiveCortesStatus] = useState<string>('');
+
+  useEffect(() => {
+    if (appSettings.offlineMode || (!layers.riesgoHidrico && !layers.arboladoRiesgo) || climaSnapshot) return;
+    let cancelled = false;
+    fetch('/api/clima')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data === 'object') {
+          setClimaSnapshot(data as CabaClimaSnapshot);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [layers.riesgoHidrico, layers.arboladoRiesgo, appSettings.offlineMode, climaSnapshot]);
+
+  useEffect(() => {
+    if (appSettings.offlineMode || !layers.cortesTransito || liveCortesStatus) return;
+    let cancelled = false;
+    fetch('/api/cortes')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data === 'object') {
+          if (Array.isArray(data.features)) {
+            setLiveCortes(data.features as GeoJSON.Feature[]);
+          }
+          setLiveCortesStatus(data.live ? 'live' : 'offline');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLiveCortesStatus('offline');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [layers.cortesTransito, appSettings.offlineMode, liveCortesStatus]);
 
   // Memoize selected vereda evaluation & Blinkay normalization so reminderPreview & inspector share 1 computation
   const selectedVeredaRule = selected?.type === 'vereda' ? selected.props.rule : null;
@@ -1663,6 +1727,8 @@ export function App() {
             embajadaWindow={embajadaWindow}
             feriaActiveDows={feriaDowStates.activeNowDows}
             feriaCrossingDows={feriaDowStates.crossingDows}
+            isNightTime={isNightTime}
+            liveCortesFeatures={liveCortes}
             reports={reports}
             activeSession={activeSession}
             reportPickMode={Boolean(user && reportPickMode)}
@@ -1807,6 +1873,31 @@ export function App() {
                   {LAYER_CHIP_LABELS.onlyMapillaryAlerts}
                 </button>
               )}
+              {(
+                [
+                  'delitoAutomotor',
+                  'riesgoHidrico',
+                  'cortesTransito',
+                  'contenedores',
+                  'playasPublicas',
+                  'camarasControl',
+                  'cargadoresEv',
+                  'arboladoRiesgo',
+                  'estadiosAcarreo',
+                ] as const
+              ).map((chipKey) =>
+                appSettings.visibleLayerChips.includes(chipKey) ? (
+                  <button
+                    key={chipKey}
+                    type="button"
+                    className={`btn chip ${layers[chipKey] ? 'on' : ''}`}
+                    onClick={() => toggleLayer(chipKey)}
+                  >
+                    <LayerSwatch chip={chipKey} />
+                    {LAYER_CHIP_LABELS[chipKey]}
+                  </button>
+                ) : null,
+              )}
               <label
                 className={`btn chip ${appSettings.nearbyEnabled ? 'radius-on' : ''}`}
                 style={{ gap: 3, padding: '2px 6px' }}
@@ -1868,6 +1959,15 @@ export function App() {
             layers.metrobus ||
             layers.garages ||
             layers.mapillary ||
+            layers.delitoAutomotor ||
+            layers.riesgoHidrico ||
+            layers.cortesTransito ||
+            layers.contenedores ||
+            layers.playasPublicas ||
+            layers.camarasControl ||
+            layers.cargadoresEv ||
+            layers.arboladoRiesgo ||
+            layers.estadiosAcarreo ||
             appSettings.nearbyEnabled ||
             layers.community) && (
             <div className="glass-box map-legend">
@@ -2024,6 +2124,51 @@ export function App() {
                   {layers.community && (
                     <span>
                       <i className="swatch dot" style={{ background: '#e11d48', border: '1.5px solid #fef08a' }} /> Reporte
+                    </span>
+                  )}
+                  {layers.delitoAutomotor && (
+                    <span>
+                      <LayerSwatch chip="delitoAutomotor" /> Delito automotor ({isNightTime ? 'noche 20–05 h' : 'día 06–19 h'})
+                    </span>
+                  )}
+                  {layers.riesgoHidrico && (
+                    <span>
+                      <LayerSwatch chip="riesgoHidrico" /> Zona inundable / anegamiento
+                    </span>
+                  )}
+                  {layers.cortesTransito && (
+                    <span>
+                      <LayerSwatch chip="cortesTransito" /> Obras / cortes viales
+                    </span>
+                  )}
+                  {layers.contenedores && (
+                    <span>
+                      <LayerSwatch chip="contenedores" /> Contenedores (z15+: gris húmedo · verde recicl.)
+                    </span>
+                  )}
+                  {layers.playasPublicas && (
+                    <span>
+                      <LayerSwatch chip="playasPublicas" /> Playa pública concesionada
+                    </span>
+                  )}
+                  {layers.camarasControl && (
+                    <span>
+                      <LayerSwatch chip="camarasControl" /> Cámara de control / fotomulta
+                    </span>
+                  )}
+                  {layers.cargadoresEv && (
+                    <span>
+                      <LayerSwatch chip="cargadoresEv" /> Cargador eléctrico (EV)
+                    </span>
+                  )}
+                  {layers.arboladoRiesgo && (
+                    <span>
+                      <LayerSwatch chip="arboladoRiesgo" /> Arbolado gran porte (ramas/viento)
+                    </span>
+                  )}
+                  {layers.estadiosAcarreo && (
+                    <span>
+                      <LayerSwatch chip="estadiosAcarreo" /> Estadios (±320 m) · Playas de acarreo
                     </span>
                   )}
                 </>
@@ -2991,6 +3136,349 @@ export function App() {
                         .join(' · ')}
                       onCopied={handleCopiedField}
                     />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'delito_automotor' ? (
+              (() => {
+                const dp = selected.props;
+                const activeNiv = isNightTime ? Number(dp.niv_n || dp.niv || 1) : Number(dp.niv_d || dp.niv || 1);
+                const nivLabel =
+                  activeNiv >= 4 ? 'Incidencia muy alta' : activeNiv === 3 ? 'Incidencia alta' : activeNiv === 2 ? 'Incidencia moderada' : 'Incidencia baja';
+                const badgeClass = activeNiv >= 4 ? 'danger' : activeNiv === 3 ? 'warn' : activeNiv === 2 ? 'warn' : 'ok';
+                const barrio = formatCabaBarrio(dp.barrio);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>Zona de Robo / Hurto Automotor</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {barrio ? `${barrio} · ` : ''}Grilla 200 m ({dp.per || '2024–2025'})
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className={`badge ${badgeClass}`}>
+                        {nivLabel} ({isNightTime ? 'horario nocturno' : 'horario diurno'})
+                      </span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Casos totales ({dp.per || '2024–2025'})</span>
+                      <strong>{dp.tot} hechos</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Día (06–19 h) / Noche (20–05 h)</span>
+                      <strong>
+                        {dp.dia} día · {dp.noc} noche
+                      </strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Modalidad</span>
+                      <strong>
+                        {dp.hurto} hurtos · {dp.robo} robos
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Fuente oficial: Mapa del Delito GCBA (Datos Abiertos 2024–2025). Dato estadístico histórico orientativo; evitá dejar objetos a la vista.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'riesgo_hidrico' ? (
+              (() => {
+                const rp = selected.props;
+                const isCrit = rp.kind === 'sector_critico';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{rp.nombre || 'Zona de Riesgo Hídrico'}</strong>
+                        {rp.comuna && <div style={{ fontSize: 11, color: 'var(--muted)' }}>Comuna {rp.comuna} · CABA</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className={`badge ${isCrit ? 'danger' : 'warn'}`}>
+                        {isCrit ? 'Sector crítico de anegamiento' : 'Cuenca / zona inundable'}
+                      </span>
+                      {climaSnapshot?.ok && (
+                        <span className={`badge ${climaSnapshot.rainAlert ? 'danger' : 'ok'}`}>
+                          {climaSnapshot.rainAlert
+                            ? `🌧 Lluvia/alerta activa (${climaSnapshot.maxRain6h} mm/h)`
+                            : `Clima CABA: sin lluvia intensa (${climaSnapshot.rainMm} mm)`}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, lineHeight: 1.4 }}>{rp.detalle}</div>
+                    {Number(rp.sup_m2 || 0) > 0 && (
+                      <div className="kv-row">
+                        <span>Superficie de cuenca</span>
+                        <strong>{(Number(rp.sup_m2) / 10_000).toFixed(1)} ha</strong>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Evitá estacionar en zonas bajas o bocacalles anegables si hay pronóstico de tormenta o alerta del SMN.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'corte_obra' ? (
+              (() => {
+                const cp = selected.props;
+                const isLive = cp.kind === 'corte_vivo';
+                const cleanStreet = formatCabaAddress(cp.nombre);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{isLive ? 'Corte de Tránsito en Vivo' : 'Obra Vial / Tramo en Construcción'}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cleanStreet || cp.nombre}</div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge danger">{isLive ? 'API Transporte GCBA (en vivo)' : 'Obra vial registrada (OSM)'}</span>
+                    {cp.detalle && (
+                      <div className="kv-row">
+                        <span>Detalle</span>
+                        <strong>{cp.detalle}</strong>
+                      </div>
+                    )}
+                    {cp.horario && (
+                      <div className="kv-row">
+                        <span>Estado</span>
+                        <strong>{cp.horario}</strong>
+                      </div>
+                    )}
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanStreet || cp.nombre} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'contenedor' ? (
+              (() => {
+                const kp = selected.props;
+                const isVerde = kp.kind === 'verde';
+                const cleanAddr = formatCabaAddress(kp.dir);
+                const barrio = formatCabaBarrio(kp.barrio);
+                const sub = [cleanAddr, barrio].filter(Boolean).join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          {isVerde ? 'Contenedor Verde (Reciclables)' : 'Contenedor de Residuos en Calzada'}
+                        </strong>
+                        {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge warn">Ocupa ~2–3 m de cordón · no obstruir descarga</span>
+                    {kp.eq && (
+                      <div className="kv-row">
+                        <span>Tipo de carga</span>
+                        <strong>{kp.eq}</strong>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Dejá margen suficiente para la maniobra del camión recolector y evitar roces o multas por obstrucción. Fuente: GCBA Higiene Urbana.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || sub} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'playa_publica' ? (
+              (() => {
+                const pp = selected.props;
+                const cleanAddr = formatCabaAddress(pp.dir);
+                const barrio = formatCabaBarrio(pp.barrio);
+                const sub = [cleanAddr, barrio].filter(Boolean).join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{pp.nombre || 'Playa Pública Concesionada'}</strong>
+                        {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge ok">Playa pública concesionada GCBA</span>
+                    {pp.tipo && (
+                      <div className="kv-row">
+                        <span>Modalidad</span>
+                        <strong>{pp.tipo}</strong>
+                      </div>
+                    )}
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || pp.nombre} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'camara_control' ? (
+              (() => {
+                const cm = selected.props;
+                const cleanAddr = formatCabaAddress(cm.dir);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>Cámara Fija de Control Vehicular</strong>
+                        {cleanAddr && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cleanAddr}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge danger">{cm.tipo || 'Fiscalización electrónica'}</span>
+                    {cm.id && (
+                      <div className="kv-row">
+                        <span>Equipo GCBA</span>
+                        <strong>{cm.id}</strong>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Punto oficial con fiscalización electrónica (mal estacionamiento, carriles exclusivos, senda peatonal o velocidad). Fuente: GCBA Tránsito.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || cm.id} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'cargador_ev' ? (
+              (() => {
+                const evp = selected.props;
+                const cleanAddr = formatCabaAddress(evp.dir);
+                const barrio = formatCabaBarrio(evp.barrio);
+                const sub = [cleanAddr, barrio].filter(Boolean).join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{evp.nombre || 'Cargador Eléctrico (EV)'}</strong>
+                        {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className="badge ok">⚡ {evp.op || 'Red EV'}</span>
+                      {evp.acceso && <span className="badge temp">{evp.acceso}</span>}
+                    </div>
+                    {evp.conn && (
+                      <div className="kv-row">
+                        <span>Conectores / Potencia</span>
+                        <strong>{evp.conn}</strong>
+                      </div>
+                    )}
+                    {evp.horas && (
+                      <div className="kv-row">
+                        <span>Horario</span>
+                        <strong>{evp.horas}</strong>
+                      </div>
+                    )}
+                    {evp.cap && (
+                      <div className="kv-row">
+                        <span>Puestos de carga</span>
+                        <strong>{evp.cap}</strong>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Catálogo EV Baquía extendido (OpenStreetMap + red pública CABA). Confirmá disponibilidad y conector en la app del operador.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || evp.nombre} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'arbolado_riesgo' ? (
+              (() => {
+                const ap = selected.props;
+                const niv = Number(ap.niv || 1);
+                const nivLabel = niv >= 3 ? 'Copa muy densa / gran porte' : niv === 2 ? 'Arbolado denso' : 'Arbolado moderado';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>Arbolado Lineal de Gran Porte</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {ap.com ? `Comuna ${ap.com} · ` : ''}Celda 140 m (árboles ≥ 12 m o DAP ≥ 45 cm)
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      <span className={`badge ${niv >= 3 ? 'warn' : 'ok'}`}>{nivLabel}</span>
+                      {climaSnapshot?.ok && (
+                        <span className={`badge ${climaSnapshot.windAlert ? 'danger' : 'ok'}`}>
+                          {climaSnapshot.windAlert
+                            ? `💨 Ráfagas fuertes (${climaSnapshot.gustKmh} km/h) · riesgo de ramas`
+                            : `Viento CABA: ${climaSnapshot.windKmh} km/h (ráf. ${climaSnapshot.gustKmh} km/h)`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="kv-row">
+                      <span>Ejemplares grandes</span>
+                      <strong>{ap.cnt} árboles</strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>Altura máxima / Especie</span>
+                      <strong>
+                        {ap.max_h} m · {ap.esp}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Útil para buscar sombra en días calurosos y evitar caída de ramas ante alertas de viento fuerte o granizo del SMN. Fuente: GCBA Arbolado.
+                    </div>
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={`Arbolado ${ap.esp}`} onCopied={handleCopiedField} />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'estadio_acarreo' ? (
+              (() => {
+                const ea = selected.props;
+                const isPlaya = ea.kind === 'playa_acarreo';
+                const cleanAddr = formatCabaAddress(ea.dir);
+                const barrio = formatCabaBarrio(ea.barrio);
+                const sub = [cleanAddr, barrio].filter(Boolean).join(' · ');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          {isPlaya ? ea.nombre : ea.kind === 'estadio_zona' ? ea.nombre : `Estadio / Polo de Eventos: ${ea.nombre}`}
+                        </strong>
+                        {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className={`badge ${isPlaya ? 'danger' : 'warn'}`}>
+                      {isPlaya ? 'Playa Oficial de Acarreo GCBA (24 h)' : 'Zona de eventos masivos (±320 m)'}
+                    </span>
+                    {ea.horario && (
+                      <div className="kv-row">
+                        <span>{isPlaya ? 'Atención y contacto' : 'Operativos'}</span>
+                        <strong>{ea.horario}</strong>
+                      </div>
+                    )}
+                    {isPlaya && (
+                      <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
+                        Para retirar un vehículo acarreado llevá DNI, licencia, cédula (o autorizado) y seguro al día. Consultá primero por patente en &ldquo;Dónde está mi auto&rdquo; (buenosaires.gob.ar) o WhatsApp +54 11 4025-9298.
+                      </div>
+                    )}
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || ea.nombre} onCopied={handleCopiedField} />
                   </div>
                 );
               })()

@@ -127,5 +127,73 @@ export function LayerSwatch({
       );
     case 'onlyMapillaryAlerts':
       return <i className="chip-swatch dashed" style={{ color: '#f97316' }} aria-hidden="true" />;
+    case 'delitoAutomotor':
+      return (
+        <span className="chip-swatch-tri" aria-hidden="true">
+          <i style={{ background: '#fbbf24' }} />
+          <i style={{ background: '#f97316' }} />
+          <i style={{ background: '#dc2626' }} />
+        </span>
+      );
+    case 'riesgoHidrico':
+      return (
+        <i
+          className="chip-swatch"
+          style={{ background: 'rgba(14, 165, 233, 0.45)', border: '1.5px solid #0284c7', height: 8 }}
+          aria-hidden="true"
+        />
+      );
+    case 'cortesTransito':
+      return <i className="chip-swatch dashed" style={{ color: '#dc2626' }} aria-hidden="true" />;
+    case 'contenedores':
+      return (
+        <span className="chip-swatch-combo" aria-hidden="true">
+          <i className="chip-swatch dot" style={{ background: '#64748b', border: '1.2px solid #ffffff' }} />
+          <i className="chip-swatch dot" style={{ background: '#16a34a', border: '1.2px solid #ffffff' }} />
+        </span>
+      );
+    case 'playasPublicas':
+      return (
+        <i
+          className="chip-swatch-badge"
+          style={{ background: '#0f766e', borderColor: '#ccfbf1' }}
+          aria-hidden="true"
+        >
+          P
+        </i>
+      );
+    case 'camarasControl':
+      return (
+        <i
+          className="chip-swatch dot"
+          style={{ background: '#c026d3', border: '1.5px solid #ffffff' }}
+          aria-hidden="true"
+        />
+      );
+    case 'cargadoresEv':
+      return (
+        <i
+          className="chip-swatch-badge"
+          style={{ background: '#059669', borderColor: '#fef08a' }}
+          aria-hidden="true"
+        >
+          ⚡
+        </i>
+      );
+    case 'arboladoRiesgo':
+      return (
+        <i
+          className="chip-swatch"
+          style={{ background: 'rgba(22, 163, 74, 0.45)', border: '1.5px solid #15803d', height: 8 }}
+          aria-hidden="true"
+        />
+      );
+    case 'estadiosAcarreo':
+      return (
+        <span className="chip-swatch-combo" aria-hidden="true">
+          <i className="chip-swatch dot" style={{ background: '#7c3aed', border: '1.2px solid #ffffff' }} />
+          <i className="chip-swatch dot" style={{ background: '#ea580c', border: '1.2px solid #fef08a' }} />
+        </span>
+      );
   }
 }

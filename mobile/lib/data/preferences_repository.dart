@@ -163,11 +163,22 @@ class StoredPreferences {
 }
 
 const String prefsStorageKey = 'baquia_prefs_v1';
-const int currentChipsVersion = 2;
+const int currentChipsVersion = 3;
 const List<LayerChipKey> _v2NewChips = [
   LayerChipKey.entornos,
   LayerChipKey.zonasRestringidas,
   LayerChipKey.extrasUrbanos,
+];
+const List<LayerChipKey> _v3NewChips = [
+  LayerChipKey.delitoAutomotor,
+  LayerChipKey.riesgoHidrico,
+  LayerChipKey.cortesTransito,
+  LayerChipKey.contenedores,
+  LayerChipKey.playasPublicas,
+  LayerChipKey.camarasControl,
+  LayerChipKey.cargadoresEv,
+  LayerChipKey.arboladoRiesgo,
+  LayerChipKey.estadiosAcarreo,
 ];
 
 const MapViewport defaultCabaView = MapViewport(
@@ -253,8 +264,11 @@ StoredPreferences sanitizePreferences(Object? raw) {
         if (chip != null) seen.add(chip);
       }
     }
-    if (savedVer < currentChipsVersion) {
+    if (savedVer < 2) {
       seen.addAll(_v2NewChips);
+    }
+    if (savedVer < 3) {
+      seen.addAll(_v3NewChips);
     }
     visibleLayerChips =
         LayerChipKey.values.where(seen.contains).toList(growable: false);

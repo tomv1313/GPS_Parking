@@ -255,6 +255,116 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, serverTimeMs: Date.now() });
 });
 
+// Cached CABA weather snapshot (Open-Meteo, no API key) for flood/storm & tree branch warnings
+let climaCache = { data: null, expiresAtMs: 0 };
+app.get('/api/clima', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  const now = Date.now();
+  if (climaCache.data && now < climaCache.expiresAtMs) {
+    return res.json(climaCache.data);
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const url =
+      'https://api.open-meteo.com/v1/forecast?latitude=-34.6037&longitude=-58.3816' +
+      '&current=precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m' +
+      '&hourly=precipitation,wind_gusts_10m&forecast_hours=6&timezone=America%2FArgentina%2FBuenos_Aires';
+    const resp = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) throw new Error(`Open-Meteo HTTP ${resp.status}`);
+    const raw = await resp.json();
+    const cur = raw?.current || {};
+    const hourlyPrecip = Array.isArray(raw?.hourly?.precipitation) ? raw.hourly.precipitation : [];
+    const hourlyGusts = Array.isArray(raw?.hourly?.wind_gusts_10m) ? raw.hourly.wind_gusts_10m : [];
+    const rainMm = Number(cur.precipitation ?? cur.rain ?? 0) || 0;
+    const maxRain6h = Math.max(rainMm, ...hourlyPrecip.map((v) => Number(v) || 0));
+    const windKmh = Number(cur.wind_speed_10m ?? 0) || 0;
+    const gustKmh = Math.max(Number(cur.wind_gusts_10m ?? 0) || 0, ...hourlyGusts.map((v) => Number(v) || 0));
+    const weatherCode = Number(cur.weather_code ?? 0) || 0;
+    const stormActive = weatherCode >= 95 || maxRain6h >= 5;
+    const rainAlert = rainMm >= 1.5 || maxRain6h >= 3.5 || stormActive;
+    const windAlert = gustKmh >= 45 || stormActive;
+    const payload = {
+      ok: true,
+      fetchedAtMs: now,
+      rainMm: Number(rainMm.toFixed(1)),
+      maxRain6h: Number(maxRain6h.toFixed(1)),
+      windKmh: Math.round(windKmh),
+      gustKmh: Math.round(gustKmh),
+      weatherCode,
+      rainAlert,
+      windAlert,
+      stormActive,
+      source: 'Open-Meteo CABA',
+    };
+    climaCache = { data: payload, expiresAtMs: now + 15 * 60_000 };
+    return res.json(payload);
+  } catch {
+    return res.json({
+      ok: false,
+      fetchedAtMs: now,
+      rainMm: 0,
+      maxRain6h: 0,
+      windKmh: 0,
+      gustKmh: 0,
+      weatherCode: 0,
+      rainAlert: false,
+      windAlert: false,
+      stormActive: false,
+      source: 'offline',
+    });
+  }
+});
+
+// Optional live GCBA traffic closures proxy (uses credentials when configured; degrades cleanly to offline OSM layer)
+let cortesCache = { data: null, expiresAtMs: 0 };
+app.get('/api/cortes', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=180');
+  const now = Date.now();
+  if (cortesCache.data && now < cortesCache.expiresAtMs) {
+    return res.json(cortesCache.data);
+  }
+  const clientId = String(process.env.GCBA_TRANSPORTE_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.GCBA_TRANSPORTE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    return res.json({ live: false, fetchedAtMs: now, features: [], note: 'Modo offline OSM (sin credenciales API Transporte GCBA)' });
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const url = `https://apitransporte.buenosaires.gob.ar/transito/v1/cortes?client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}`;
+    const resp = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) throw new Error(`GCBA Transporte HTTP ${resp.status}`);
+    const raw = await resp.json();
+    const rawList = Array.isArray(raw?.features) ? raw.features : Array.isArray(raw) ? raw : [];
+    const features = [];
+    for (const item of rawList.slice(0, 200)) {
+      if (item?.type === 'Feature' && item?.geometry) {
+        const p = item.properties || {};
+        features.push({
+          type: 'Feature',
+          geometry: item.geometry,
+          properties: {
+            id: String(p.id || p.uuid || features.length),
+            kind: 'corte_vivo',
+            nombre: String(p.calle || p.street || p.nombre || 'Corte de tránsito GCBA'),
+            detalle: String(p.descripcion || p.motivo || p.type || 'Corte informado por API Transporte GCBA'),
+            horario: String(p.horario || p.fecha_inicio || 'Vigente ahora'),
+            src: 'gcba_live',
+          },
+        });
+      }
+    }
+    const payload = { live: true, fetchedAtMs: now, features };
+    cortesCache = { data: payload, expiresAtMs: now + 5 * 60_000 };
+    return res.json(payload);
+  } catch {
+    return res.json({ live: false, fetchedAtMs: now, features: [], note: 'API Transporte GCBA no disponible temporalmente' });
+  }
+});
+
 // Admin-only back-office report validation using Mapillary API v4 (CC BY-SA 4.0)
 app.post('/api/admin/validate-mapillary', rateLimitAdmin, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');

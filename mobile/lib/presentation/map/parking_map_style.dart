@@ -31,7 +31,7 @@ const GeoBox cabaMaxBounds = GeoBox(
   north: -34.40,
 );
 
-/// All 13 `source-layer` names inside `caba_estacionamiento.pmtiles`.
+/// All 22 `source-layer` names inside `caba_estacionamiento.pmtiles`.
 const List<String> allPmtilesSourceLayers = [
   'zonas_tarifadas',
   'zonas_restringidas',
@@ -46,15 +46,30 @@ const List<String> allPmtilesSourceLayers = [
   'entornos_restriccion',
   'extras_urbanos',
   'mapillary_signs',
+  'delito_automotor',
+  'riesgo_hidrico',
+  'cortes_obras',
+  'contenedores',
+  'playas_concesionadas',
+  'camaras_control',
+  'cargadores_ev',
+  'arbolado_riesgo',
+  'estadios_acarreo',
 ];
 
 /// Priority-ordered interactive style layers for tap detection (highest first).
 const List<String> interactiveLayerIds = [
   'community-reports-circle',
+  'estadios-acarreo-circle',
+  'cargadores-ev-circle',
+  'playas-concesionadas-circle',
+  'camaras-control-circle',
+  'cortes-obras-line',
   'entornos-circle',
   'extras-urbanos-circle',
   'ferias-line',
   'mapillary-signs-circle',
+  'contenedores-circle',
   'garajes-circle',
   'cajones-circle',
   'paradas-zonas-line',
@@ -62,6 +77,10 @@ const List<String> interactiveLayerIds = [
   'veredas-solid',
   'veredas-dashed',
   'vias-restringidas-line',
+  'estadios-acarreo-fill',
+  'riesgo-hidrico-fill',
+  'delito-automotor-fill',
+  'arbolado-riesgo-fill',
   'zonas-restringidas-fill',
 ];
 
@@ -89,6 +108,12 @@ class ParkingRegimeSnapshot {
     required this.feriaActiveDows,
     required this.feriaCrossingDows,
   });
+
+  /// True during night hours in ART (20:00–05:59), used for day/night delito heatmap.
+  bool get isNightTime {
+    final h = toArtParts(startMs).hour;
+    return h >= 20 || h < 6;
+  }
 
   factory ParkingRegimeSnapshot.evaluate({
     required int startMs,
@@ -359,6 +384,24 @@ Map<String, bool> buildLayerVisibilityMap(LayerVisibility ly) {
     'garajes-label': ly.garages,
     'mapillary-signs-circle': ly.mapillary,
     'community-reports-circle': ly.community,
+    // 9 new CABA context layers
+    'delito-automotor-fill': ly.delitoAutomotor,
+    'delito-automotor-line': ly.delitoAutomotor,
+    'riesgo-hidrico-fill': ly.riesgoHidrico,
+    'riesgo-hidrico-line': ly.riesgoHidrico,
+    'cortes-obras-line': ly.cortesTransito,
+    'contenedores-circle': ly.contenedores,
+    'playas-concesionadas-circle': ly.playasPublicas,
+    'playas-concesionadas-label': ly.playasPublicas,
+    'camaras-control-circle': ly.camarasControl,
+    'cargadores-ev-circle': ly.cargadoresEv,
+    'cargadores-ev-label': ly.cargadoresEv,
+    'arbolado-riesgo-fill': ly.arboladoRiesgo,
+    'arbolado-riesgo-line': ly.arboladoRiesgo,
+    'estadios-acarreo-fill': ly.estadiosAcarreo,
+    'estadios-acarreo-line': ly.estadiosAcarreo,
+    'estadios-acarreo-circle': ly.estadiosAcarreo,
+    'estadios-acarreo-label': ly.estadiosAcarreo,
   };
 }
 
@@ -385,7 +428,7 @@ String buildOfflineFallbackStyleJson({required bool darkMode}) {
 /// dark slate on light basemaps, pure white on dark basemaps.
 String selectionBorderHex(bool darkMode) => darkMode ? '#ffffff' : '#0f172a';
 
-/// Builds all style layer JSON definitions for the 13 PMTiles source-layers
+/// Builds all style layer JSON definitions for the 22 PMTiles source-layers
 /// plus overlay layers (selection highlight, community reports, parked car, GPS).
 List<Map<String, Object?>> buildParkingLayerJsonSpecs({
   bool includeTextLabels = true,
@@ -393,6 +436,137 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
 }) {
   final selBorder = selectionBorderHex(darkMode);
   return [
+    // 0. Thematic background polygon layers (opt-in, rendered underneath street veredas)
+    // 0a. Mapa del Delito Automotor (GCBA 2024-2025 hex grid, dynamic day/night level)
+    {
+      'id': 'delito-automotor-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'delito_automotor',
+      'minzoom': 10.0,
+      'paint': {
+        'fill-color': [
+          'match',
+          ['get', 'niv_d'],
+          4,
+          'rgba(185, 28, 28, 0.56)',
+          3,
+          'rgba(234, 88, 12, 0.44)',
+          2,
+          'rgba(245, 158, 11, 0.30)',
+          1,
+          'rgba(253, 224, 71, 0.18)',
+          'rgba(253, 224, 71, 0.08)',
+        ],
+        'fill-opacity': 0.85,
+      },
+    },
+    {
+      'id': 'delito-automotor-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'delito_automotor',
+      'minzoom': 12.0,
+      'paint': {
+        'line-color': 'rgba(220, 38, 38, 0.38)',
+        'line-width': 0.9,
+      },
+    },
+    // 0b. Zonas de Riesgo Hídrico / Anegamiento
+    {
+      'id': 'riesgo-hidrico-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'paint': {
+        'fill-color': [
+          'match',
+          ['get', 'kind'],
+          'sector_critico',
+          'rgba(2, 132, 199, 0.42)',
+          'sector_monitoreo',
+          'rgba(56, 189, 248, 0.28)',
+          'rgba(14, 165, 233, 0.24)',
+        ],
+      },
+    },
+    {
+      'id': 'riesgo-hidrico-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'riesgo_hidrico',
+      'minzoom': 10.0,
+      'paint': {
+        'line-color': [
+          'match',
+          ['get', 'kind'],
+          'sector_critico',
+          '#0369a1',
+          '#0284c7',
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 2.4],
+        'line-dasharray': [3, 2],
+        'line-opacity': 0.88,
+      },
+    },
+    // 0c. Arbolado público lineal de gran porte
+    {
+      'id': 'arbolado-riesgo-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'arbolado_riesgo',
+      'minzoom': 12.0,
+      'paint': {
+        'fill-color': [
+          'match',
+          ['get', 'niv'],
+          3,
+          'rgba(21, 128, 61, 0.44)',
+          2,
+          'rgba(22, 163, 74, 0.30)',
+          'rgba(74, 222, 128, 0.20)',
+        ],
+      },
+    },
+    {
+      'id': 'arbolado-riesgo-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'arbolado_riesgo',
+      'minzoom': 13.5,
+      'paint': {
+        'line-color': 'rgba(21, 128, 61, 0.45)',
+        'line-width': 0.9,
+      },
+    },
+    // 0d. Estadios y polos de eventos masivos (±320m)
+    {
+      'id': 'estadios-acarreo-fill',
+      'type': 'fill',
+      'source': cabaParkingSourceId,
+      'source-layer': 'estadios_acarreo',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'estadio_zona'],
+      'paint': {
+        'fill-color': 'rgba(124, 58, 237, 0.16)',
+      },
+    },
+    {
+      'id': 'estadios-acarreo-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'estadios_acarreo',
+      'minzoom': 10.0,
+      'filter': ['==', ['get', 'kind'], 'estadio_zona'],
+      'paint': {
+        'line-color': '#7c3aed',
+        'line-width': 1.8,
+        'line-dasharray': [4, 2.5],
+        'line-opacity': 0.8,
+      },
+    },
+
     // 1. Metered zones polygon (overview z10..z14.5 fading out into veredas)
     {
       'id': 'zonas-tarifadas-fill',
@@ -1225,6 +1399,189 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
+    // 7b. Cortes y Obras viales (OSM)
+    {
+      'id': 'selected-extra-line-outline',
+      'type': 'line',
+      'source': selectedPointSourceId,
+      'filter': ['==', ['get', 'kind'], 'extra_line'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 9.0, 16, 13.5],
+      },
+    },
+    {
+      'id': 'cortes-obras-line',
+      'type': 'line',
+      'source': cabaParkingSourceId,
+      'source-layer': 'cortes_obras',
+      'minzoom': 12.0,
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': '#dc2626',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 16, 6.5],
+        'line-dasharray': [2.2, 1.5],
+        'line-opacity': 0.92,
+      },
+    },
+
+    // 7c. Contenedores de residuos en calzada (z15+)
+    {
+      'id': 'contenedores-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'contenedores',
+      'minzoom': 15.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 3.2, 17.5, 5.8],
+        'circle-color': [
+          'match',
+          ['get', 'kind'],
+          'verde',
+          '#16a34a',
+          '#475569',
+        ],
+        'circle-stroke-width': 1.2,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.55, 15.6, 0.95],
+      },
+    },
+
+    // 7d. Estacionamientos concesionados / playas públicas GCBA
+    {
+      'id': 'playas-concesionadas-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'playas_concesionadas',
+      'minzoom': 11.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 16, 10],
+        'circle-color': '#0f766e',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#ccfbf1',
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'playas-concesionadas-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'playas_concesionadas',
+        'minzoom': 12.5,
+        'layout': {
+          'text-field': 'P',
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10.5,
+          'text-allow-overlap': true,
+        },
+        'paint': {'text-color': '#ffffff'},
+      },
+
+    // 7e. Cámaras fijas de control vehicular (fotomultas GCBA)
+    {
+      'id': 'camaras-control-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'camaras_control',
+      'minzoom': 12.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4.2, 16, 7.8],
+        'circle-color': [
+          'match',
+          ['get', 'tipo'],
+          'Analítica de video',
+          '#c026d3',
+          'Control de pesados',
+          '#7e22ce',
+          '#e11d48',
+        ],
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': '#ffffff',
+      },
+    },
+
+    // 7f. Cargadores Eléctricos (EV) — extensión unificada Baquía (OSM + red CABA)
+    {
+      'id': 'cargadores-ev-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'cargadores_ev',
+      'minzoom': 10.5,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 5.5, 16, 10],
+        'circle-color': '#059669',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fef08a',
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'cargadores-ev-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'cargadores_ev',
+        'minzoom': 12.0,
+        'layout': {
+          'text-field': 'EV',
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 8.5,
+          'text-allow-overlap': true,
+        },
+        'paint': {'text-color': '#ffffff'},
+      },
+
+    // 7g. Estadios y Playas Oficiales de Acarreo GCBA (puntos)
+    {
+      'id': 'estadios-acarreo-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'estadios_acarreo',
+      'minzoom': 10.0,
+      'filter': ['==', ['geometry-type'], 'Point'],
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 16, 10.5],
+        'circle-color': [
+          'match',
+          ['get', 'kind'],
+          'playa_acarreo',
+          '#ea580c',
+          '#7c3aed',
+        ],
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': [
+          'match',
+          ['get', 'kind'],
+          'playa_acarreo',
+          '#fef08a',
+          '#ffffff',
+        ],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'estadios-acarreo-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'estadios_acarreo',
+        'minzoom': 11.5,
+        'filter': ['==', ['geometry-type'], 'Point'],
+        'layout': {
+          'text-field': [
+            'match',
+            ['get', 'kind'],
+            'playa_acarreo',
+            'G',
+            '★',
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10.0,
+          'text-allow-overlap': true,
+        },
+        'paint': {'text-color': '#ffffff'},
+      },
+
     // 8. Community Sign Reports (GeoJSON overlay)
     {
       'id': 'community-reports-circle',
@@ -1252,6 +1609,18 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         'line-color': selBorder,
         'line-opacity': 0.96,
         'line-width': 4.2,
+      },
+    },
+    {
+      'id': 'selected-extra-poly-outline',
+      'type': 'line',
+      'source': selectedPointSourceId,
+      'filter': ['==', ['get', 'kind'], 'extra_poly'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': selBorder,
+        'line-opacity': 0.96,
+        'line-width': 3.6,
       },
     },
     {
@@ -1635,6 +2004,24 @@ void applyRegimeStyleUpdates({
             1,
           ]);
   }
+
+  final delitoFill = style.layers.get<FillStyleLayer>('delito-automotor-fill');
+  if (delitoFill != null) {
+    final nivField = regime.isNightTime ? 'niv_n' : 'niv_d';
+    delitoFill.color = Expression<Color>.raw([
+      'match',
+      ['get', nivField],
+      4,
+      'rgba(185, 28, 28, 0.56)',
+      3,
+      'rgba(234, 88, 12, 0.44)',
+      2,
+      'rgba(245, 158, 11, 0.30)',
+      1,
+      'rgba(253, 224, 71, 0.18)',
+      'rgba(253, 224, 71, 0.08)',
+    ]);
+  }
 }
 
 Expression<bool> buildVeredaSelectionFilter(SelectedFeature? selected) {
@@ -1713,6 +2100,15 @@ bool isSelectedFeatureVisibleInLayers(
     SelectedExtraUrbano() => layers.extrasUrbanos,
     SelectedMapillarySign() => layers.mapillary,
     SelectedReport() => layers.community,
+    SelectedDelitoAutomotor() => layers.delitoAutomotor,
+    SelectedRiesgoHidrico() => layers.riesgoHidrico,
+    SelectedCorteObra() => layers.cortesTransito,
+    SelectedContenedor() => layers.contenedores,
+    SelectedPlayaPublica() => layers.playasPublicas,
+    SelectedCamaraControl() => layers.camarasControl,
+    SelectedCargadorEv() => layers.cargadoresEv,
+    SelectedArboladoRiesgo() => layers.arboladoRiesgo,
+    SelectedEstadioAcarreo() => layers.estadiosAcarreo,
   };
 }
 
@@ -1780,6 +2176,7 @@ GeoJsonData buildSelectedFeatureCollection(
   final geomType = geom?['type']?.toString() ?? '';
   final isLineGeom = geomType == 'LineString' || geomType == 'MultiLineString';
   final isPointGeom = geomType == 'Point';
+  final isPolyGeom = geomType == 'Polygon' || geomType == 'MultiPolygon';
 
   switch (selected) {
     case SelectedVereda(:final props):
@@ -1843,6 +2240,9 @@ GeoJsonData buildSelectedFeatureCollection(
       }
     case SelectedGarage():
     case SelectedReport():
+    case SelectedPlayaPublica():
+    case SelectedCamaraControl():
+    case SelectedCargadorEv():
       feature = isPointGeom && geom != null
           ? {
               'type': 'Feature',
@@ -1852,6 +2252,7 @@ GeoJsonData buildSelectedFeatureCollection(
           : pointFallback('point_lg');
     case SelectedCajon():
     case SelectedMapillarySign():
+    case SelectedContenedor():
       feature = isPointGeom && geom != null
           ? {
               'type': 'Feature',
@@ -1859,6 +2260,42 @@ GeoJsonData buildSelectedFeatureCollection(
               'geometry': geom,
             }
           : pointFallback('point_sm');
+    case SelectedCorteObra():
+      feature = isLineGeom && geom != null
+          ? {
+              'type': 'Feature',
+              'properties': const {'kind': 'extra_line'},
+              'geometry': geom,
+            }
+          : pointFallback('point_lg');
+    case SelectedDelitoAutomotor():
+    case SelectedRiesgoHidrico():
+    case SelectedArboladoRiesgo():
+      feature = isPolyGeom && geom != null
+          ? {
+              'type': 'Feature',
+              'properties': const {'kind': 'extra_poly'},
+              'geometry': geom,
+            }
+          : pointFallback('point_lg');
+    case SelectedEstadioAcarreo(:final props):
+      if (props.kind == 'estadio_zona') {
+        feature = isPolyGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'extra_poly'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      } else {
+        feature = isPointGeom && geom != null
+            ? {
+                'type': 'Feature',
+                'properties': const {'kind': 'point_lg'},
+                'geometry': geom,
+              }
+            : pointFallback('point_lg');
+      }
     case SelectedViaRestringida():
     case SelectedZonaRestringida():
       // Handled by vector filters across tiles.
@@ -2083,6 +2520,66 @@ SelectedFeature? _resolveSingleHit({
         ZonaRestringidaProps.fromMap(props),
         geometry: geom,
       );
+    case 'delito-automotor-fill':
+      return SelectedDelitoAutomotor(
+        tapLngLat,
+        DelitoAutomotorProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'riesgo-hidrico-fill':
+      return SelectedRiesgoHidrico(
+        tapLngLat,
+        RiesgoHidricoProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'cortes-obras-line':
+      return SelectedCorteObra(
+        tapLngLat,
+        CorteObraProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'contenedores-circle':
+      return SelectedContenedor(
+        pointLngLat,
+        ContenedorProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'playas-concesionadas-circle':
+      return SelectedPlayaPublica(
+        pointLngLat,
+        PlayaPublicaProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'camaras-control-circle':
+      return SelectedCamaraControl(
+        pointLngLat,
+        CamaraControlProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'cargadores-ev-circle':
+      return SelectedCargadorEv(
+        pointLngLat,
+        CargadorEvProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'arbolado-riesgo-fill':
+      return SelectedArboladoRiesgo(
+        tapLngLat,
+        ArboladoRiesgoProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'estadios-acarreo-circle':
+      return SelectedEstadioAcarreo(
+        pointLngLat,
+        EstadioAcarreoProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'estadios-acarreo-fill':
+      return SelectedEstadioAcarreo(
+        tapLngLat,
+        EstadioAcarreoProps.fromMap(props),
+        geometry: geom,
+      );
     default:
       return null;
   }
@@ -2108,6 +2605,17 @@ String _selectedFeatureDedupKey(SelectedFeature feat) {
     SelectedZonaRestringida(:final props) =>
       'zona:${props.kind}|${props.nombre}',
     SelectedReport(:final report) => 'report:${report.id}',
+    SelectedDelitoAutomotor(:final props) => 'delito:${props.id}',
+    SelectedRiesgoHidrico(:final props) => 'hidrico:${props.id}|${props.kind}',
+    SelectedCorteObra(:final props) => 'corte:${props.id}|${props.nombre}',
+    SelectedContenedor(:final props) =>
+      'cont:${props.kind}|${props.dir}|${feat.lngLat.lng.toStringAsFixed(4)}|${feat.lngLat.lat.toStringAsFixed(4)}',
+    SelectedPlayaPublica(:final props) => 'playa:${props.nombre}|${props.dir}',
+    SelectedCamaraControl(:final props) => 'cam:${props.id}|${props.dir}',
+    SelectedCargadorEv(:final props) => 'ev:${props.nombre}|${props.op}',
+    SelectedArboladoRiesgo(:final props) => 'arb:${props.id}',
+    SelectedEstadioAcarreo(:final props) =>
+      'estadio:${props.kind}|${props.nombre}',
   };
 }
 

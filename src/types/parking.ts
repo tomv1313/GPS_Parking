@@ -27,6 +27,15 @@ export interface LayerVisibility {
   metrobus: boolean;
   community: boolean;
   onlyMapillaryAlerts: boolean;
+  delitoAutomotor: boolean;
+  riesgoHidrico: boolean;
+  cortesTransito: boolean;
+  contenedores: boolean;
+  playasPublicas: boolean;
+  camarasControl: boolean;
+  cargadoresEv: boolean;
+  arboladoRiesgo: boolean;
+  estadiosAcarreo: boolean;
 }
 
 export type LayerChipKey = keyof LayerVisibility;
@@ -44,6 +53,15 @@ export const ALL_LAYER_CHIP_KEYS: LayerChipKey[] = [
   'metrobus',
   'community',
   'onlyMapillaryAlerts',
+  'delitoAutomotor',
+  'riesgoHidrico',
+  'cortesTransito',
+  'contenedores',
+  'playasPublicas',
+  'camarasControl',
+  'cargadoresEv',
+  'arboladoRiesgo',
+  'estadiosAcarreo',
 ];
 
 export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
@@ -59,6 +77,15 @@ export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
   metrobus: 'Metrobus',
   community: 'Comunidad',
   onlyMapillaryAlerts: '⚠ Solo alertas',
+  delitoAutomotor: 'Delito auto',
+  riesgoHidrico: 'Inundable',
+  cortesTransito: 'Cortes/Obras',
+  contenedores: 'Contenedores',
+  playasPublicas: 'Playas púb.',
+  camarasControl: 'Cámaras',
+  cargadoresEv: 'Cargadores EV',
+  arboladoRiesgo: 'Arbolado',
+  estadiosAcarreo: 'Estadios/Grúa',
 };
 
 export type BusStopVerif = 'mly_osm' | 'mly' | 'osm' | 'osm_mly' | 'osm_only' | 'gcba_2019';
@@ -269,6 +296,91 @@ export interface ExtraUrbanoProps {
   src?: string;
 }
 
+export interface DelitoAutomotorProps {
+  id: string;
+  tot: number;
+  dia: number;
+  noc: number;
+  robo: number;
+  hurto: number;
+  niv: number;
+  niv_d: number;
+  niv_n: number;
+  barrio: string;
+  per?: string;
+}
+
+export interface RiesgoHidricoProps {
+  id: string;
+  kind: 'cuenca_hidrica' | 'sector_critico' | 'sector_monitoreo' | string;
+  nombre: string;
+  detalle: string;
+  comuna?: string;
+  sup_m2?: number;
+  src?: string;
+}
+
+export interface CorteObraProps {
+  id: string;
+  kind: 'obra_vial' | 'corte_vivo' | string;
+  nombre: string;
+  detalle: string;
+  horario: string;
+  src?: string;
+}
+
+export interface ContenedorProps {
+  kind: 'humedo' | 'verde' | string;
+  dir: string;
+  barrio: string;
+  eq: string;
+}
+
+export interface PlayaPublicaProps {
+  nombre: string;
+  tipo: string;
+  dir: string;
+  barrio: string;
+  src?: string;
+}
+
+export interface CamaraControlProps {
+  id: string;
+  tipo: string;
+  dir: string;
+  src?: string;
+}
+
+export interface CargadorEvProps {
+  nombre: string;
+  op: string;
+  conn: string;
+  dir: string;
+  barrio: string;
+  acceso: string;
+  horas: string;
+  cap: string;
+  src?: string;
+}
+
+export interface ArboladoRiesgoProps {
+  id: string;
+  cnt: number;
+  max_h: number;
+  esp: string;
+  niv: number;
+  com?: string;
+}
+
+export interface EstadioAcarreoProps {
+  kind: 'estadio' | 'estadio_zona' | 'playa_acarreo' | string;
+  nombre: string;
+  dir: string;
+  barrio: string;
+  horario: string;
+  src?: string;
+}
+
 export interface SimpleGeoJsonGeometry {
   type: string;
   coordinates: unknown;
@@ -301,4 +413,13 @@ export type SelectedFeature =
   | { type: 'extra_urbano'; props: ExtraUrbanoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | { type: 'mapillary'; props: MapillarySignProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | { type: 'report'; report: SignReport; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'delito_automotor'; props: DelitoAutomotorProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'riesgo_hidrico'; props: RiesgoHidricoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'corte_obra'; props: CorteObraProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'contenedor'; props: ContenedorProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'playa_publica'; props: PlayaPublicaProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'camara_control'; props: CamaraControlProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'cargador_ev'; props: CargadorEvProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'arbolado_riesgo'; props: ArboladoRiesgoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'estadio_acarreo'; props: EstadioAcarreoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | null;

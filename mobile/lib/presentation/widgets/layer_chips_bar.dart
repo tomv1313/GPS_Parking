@@ -275,6 +275,99 @@ class _LayerChipSwatch extends StatelessWidget {
 
       case LayerChipKey.onlyMapillaryAlerts:
         return const _MiniDashedBar(color: Color(0xFFF97316));
+
+      case LayerChipKey.delitoAutomotor:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _miniSegment(const Color(0xFFFBBF24)),
+            const SizedBox(width: 1),
+            _miniSegment(const Color(0xFFF97316)),
+            const SizedBox(width: 1),
+            _miniSegment(const Color(0xFFDC2626)),
+          ],
+        );
+
+      case LayerChipKey.riesgoHidrico:
+        return Container(
+          width: 15,
+          height: 8,
+          decoration: BoxDecoration(
+            color: const Color(0x730EA5E9),
+            border: Border.all(color: const Color(0xFF0284C7), width: 1.4),
+            borderRadius: BorderRadius.circular(2.5),
+          ),
+        );
+
+      case LayerChipKey.cortesTransito:
+        return const _MiniDashedBar(color: Color(0xFFDC2626));
+
+      case LayerChipKey.contenedores:
+        return const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _MiniBadgeDot(
+              color: Color(0xFF475569),
+              borderColor: Colors.white,
+              size: 8.5,
+            ),
+            SizedBox(width: 2),
+            _MiniBadgeDot(
+              color: Color(0xFF16A34A),
+              borderColor: Colors.white,
+              size: 8.5,
+            ),
+          ],
+        );
+
+      case LayerChipKey.playasPublicas:
+        return const _MiniBadgeDot(
+          color: Color(0xFF0F766E),
+          borderColor: Color(0xFFCCFBF1),
+          letter: 'P',
+        );
+
+      case LayerChipKey.camarasControl:
+        return const _MiniBadgeDot(
+          color: Color(0xFFC026D3),
+          borderColor: Colors.white,
+        );
+
+      case LayerChipKey.cargadoresEv:
+        return const _MiniBadgeDot(
+          color: Color(0xFF059669),
+          borderColor: Color(0xFFFEF08A),
+          letter: '⚡',
+        );
+
+      case LayerChipKey.arboladoRiesgo:
+        return Container(
+          width: 15,
+          height: 8,
+          decoration: BoxDecoration(
+            color: const Color(0x7316A34A),
+            border: Border.all(color: const Color(0xFF15803D), width: 1.4),
+            borderRadius: BorderRadius.circular(2.5),
+          ),
+        );
+
+      case LayerChipKey.estadiosAcarreo:
+        return const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _MiniBadgeDot(
+              color: Color(0xFF7C3AED),
+              borderColor: Colors.white,
+              size: 8.5,
+            ),
+            SizedBox(width: 2),
+            _MiniBadgeDot(
+              color: Color(0xFFEA580C),
+              borderColor: Color(0xFFFEF08A),
+              size: 8.5,
+            ),
+          ],
+        );
     }
   }
 

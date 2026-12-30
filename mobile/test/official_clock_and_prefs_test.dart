@@ -189,12 +189,12 @@ void main() {
 
   group('PreferencesRepository & sanitizePreferences', () {
     test(
-      'sanitizePreferences migrates v1 visibleLayerChips to include new v2 restriction chips',
+      'sanitizePreferences migrates v1/v2 visibleLayerChips to include v2 and v3 chips',
       () {
         final migrated = sanitizePreferences({
           'visibleLayerChips': ['veredas', 'busZones', 'garages'],
         });
-        expect(migrated.layerChipsVersion, 2);
+        expect(migrated.layerChipsVersion, 3);
         expect(migrated.visibleLayerChips, contains(LayerChipKey.entornos));
         expect(
           migrated.visibleLayerChips,
@@ -204,15 +204,42 @@ void main() {
           migrated.visibleLayerChips,
           contains(LayerChipKey.extrasUrbanos),
         );
+        expect(
+          migrated.visibleLayerChips,
+          contains(LayerChipKey.delitoAutomotor),
+        );
+        expect(
+          migrated.visibleLayerChips,
+          contains(LayerChipKey.cargadoresEv),
+        );
+        expect(
+          migrated.visibleLayerChips,
+          contains(LayerChipKey.estadiosAcarreo),
+        );
 
-        // Explicit v2 user hiding entornos must be respected
+        // Explicit v2 user hiding entornos stays hidden, while v3 chips are added
         final explicitV2 = sanitizePreferences({
           'layerChipsVersion': 2,
           'visibleLayerChips': ['veredas', 'busZones'],
         });
+        expect(explicitV2.layerChipsVersion, 3);
         expect(
           explicitV2.visibleLayerChips,
           isNot(contains(LayerChipKey.entornos)),
+        );
+        expect(
+          explicitV2.visibleLayerChips,
+          contains(LayerChipKey.delitoAutomotor),
+        );
+
+        // Explicit v3 user hiding delitoAutomotor must be respected
+        final explicitV3 = sanitizePreferences({
+          'layerChipsVersion': 3,
+          'visibleLayerChips': ['veredas', 'busZones'],
+        });
+        expect(
+          explicitV3.visibleLayerChips,
+          isNot(contains(LayerChipKey.delitoAutomotor)),
         );
       },
     );
@@ -271,7 +298,7 @@ void main() {
       expect(loaded.stayHours, 3);
       expect(loaded.remEnabled, isTrue);
       expect(loaded.remLeadMin, 30);
-      expect(loaded.layerChipsVersion, 2);
+      expect(loaded.layerChipsVersion, 3);
       expect(
         loaded.visibleLayerChips,
         [LayerChipKey.veredas, LayerChipKey.busZones],
