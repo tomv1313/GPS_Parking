@@ -2,10 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/parking_rules.dart';
 import '../../services/parking_alarm_service.dart';
+import 'street_inspect_bar.dart';
 
 /// Persistent banner displayed while the user has an active parked car session,
-/// offering quick actions: "Ir a mi auto", walking navigation, Blinkay, and "Ya salí".
-class ActiveSessionBanner extends StatelessWidget {
+/// offering quick actions: "Ir a mi auto", walking navigation, Blinkay,
+/// expandable street inspection (Street View / Mapillary / KartaView / Satélite /
+/// Mapa BA), cloud sync, and "Ya salí".
+class ActiveSessionBanner extends StatefulWidget {
   const ActiveSessionBanner({
     super.key,
     required this.session,
@@ -14,6 +17,7 @@ class ActiveSessionBanner extends StatelessWidget {
     required this.onNavigateWalking,
     required this.onFinishSession,
     this.onOpenBlinkay,
+    this.onOpenExternalUrl,
     this.isSyncedToCloud = false,
     this.onSyncToCloud,
   });
@@ -24,13 +28,23 @@ class ActiveSessionBanner extends StatelessWidget {
   final VoidCallback onNavigateWalking;
   final VoidCallback onFinishSession;
   final VoidCallback? onOpenBlinkay;
+  final void Function(String url, String label)? onOpenExternalUrl;
   final bool isSyncedToCloud;
   final VoidCallback? onSyncToCloud;
+
+  @override
+  State<ActiveSessionBanner> createState() => _ActiveSessionBannerState();
+}
+
+class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
+  bool _showInspect = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final session = widget.session;
+    final nowMs = widget.nowMs;
     final addr = formatCabaAddress(session.street, session.altura);
     final titleAddr = addr.isNotEmpty
         ? addr
@@ -106,11 +120,11 @@ class ActiveSessionBanner extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                           Icon(
-                            isSyncedToCloud
+                            widget.isSyncedToCloud
                                 ? Icons.cloud_done_rounded
                                 : Icons.phone_android_rounded,
                             size: 14,
-                            color: isSyncedToCloud
+                            color: widget.isSyncedToCloud
                                 ? const Color(0xFF10B981)
                                 : theme.colorScheme.onSurfaceVariant,
                           ),
@@ -145,7 +159,7 @@ class ActiveSessionBanner extends StatelessWidget {
               runSpacing: 6,
               children: [
                 FilledButton.tonalIcon(
-                  onPressed: onCenterOnCar,
+                  onPressed: widget.onCenterOnCar,
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -154,7 +168,7 @@ class ActiveSessionBanner extends StatelessWidget {
                   label: const Text('Ir a mi auto'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: onNavigateWalking,
+                  onPressed: widget.onNavigateWalking,
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -162,9 +176,9 @@ class ActiveSessionBanner extends StatelessWidget {
                   icon: const Icon(Icons.directions_walk_rounded, size: 15),
                   label: const Text('Caminar'),
                 ),
-                if (isMetered && onOpenBlinkay != null)
+                if (isMetered && widget.onOpenBlinkay != null)
                   OutlinedButton.icon(
-                    onPressed: onOpenBlinkay,
+                    onPressed: widget.onOpenBlinkay,
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -172,10 +186,27 @@ class ActiveSessionBanner extends StatelessWidget {
                     icon: const Icon(Icons.payments_outlined, size: 15),
                     label: const Text('Blinkay'),
                   ),
-                if (!isSyncedToCloud && onSyncToCloud != null)
+                if (widget.onOpenExternalUrl != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('session-inspect-toggle-btn'),
+                    onPressed: () =>
+                        setState(() => _showInspect = !_showInspect),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: Icon(
+                      _showInspect
+                          ? Icons.visibility_off_outlined
+                          : Icons.streetview_rounded,
+                      size: 15,
+                    ),
+                    label: Text(_showInspect ? 'Ocultar calle' : 'Ver calle'),
+                  ),
+                if (!widget.isSyncedToCloud && widget.onSyncToCloud != null)
                   OutlinedButton.icon(
                     key: const ValueKey('sync-session-cloud-btn'),
-                    onPressed: onSyncToCloud,
+                    onPressed: widget.onSyncToCloud,
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -185,7 +216,7 @@ class ActiveSessionBanner extends StatelessWidget {
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('finish-session-btn'),
-                  onPressed: onFinishSession,
+                  onPressed: widget.onFinishSession,
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     foregroundColor: theme.colorScheme.error,
@@ -199,6 +230,15 @@ class ActiveSessionBanner extends StatelessWidget {
                 ),
               ],
             ),
+            if (_showInspect && widget.onOpenExternalUrl != null)
+              StreetInspectBar(
+                lat: session.lat,
+                lng: session.lng,
+                address: titleAddr,
+                caption: 'Ver dónde dejaste el auto:',
+                showDirections: false,
+                onOpenExternalUrl: widget.onOpenExternalUrl!,
+              ),
           ],
         ),
       ),

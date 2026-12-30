@@ -505,6 +505,17 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
     }
   }
 
+  void _handleMapLongClick(MapEventLongClick event) {
+    final tapLngLat = LngLat(event.point.lon, event.point.lat);
+    if (widget.reportPickMode && widget.onPickReportLocation != null) {
+      widget.onPickReportLocation!(tapLngLat, null);
+      return;
+    }
+    final pointFeat = SelectedPoint(tapLngLat);
+    widget.onSelectFeatures?.call([pointFeat]);
+    widget.onSelectFeature(pointFeat);
+  }
+
   @override
   Widget build(BuildContext context) {
     return MapLibreMap(
@@ -544,6 +555,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       },
       onStyleLoaded: _handleStyleLoaded,
       onClick: _handleMapClick,
+      onLongClick: _handleMapLongClick,
       onCameraMoveEnd: _handleCameraMoveEnd,
       onError: _handleMapError,
     );

@@ -576,7 +576,7 @@ app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
 });
 
-// Privacy policy page
+// Privacy policy page (Web PWA + Android app ar.com.hqsolutions.estacionar)
 app.get('/privacy', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.type('html').send(`<!doctype html>
@@ -586,20 +586,24 @@ app.get('/privacy', (_req, res) => {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Política de Privacidad · Baquía Estacionar</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #0f172a; }
-    h1 { font-size: 1.5rem; } h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 740px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #0f172a; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+    .meta { color: #475569; font-size: 0.9rem; margin-top: 0; }
     a { color: #2563eb; }
   </style>
 </head>
 <body>
   <h1>Política de Privacidad · Baquía Estacionar</h1>
-  <p>Última actualización: diciembre 2026.</p>
-  <h2>1. Ubicación</h2>
-  <p>La ubicación GPS se usa únicamente en el dispositivo para centrar el mapa y ayudarte a identificar la cuadra donde estacionaste. Solo se guarda la posición de tu estacionamiento si decidís pulsar "Guardar dónde estacioné" con tu cuenta iniciada.</p>
-  <h2>2. Cuenta y reportes comunitarios</h2>
-  <p>El inicio de sesión con Google es opcional y solo se solicita si querés guardar tu ubicación de estacionamiento en la nube, enviar reportes de carteles de tránsito o confirmar reportes de otros conductores. En los reportes públicos únicamente se muestra tu nombre visible (nunca tu correo electrónico).</p>
-  <h2>3. Datos oficiales y exención</h2>
-  <p>La información de normativa se construye a partir de datos abiertos del GCBA, OpenStreetMap y Mapillary. Verificá siempre la señalización vigente en la calle y confirmá la cuadra antes de abonar en Blinkay.</p>
+  <p class="meta">Aplica a la Web PWA y a la app Android <code>ar.com.hqsolutions.estacionar</code> (HQ Solutions SRL) · Última actualización: diciembre 2026.</p>
+  <h2>1. Ubicación (solo en primer plano)</h2>
+  <p>La ubicación GPS se utiliza únicamente en primer plano y bajo demanda del usuario para centrar el mapa en CABA e identificar la cuadra donde estacionaste. La app Android no solicita ni utiliza ubicación pasiva en segundo plano (<code>ACCESS_BACKGROUND_LOCATION</code>). La posición de tu estacionamiento se guarda de forma local en tu dispositivo y solo se sincroniza en la nube si iniciás sesión voluntariamente con Google.</p>
+  <h2>2. Recordatorios y permisos Android</h2>
+  <p>Si activás un recordatorio al pulsar "Estacioné acá", la app Android puede solicitar permiso de notificaciones (<code>POST_NOTIFICATIONS</code>) y, de forma opcional, alarmas exactas (<code>SCHEDULE_EXACT_ALARM</code>) para avisarte antes de un cambio de regla o vencimiento de Blinkay. No se solicitan exenciones de optimización de batería ni permisos invasivos.</p>
+  <h2>3. Cuenta Google, reportes comunitarios y eliminación de datos</h2>
+  <p>El inicio de sesión con Google (Firebase Auth) es 100 % opcional y solo se solicita si querés sincronizar tu estacionamiento en la nube, consultar/publicar reportes comunitarios de carteles o votar reportes de otros conductores. En los reportes públicos únicamente se muestra tu primer nombre o alias visible (nunca tu correo electrónico). Podés eliminar tus reportes propios y tu sesión activa directamente desde la app en cualquier momento, o solicitar la eliminación completa de tu cuenta escribiendo a <a href="mailto:tomasvullo@gmail.com">tomasvullo@gmail.com</a>.</p>
+  <h2>4. Datos oficiales, atribuciones y exención</h2>
+  <p>La normativa y las capas de CABA se construyen a partir de datos abiertos del Gobierno de la Ciudad Autónoma de Buenos Aires (GCBA · Ley 2.148), cartografía de OpenStreetMap (ODbL) / OpenFreeMap y señales callejeras de Mapillary (<a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary · CC BY-SA 4.0</a>). Verificá siempre la señalización vigente en la calle y confirmá la cuadra antes de abonar en Blinkay.</p>
   <p><a href="/">← Volver al mapa</a></p>
 </body>
 </html>`);

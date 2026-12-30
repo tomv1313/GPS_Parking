@@ -24,6 +24,9 @@ class ParkingSettingsScreen extends StatefulWidget {
     required this.onSyncClock,
     this.authSession,
     this.onOpenAccount,
+    this.isFullscreen = false,
+    this.onToggleFullscreen,
+    this.onOpenPrivacyPolicy,
   });
 
   final bool darkMode;
@@ -38,6 +41,9 @@ class ParkingSettingsScreen extends StatefulWidget {
   final Future<ClockStatus> Function() onSyncClock;
   final ParkingAuthSession? authSession;
   final VoidCallback? onOpenAccount;
+  final bool isFullscreen;
+  final VoidCallback? onToggleFullscreen;
+  final VoidCallback? onOpenPrivacyPolicy;
 
   @override
   State<ParkingSettingsScreen> createState() => _ParkingSettingsScreenState();
@@ -610,6 +616,32 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             _patch(StoredPreferences(reducedMotion: v));
           },
         ),
+        if (widget.onToggleFullscreen != null)
+          ListTile(
+            key: const ValueKey('settings-fullscreen-tile'),
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              widget.isFullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+              color: theme.colorScheme.primary,
+            ),
+            title: Text(
+              widget.isFullscreen
+                  ? 'Salir de pantalla completa'
+                  : 'Pantalla completa del mapa',
+            ),
+            subtitle: const Text(
+              'Oculta barras del sistema y controles superiores para despejar el mapa',
+            ),
+            trailing: OutlinedButton(
+              onPressed: () {
+                Navigator.of(context).maybePop();
+                widget.onToggleFullscreen?.call();
+              },
+              child: Text(widget.isFullscreen ? 'Salir' : 'Activar'),
+            ),
+          ),
         const Divider(height: 24),
         Row(
           children: [
@@ -803,6 +835,36 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ],
         ),
         const Divider(height: 28),
+        _SettingsSectionHeader(
+          icon: Icons.privacy_tip_outlined,
+          title: 'Privacidad y cumplimiento Google Play',
+        ),
+        Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '• Ubicación GPS solo en primer plano cuando la solicitás (nunca rastreo en segundo plano).\n'
+                  '• Cuenta Google 100 % opcional; el mapa offline y las alarmas locales funcionan sin iniciar sesión.\n'
+                  '• Sin permisos invasivos ni exenciones de optimización de batería.',
+                  style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+                ),
+                if (widget.onOpenPrivacyPolicy != null) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('settings-privacy-policy-btn'),
+                    onPressed: widget.onOpenPrivacyPolicy,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                    label: const Text('Ver Política de Privacidad (/privacy)'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
         _SettingsSectionHeader(
           icon: Icons.gavel_rounded,
           title: 'Fuentes y atribución legal',

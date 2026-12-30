@@ -1,0 +1,305 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/street_links.dart';
+
+/// Quick street-level & aerial inspection bar mirroring Web `StreetInspectBar.tsx`:
+/// - Copyable `Dirección` and `Ubicación` chips (tap or long-press)
+/// - Caption row + optional `Mapillary (CC BY-SA 4.0)` attribution
+/// - Zero-cost external viewers: Street View, Mapillary, KartaView, Satélite, Mapa BA
+///   (plus optional Google Maps directions).
+class StreetInspectBar extends StatelessWidget {
+  const StreetInspectBar({
+    super.key,
+    required this.lat,
+    required this.lng,
+    required this.onOpenExternalUrl,
+    this.address,
+    this.caption = 'Ver en la calle / vista aérea:',
+    this.showMapillaryAttribution = false,
+    this.showDirections = true,
+    this.travelMode = 'driving',
+    this.onCopied,
+  });
+
+  final double lat;
+  final double lng;
+  final String? address;
+  final String caption;
+  final bool showMapillaryAttribution;
+  final bool showDirections;
+  final String travelMode;
+  final void Function(String url, String label) onOpenExternalUrl;
+  final void Function(String label, String value)? onCopied;
+
+  void _copy(BuildContext context, String label, String value) {
+    final clean = value.trim();
+    if (clean.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: clean));
+    HapticFeedback.mediumImpact();
+    if (onCopied != null) {
+      onCopied!(label, clean);
+      return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text('$label copiada: $clean'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final links = buildStreetInspectLinks(lat, lng);
+    final coordsText = '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
+    final cleanAddress = (address ?? '').trim();
+
+    return Container(
+      key: const ValueKey('street-inspect-bar'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+          ),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            children: [
+              if (cleanAddress.isNotEmpty)
+                _CopyChip(
+                  key: const ValueKey('street-inspect-copy-address'),
+                  prefix: 'Dirección',
+                  value: cleanAddress,
+                  onCopy: () => _copy(context, 'Dirección', cleanAddress),
+                ),
+              _CopyChip(
+                key: const ValueKey('street-inspect-copy-coords'),
+                prefix: 'Ubicación',
+                value: coordsText,
+                onCopy: () => _copy(context, 'Ubicación', coordsText),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(
+                Icons.visibility_outlined,
+                size: 13,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (showMapillaryAttribution) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'Mapillary (CC BY-SA 4.0)',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                if (showDirections) ...[
+                  _InspectLinkChip(
+                    key: const ValueKey('street-inspect-directions'),
+                    icon: Icons.directions_rounded,
+                    label: 'Cómo llegar',
+                    highlighted: true,
+                    onTap: () => onOpenExternalUrl(
+                      buildGoogleMapsDirectionsUrl(
+                        lat,
+                        lng,
+                        travelMode: travelMode,
+                      ),
+                      'Google Maps',
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                for (var i = 0; i < links.length; i += 1) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  _InspectLinkChip(
+                    key: ValueKey('street-inspect-${links[i].id.value}'),
+                    icon: switch (links[i].id) {
+                      StreetInspectLinkId.streetview =>
+                        Icons.streetview_rounded,
+                      StreetInspectLinkId.mapillary =>
+                        Icons.photo_camera_outlined,
+                      StreetInspectLinkId.kartaview =>
+                        Icons.camera_alt_outlined,
+                      StreetInspectLinkId.satellite =>
+                        Icons.satellite_alt_rounded,
+                      StreetInspectLinkId.mapaba => Icons.map_outlined,
+                    },
+                    label: links[i].label,
+                    tooltip: links[i].title,
+                    onTap: () =>
+                        onOpenExternalUrl(links[i].href, links[i].label),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CopyChip extends StatelessWidget {
+  const _CopyChip({
+    super.key,
+    required this.prefix,
+    required this.value,
+    required this.onCopy,
+  });
+
+  final String prefix;
+  final String value;
+  final VoidCallback onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: 'Tocá o mantené presionado para copiar ${prefix.toLowerCase()}',
+      child: Material(
+        color: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(7),
+          side: BorderSide(color: theme.colorScheme.outlineVariant),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          onTap: onCopy,
+          onLongPress: onCopy,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.content_copy_rounded,
+                  size: 11,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '$prefix: $value',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.5,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectLinkChip extends StatelessWidget {
+  const _InspectLinkChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.tooltip,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final String? tooltip;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bg = highlighted
+        ? theme.colorScheme.primaryContainer
+        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7);
+    final fg = highlighted
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurface;
+    final chip = Material(
+      color: bg,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: highlighted
+              ? theme.colorScheme.primary.withValues(alpha: 0.45)
+              : theme.colorScheme.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13.5, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 3),
+              Icon(
+                Icons.open_in_new_rounded,
+                size: 10.5,
+                color: fg.withValues(alpha: 0.75),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      return Tooltip(message: tooltip!, child: chip);
+    }
+    return chip;
+  }
+}

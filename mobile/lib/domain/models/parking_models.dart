@@ -1567,6 +1567,17 @@ final class SelectedEstadioAcarreo extends SelectedFeature {
   final EstadioAcarreoProps props;
 }
 
+/// Arbitrary map point selected for quick street-level inspection
+/// (Street View, Mapillary, KartaView, Satellite, Mapa BA) at any coordinate.
+final class SelectedPoint extends SelectedFeature {
+  const SelectedPoint(
+    super.lngLat, {
+    this.label = '',
+    super.geometry,
+  });
+  final String label;
+}
+
 String _parseLado(Object? raw) {
   final s = (raw ?? '').toString();
   if (s == 'I' || s == 'D') return s;

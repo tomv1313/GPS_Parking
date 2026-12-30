@@ -2238,6 +2238,7 @@ bool isSelectedFeatureVisibleInLayers(
     SelectedCargadorEv() => layers.cargadoresEv,
     SelectedArboladoRiesgo() => layers.arboladoRiesgo,
     SelectedEstadioAcarreo() => layers.estadiosAcarreo,
+    SelectedPoint() => true,
   };
 }
 
@@ -2425,6 +2426,8 @@ GeoJsonData buildSelectedFeatureCollection(
               }
             : pointFallback('point_lg');
       }
+    case SelectedPoint():
+      feature = pointFallback('point_lg');
     case SelectedViaRestringida():
     case SelectedZonaRestringida():
       // Handled by vector filters across tiles.
@@ -2747,6 +2750,8 @@ String _selectedFeatureDedupKey(SelectedFeature feat) {
     SelectedArboladoRiesgo(:final props) => 'arb:${props.id}',
     SelectedEstadioAcarreo(:final props) =>
       'estadio:${props.kind}|${props.nombre}',
+    SelectedPoint() =>
+      'point:${feat.lngLat.lng.toStringAsFixed(5)}|${feat.lngLat.lat.toStringAsFixed(5)}',
   };
 }
 

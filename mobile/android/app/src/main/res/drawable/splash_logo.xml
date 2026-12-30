@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="144dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Circular dark Baquía emblem -->
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M54,10 A44,44 0 1,1 53.99,10 Z" />
+    <path
+        android:fillColor="#132242"
+        android:pathData="M54,16 A38,38 0 1,1 53.99,16 Z" />
+    <path
+        android:fillColor="#1D4ED8"
+        android:fillAlpha="0.34"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z" />
+    <!-- Outer Baquía Estacionar ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#38BDF8" />
+    <!-- Permitted curb emerald arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M62,27.2 A28,28 0 0,1 82,54"
+        android:strokeWidth="4.4"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+    <!-- Baquía north compass pointer -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,19.5 L58.5,29.5 L54,27.3 L49.5,29.5 Z" />
+    <!-- Geometric "E" -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42.5,38.5 H66.5 V44.5 H49.3 V51.2 H63.8 V57.0 H49.3 V63.8 H67.0 V69.8 H42.5 Z" />
+    <!-- GPS parking beacon accent dot -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M71.5,66.0 A3.5,3.5 0 1,1 71.49,66.0 Z" />
+</vector>

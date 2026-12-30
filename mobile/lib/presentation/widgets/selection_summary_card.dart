@@ -3,16 +3,19 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/street_links.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/parking_cloud_service.dart';
 import '../map/parking_map_style.dart';
+import 'mapillary_validation_card.dart';
+import 'street_inspect_bar.dart';
 
-/// Expandable/maximizable floating card shown when a map feature is tapped.
-/// Supports switching between overlapping features at the tapped point,
-/// quick actions ("Estacioné acá", Blinkay, Google Maps, Street View/Mapillary/
-/// KartaView/Satélite/Mapa BA), community report voting/deletion, and expanding
-/// up to ~68% of the viewport.
+/// Expandable/maximizable floating card shown when a map feature or arbitrary
+/// map point is tapped/long-pressed.
+/// Supports switching between overlapping features, quick actions
+/// ("Estacioné acá", Blinkay, Google Maps, `StreetInspectBar` with Street View /
+/// Mapillary / KartaView / Satélite / Mapa BA), community report voting/deletion,
+/// admin-only Mapillary validation/deletion (`MapillaryValidationCard`), and
+/// expanding up to ~70% of the viewport.
 class SelectionSummaryCard extends StatefulWidget {
   const SelectionSummaryCard({
     super.key,
@@ -28,12 +31,19 @@ class SelectionSummaryCard extends StatefulWidget {
     this.onSelectIndex,
     this.onExpandedChanged,
     this.onParkHere,
+    this.onParkAtPoint,
+    this.onReportAtPoint,
     this.onOpenBlinkay,
     this.onOpenExternalUrl,
     this.currentUserUid,
+    this.isAdminUser = false,
+    this.initialAdminKey,
+    this.onSaveAdminKey,
     this.reportVoteSummary,
     this.onVoteReport,
     this.onDeleteReport,
+    this.onValidateReportMapillary,
+    this.onAdminDeleteReport,
   });
 
   final SelectedFeature feature;
@@ -48,12 +58,26 @@ class SelectionSummaryCard extends StatefulWidget {
   final ValueChanged<int>? onSelectIndex;
   final ValueChanged<bool>? onExpandedChanged;
   final ValueChanged<SelectedVereda>? onParkHere;
+  final ValueChanged<SelectedPoint>? onParkAtPoint;
+  final ValueChanged<SelectedPoint>? onReportAtPoint;
   final void Function(String normalizedAddress, String rawLabel)? onOpenBlinkay;
   final void Function(String url, String label)? onOpenExternalUrl;
   final String? currentUserUid;
+  final bool isAdminUser;
+  final String? initialAdminKey;
+  final Future<void> Function(String? key)? onSaveAdminKey;
   final ReportVoteSummary? reportVoteSummary;
   final void Function(SignReport report, SignReportVoteKind vote)? onVoteReport;
   final void Function(SignReport report)? onDeleteReport;
+  final Future<MapillaryValidationResult> Function(
+    SignReport report, {
+    required bool bypassCache,
+    String? adminApiKey,
+  })? onValidateReportMapillary;
+  final Future<void> Function(
+    SignReport report, {
+    String? adminApiKey,
+  })? onAdminDeleteReport;
 
   @override
   State<SelectionSummaryCard> createState() => _SelectionSummaryCardState();
@@ -156,13 +180,17 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildContent(context, theme),
-                    if (widget.feature is! SelectedVereda &&
-                        widget.onOpenExternalUrl != null)
-                      _QuickExternalActionsRow(
-                        lngLat: widget.feature.lngLat,
+                    if (widget.onOpenExternalUrl != null)
+                      StreetInspectBar(
+                        lat: widget.feature.lngLat.lat,
+                        lng: widget.feature.lngLat.lng,
+                        address: _inspectAddressFor(widget.feature),
+                        showMapillaryAttribution:
+                            widget.feature is SelectedMapillarySign,
                         onOpenExternalUrl: widget.onOpenExternalUrl!,
-                        expanded: _expanded,
-                      ),
+                      )
+                    else
+                      _CoordsFooter(lngLat: widget.feature.lngLat),
                   ],
                 ),
               ),
@@ -408,13 +436,6 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   ),
                 ),
             ],
-            if (widget.onOpenExternalUrl != null)
-              _QuickExternalActionsRow(
-                lngLat: feature.lngLat,
-                onOpenExternalUrl: widget.onOpenExternalUrl!,
-                expanded: _expanded,
-              ),
-            _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
 
@@ -852,7 +873,18 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   ),
                 ),
             ],
-            _CoordsFooter(lngLat: feature.lngLat),
+            if (widget.isAdminUser &&
+                widget.onValidateReportMapillary != null &&
+                widget.onAdminDeleteReport != null &&
+                widget.onOpenExternalUrl != null)
+              MapillaryValidationCard(
+                report: report,
+                initialAdminKey: widget.initialAdminKey,
+                onSaveAdminKey: widget.onSaveAdminKey,
+                onValidate: widget.onValidateReportMapillary!,
+                onAdminDelete: widget.onAdminDeleteReport!,
+                onOpenExternalUrl: widget.onOpenExternalUrl!,
+              ),
           ],
         );
 
@@ -1135,6 +1167,66 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               ),
           ],
         );
+
+      case SelectedPoint(:final label):
+        final cleanLabel = label.trim();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _HeaderRow(
+              title: 'Inspeccionar punto en calle',
+              subtitle: cleanLabel.isNotEmpty
+                  ? cleanLabel
+                  : 'Cualquier punto del mapa · vista callejera y aérea',
+              copyAddressText: cleanLabel,
+              accent: const Color(0xFF0EA5E9),
+              expanded: _expanded,
+              onToggleExpand: _toggleExpanded,
+              onClose: widget.onClose,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Abrí Google Street View, Mapillary, KartaView, Satélite o Mapa BA en esta coordenada exacta para verificar carteles, dársenas o entradas.',
+              style: theme.textTheme.bodySmall,
+            ),
+            if (widget.onParkAtPoint != null ||
+                widget.onReportAtPoint != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (widget.onParkAtPoint != null)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('point-park-here-btn'),
+                      onPressed: () => widget.onParkAtPoint!(feature),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(
+                        Icons.directions_car_filled_rounded,
+                        size: 15,
+                      ),
+                      label: const Text('Estacioné acá'),
+                    ),
+                  if (widget.onReportAtPoint != null)
+                    OutlinedButton.icon(
+                      key: const ValueKey('point-report-here-btn'),
+                      onPressed: () => widget.onReportAtPoint!(feature),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.flag_outlined, size: 15),
+                      label: const Text('Reportar cartel acá'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        );
     }
   }
 }
@@ -1289,7 +1381,6 @@ class _SimpleCardBody extends StatelessWidget {
           const SizedBox(height: 8),
           ...extraMeta,
         ],
-        _CoordsFooter(lngLat: lngLat),
       ],
     );
   }
@@ -1317,123 +1408,6 @@ class _MetaLine extends StatelessWidget {
             ),
             TextSpan(text: value, style: theme.textTheme.bodySmall),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickExternalActionsRow extends StatelessWidget {
-  const _QuickExternalActionsRow({
-    required this.lngLat,
-    required this.onOpenExternalUrl,
-    required this.expanded,
-  });
-
-  final LngLat lngLat;
-  final void Function(String url, String label) onOpenExternalUrl;
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final navUrl = buildGoogleMapsDirectionsUrl(
-      lngLat.lat,
-      lngLat.lng,
-      travelMode: 'driving',
-    );
-    final inspectLinks = buildStreetInspectLinks(lngLat.lat, lngLat.lng);
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            _MiniActionPill(
-              icon: Icons.directions_rounded,
-              label: 'Cómo llegar',
-              highlighted: true,
-              onTap: () => onOpenExternalUrl(navUrl, 'Google Maps'),
-            ),
-            for (final link in inspectLinks) ...[
-              const SizedBox(width: 6),
-              _MiniActionPill(
-                icon: switch (link.id) {
-                  StreetInspectLinkId.streetview => Icons.streetview_rounded,
-                  StreetInspectLinkId.mapillary => Icons.photo_camera_outlined,
-                  StreetInspectLinkId.kartaview => Icons.camera_alt_outlined,
-                  StreetInspectLinkId.satellite => Icons.satellite_alt_rounded,
-                  StreetInspectLinkId.mapaba => Icons.map_outlined,
-                },
-                label: link.label,
-                onTap: () => onOpenExternalUrl(link.href, link.label),
-              ),
-            ],
-            if (expanded) ...[
-              const SizedBox(width: 6),
-              Text(
-                '·',
-                style: theme.textTheme.labelSmall,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniActionPill extends StatelessWidget {
-  const _MiniActionPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.highlighted = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool highlighted;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bg = highlighted
-        ? theme.colorScheme.primaryContainer
-        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7);
-    final fg = highlighted
-        ? theme.colorScheme.onPrimaryContainer
-        : theme.colorScheme.onSurface;
-    return Material(
-      color: bg,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: highlighted
-              ? theme.colorScheme.primary.withValues(alpha: 0.45)
-              : theme.colorScheme.outlineVariant,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 13.5, color: fg),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: fg,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );
@@ -1483,6 +1457,70 @@ class _CoordsFooter extends StatelessWidget {
   }
 }
 
+String _inspectAddressFor(SelectedFeature feat) {
+  return switch (feat) {
+    SelectedVereda(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.calle, props.alt),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedBusZone(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.calle, props.altura),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedGarage(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedCajon(:final props) => _joinNonEmpty([
+      resolveCajonAddress(props.label, props.calle),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedEntorno(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedExtraUrbano(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedMapillarySign(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.calle, props.altura),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedViaRestringida(:final props) =>
+      resolveViaTitleAndSubtitle(props.kind.value, props.nombre, props.horario)
+          .subtitle,
+    SelectedZonaRestringida(:final props) => props.nombre,
+    SelectedReport(:final report) => _joinNonEmpty([
+      formatCabaAddress(report.street, report.altura),
+      formatCabaBarrio(report.barrio),
+    ]),
+    SelectedDelitoAutomotor(:final props) => formatCabaBarrio(props.barrio),
+    SelectedRiesgoHidrico(:final props) => props.nombre,
+    SelectedCorteObra(:final props) => formatCabaAddress(props.nombre),
+    SelectedContenedor(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedPlayaPublica(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedCamaraControl(:final props) => formatCabaAddress(props.dir),
+    SelectedCargadorEv(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedArboladoRiesgo(:final props) =>
+      props.esp.isNotEmpty ? 'Arbolado ${props.esp}' : 'CABA',
+    SelectedEstadioAcarreo(:final props) => _joinNonEmpty([
+      formatCabaAddress(props.dir),
+      formatCabaBarrio(props.barrio),
+    ]),
+    SelectedPoint(:final label) => label.trim(),
+  };
+}
+
 String _shortLayerTag(SelectedFeature feat) {
   return switch (feat) {
     SelectedVereda(:final props) => props.lado == 'I'
@@ -1514,6 +1552,7 @@ String _shortLayerTag(SelectedFeature feat) {
       'estadio_zona' => 'Zona estadio',
       _ => 'Estadio',
     },
+    SelectedPoint() => 'Punto',
   };
 }
 

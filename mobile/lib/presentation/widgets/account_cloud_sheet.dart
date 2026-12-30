@@ -16,6 +16,7 @@ class AccountCloudSheet extends StatefulWidget {
     required this.onRefreshCommunity,
     required this.onSignOut,
     this.reasonMessage,
+    this.onOpenPrivacyPolicy,
   });
 
   final ParkingAuthSession? session;
@@ -26,6 +27,7 @@ class AccountCloudSheet extends StatefulWidget {
   final Future<void> Function() onSyncSessions;
   final Future<void> Function() onRefreshCommunity;
   final Future<void> Function() onSignOut;
+  final VoidCallback? onOpenPrivacyPolicy;
 
   @override
   State<AccountCloudSheet> createState() => _AccountCloudSheetState();
@@ -334,6 +336,22 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                       label: const Text('Cerrar sesión'),
                     ),
                   ],
+                ),
+              ],
+              if (widget.onOpenPrivacyPolicy != null) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const ValueKey('account-privacy-btn'),
+                    onPressed: widget.onOpenPrivacyPolicy,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    icon: const Icon(Icons.privacy_tip_outlined, size: 15),
+                    label: const Text('Política de Privacidad (/privacy)'),
+                  ),
                 ),
               ],
             ],

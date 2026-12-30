@@ -115,6 +115,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _accountSheetOpen = false;
   Future<void> Function()? _pendingAuthAction;
 
+  // Phase 5: Fullscreen map mode & optional runtime admin key
+  bool _isFullscreen = false;
+  String? _runtimeAdminKey;
+
   int get _activeStartMs => _isCustomTime ? _customStartMs : _liveNowMs;
 
   bool get _isActiveSessionSyncedToCloud {
@@ -182,6 +186,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     _alarmService?.setNativeAuthCodeHandler(null);
     _clockTickTimer?.cancel();
     _locationSub?.cancel();
+    if (_isFullscreen) {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
+            .catchError((_) {}),
+      );
+    }
     super.dispose();
   }
 
@@ -318,6 +328,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             .catchError((_) => null),
         cloud.loadSession().catchError((_) => null),
         cloud.readCachedReports().catchError((_) => null),
+        cloud.loadRuntimeAdminKey().catchError((_) => null),
       ]);
 
       final pmtilesUrl = results[0]! as String;
@@ -326,6 +337,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       final sessionRepo = results[3] as ParkingSessionRepository?;
       final authSession = results[4] as ParkingAuthSession?;
       final cachedReports = results[5] as ReportsFetchResult?;
+      final runtimeAdminKey = results[6] as String?;
       final stored = prefsRepo?.load() ?? const StoredPreferences();
       final savedSession = sessionRepo?.loadActiveSession();
 
@@ -360,6 +372,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _offlineMode = stored.offlineMode ?? false;
         _activeSession = savedSession;
         _authSession = authSession;
+        _runtimeAdminKey =
+            (authSession?.isAdmin ?? false) ? runtimeAdminKey : null;
         _reports = cachedReports?.items ?? const [];
         _liveNowMs = now;
         _customStartMs = now;
@@ -695,6 +709,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             await _loadCommunityReports(force: true);
           },
           onSignOut: _handleSignOut,
+          onOpenPrivacyPolicy: _handleOpenPrivacyPolicy,
         ),
       );
     } finally {
@@ -707,6 +722,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     if (!mounted) return;
     setState(() {
       _authSession = null;
+      _runtimeAdminKey = null;
       _votesByReport = const {};
       _reportPickMode = false;
       _pendingAuthAction = null;
@@ -1166,6 +1182,138 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
   }
 
+  void _handleOpenPrivacyPolicy() {
+    final url = ref.read(parkingCloudServiceProvider).buildPrivacyPolicyUrl();
+    unawaited(_handleOpenExternalUrl(url, 'Política de Privacidad'));
+  }
+
+  void _toggleFullscreen() {
+    final next = !_isFullscreen;
+    setState(() => _isFullscreen = next);
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      ).catchError((_) {}),
+    );
+  }
+
+  void _handleInspectCurrentPoint() {
+    final anchor = _searchAnchor;
+    final LngLat target;
+    final String label;
+    if (anchor != null) {
+      target = anchor.lngLat;
+      label = anchor.label;
+    } else if (_userLocation != null) {
+      target = _userLocation!;
+      label = 'Mi ubicación GPS';
+    } else {
+      target = _mapCenter;
+      label = 'Centro del mapa';
+    }
+    final feat = SelectedPoint(target, label: label);
+    setState(() {
+      _reportPickMode = false;
+      _tappedFeatures = [feat];
+      _selectedFeatureIndex = 0;
+    });
+  }
+
+  Future<void> _handleReportAtPoint(SelectedPoint point) async {
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para reportar un cartel.');
+      return;
+    }
+    if (_authSession == null) {
+      await _openAccountSheet(
+        reason:
+            'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+        afterLogin: () => _handlePickReportLocation(point.lngLat, null),
+      );
+      return;
+    }
+    await _handlePickReportLocation(point.lngLat, null);
+  }
+
+  Future<void> _handleSaveRuntimeAdminKey(String? key) async {
+    final clean = (key ?? '').trim();
+    await ref.read(parkingCloudServiceProvider).saveRuntimeAdminKey(clean);
+    if (!mounted) return;
+    setState(() => _runtimeAdminKey = clean.isEmpty ? null : clean);
+    _showSnack(
+      clean.isEmpty
+          ? 'Clave admin local eliminada.'
+          : 'Clave admin guardada localmente para esta sesión.',
+    );
+  }
+
+  Future<MapillaryValidationResult> _handleValidateReportMapillary(
+    SignReport report, {
+    required bool bypassCache,
+    String? adminApiKey,
+  }) async {
+    if (_offlineMode) {
+      throw const ParkingCloudException(
+        'OFFLINE',
+        'Desactivá el Modo sin conexión para validar con Mapillary.',
+      );
+    }
+    if (!(_authSession?.isAdmin ?? false)) {
+      throw const ParkingCloudException(
+        'FORBIDDEN',
+        'Acceso restringido a administradores.',
+      );
+    }
+    try {
+      return await ref.read(parkingCloudServiceProvider).validateReportWithMapillary(
+            report: report,
+            bypassCache: bypassCache,
+            adminApiKey: adminApiKey ?? _runtimeAdminKey,
+          );
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(err);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _handleAdminDeleteReport(
+    SignReport report, {
+    String? adminApiKey,
+  }) async {
+    if (_offlineMode) {
+      _showSnack('Desactivá el Modo sin conexión para moderar reportes.');
+      return;
+    }
+    if (!(_authSession?.isAdmin ?? false)) {
+      _showSnack('Acceso restringido a administradores.');
+      return;
+    }
+    try {
+      await ref.read(parkingCloudServiceProvider).adminDeleteSignReport(
+            report.id,
+            adminApiKey: adminApiKey ?? _runtimeAdminKey,
+          );
+      if (!mounted) return;
+      setState(() {
+        _reports =
+            _reports.where((r) => r.id != report.id).toList(growable: false);
+        _tappedFeatures = const [];
+        _selectedFeatureIndex = 0;
+        _selectionCardExpanded = false;
+      });
+      _showSnack('Reporte quitado tras moderación (Admin).');
+    } on ParkingCloudException catch (err) {
+      if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
+        _handleAuthExpired(err);
+      } else {
+        _showSnack(err.message);
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _handleOpenBlinkay(String normalizedAddr, String rawLabel) async {
     if (normalizedAddr.isNotEmpty) {
       unawaited(
@@ -1193,7 +1341,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
   }
 
-  Future<void> _openParkHereFlow({SelectedVereda? vereda}) async {
+  Future<void> _openParkHereFlow({
+    SelectedVereda? vereda,
+    SelectedPoint? point,
+  }) async {
     final ParkHereDraft draft;
     if (vereda != null) {
       draft = ParkHereDraft(
@@ -1206,6 +1357,19 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         rule: vereda.props.rule,
         tarifa: vereda.props.tar,
         conv: vereda.props.conv,
+      );
+    } else if (point != null) {
+      draft = ParkHereDraft(
+        lat: point.lngLat.lat,
+        lng: point.lngLat.lng,
+        street: point.label.trim().isNotEmpty
+            ? point.label.trim()
+            : 'Punto del mapa',
+        altura: '',
+        lado: '',
+        barrio: 'CABA',
+        rule: RuleCode.permitted24h,
+        tarifa: TarifaType.none,
       );
     } else {
       final pos = _userLocation ?? _mapCenter;
@@ -1398,6 +1562,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           alarmService: alarmSvc,
           authSession: _authSession,
           onOpenAccount: () => _openAccountSheet(),
+          isFullscreen: _isFullscreen,
+          onToggleFullscreen: _toggleFullscreen,
+          onOpenPrivacyPolicy: _handleOpenPrivacyPolicy,
           onApplyPatch: _handleApplyPreferencesPatch,
           onImportAll: _handleApplyPreferencesPatch,
           onResetDefaults: _handleResetPreferences,
@@ -1565,227 +1732,286 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             Positioned.fill(child: _buildMap(darkMode, regime)),
 
           // Top header bar + search bar + horizontal layer chips strip
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: _BrandTimePill(
-                              startMs: startMs,
-                              stayHours: _stayHours,
-                              isCustomTime: _isCustomTime,
-                              offlineMode:
-                                  _offlineMode || _offlineBasemapFallback,
-                              isDark: darkMode,
-                              onTap: () => _openTimeControlSheet(darkMode),
+          // (hidden in fullscreen map mode, replaced by a floating exit pill)
+          if (!_isFullscreen)
+            Positioned(
+              key: const ValueKey('map-top-overlay'),
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: _BrandTimePill(
+                                startMs: startMs,
+                                stayHours: _stayHours,
+                                isCustomTime: _isCustomTime,
+                                offlineMode:
+                                    _offlineMode || _offlineBasemapFallback,
+                                isDark: darkMode,
+                                onTap: () => _openTimeControlSheet(darkMode),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        _RoundMapButton(
-                          key: const ValueKey('account-cloud-btn'),
-                          icon: _authSession != null
-                              ? Icons.cloud_done_rounded
-                              : Icons.account_circle_outlined,
-                          tooltip: _authSession != null
-                              ? 'Cuenta Google (${_authSession!.bestDisplayName})'
-                              : 'Cuenta Google y Nube (opcional)',
-                          isDark: darkMode,
-                          highlighted: _authSession != null,
-                          loading: _loadingReports,
-                          onPressed: () => _openAccountSheet(),
-                        ),
-                        const SizedBox(width: 4),
-                        _RoundMapButton(
-                          icon: Icons.legend_toggle_rounded,
-                          tooltip: 'Ver leyenda y opciones',
-                          isDark: darkMode,
-                          onPressed: () => _openLegendSheet(darkMode, regime),
-                        ),
-                        const SizedBox(width: 4),
-                        _RoundMapButton(
-                          icon: Icons.tune_rounded,
-                          tooltip: 'Abrir ajustes',
-                          isDark: darkMode,
-                          highlighted: _nearbyEnabled || _offlineMode,
-                          onPressed: () => _openSettingsScreen(darkMode),
-                        ),
-                        const SizedBox(width: 4),
-                        _RoundMapButton(
-                          icon: darkMode
-                              ? Icons.light_mode_rounded
-                              : Icons.dark_mode_rounded,
-                          tooltip: darkMode
-                              ? 'Cambiar a mapa claro'
-                              : 'Cambiar a mapa oscuro',
-                          isDark: darkMode,
-                          onPressed: _handleToggleDarkMode,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
-                    child: ParkingSearchBar(
-                      barrios: _barrios,
-                      searching: _searching,
-                      offlineMode: _offlineMode,
-                      darkMode: darkMode,
-                      searchAnchor: _searchAnchor,
-                      onSelectBarrio: _handleSelectBarrio,
-                      onSubmitQuery: _handleSearchSubmit,
-                      onClearAnchor: () => setState(() => _searchAnchor = null),
-                      onTapAnchor: _searchAnchor == null
-                          ? null
-                          : () {
-                              final a = _searchAnchor!;
-                              _mapHandle?.flyTo(
-                                a.lng,
-                                a.lat,
-                                zoom: a.isBarrio ? 15.0 : 16.5,
-                              );
-                            },
-                    ),
-                  ),
-                  LayerChipsBar(
-                    layers: _layers,
-                    regimeSnapshot: regime,
-                    colorblindFriendly: _colorblindFriendly,
-                    visibleChips: _visibleLayerChips,
-                    onToggle: _handleToggleLayer,
-                  ),
-                  if (_reportPickMode)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
-                      child: Material(
-                        key: const ValueKey('report-pick-banner'),
-                        elevation: 3,
-                        color: const Color(0xF0E11D48),
-                        shape: const StadiumBorder(),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                          const SizedBox(width: 4),
+                          _RoundMapButton(
+                            key: const ValueKey('account-cloud-btn'),
+                            icon: _authSession != null
+                                ? Icons.cloud_done_rounded
+                                : Icons.account_circle_outlined,
+                            tooltip: _authSession != null
+                                ? 'Cuenta Google (${_authSession!.bestDisplayName})'
+                                : 'Cuenta Google y Nube (opcional)',
+                            isDark: darkMode,
+                            highlighted: _authSession != null,
+                            loading: _loadingReports,
+                            onPressed: () => _openAccountSheet(),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.touch_app_rounded,
-                                size: 15,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  'Tocá en el mapa dónde está el cartel o novedad',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              InkWell(
-                                onTap: () =>
-                                    setState(() => _reportPickMode = false),
-                                child: Text(
-                                  'Cancelar',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: const Color(0xFFFEF08A),
-                                    fontWeight: FontWeight.w800,
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: const Color(0xFFFEF08A),
-                                  ),
-                                ),
-                              ),
-                            ],
+                          const SizedBox(width: 4),
+                          _RoundMapButton(
+                            icon: Icons.legend_toggle_rounded,
+                            tooltip: 'Ver leyenda y opciones',
+                            isDark: darkMode,
+                            onPressed: () =>
+                                _openLegendSheet(darkMode, regime),
                           ),
-                        ),
+                          const SizedBox(width: 4),
+                          _RoundMapButton(
+                            icon: Icons.tune_rounded,
+                            tooltip: 'Abrir ajustes',
+                            isDark: darkMode,
+                            highlighted: _nearbyEnabled || _offlineMode,
+                            onPressed: () => _openSettingsScreen(darkMode),
+                          ),
+                          const SizedBox(width: 4),
+                          _RoundMapButton(
+                            icon: darkMode
+                                ? Icons.light_mode_rounded
+                                : Icons.dark_mode_rounded,
+                            tooltip: darkMode
+                                ? 'Cambiar a mapa claro'
+                                : 'Cambiar a mapa oscuro',
+                            isDark: darkMode,
+                            onPressed: _handleToggleDarkMode,
+                          ),
+                        ],
                       ),
                     ),
-                  if (_isCustomTime || clockStatus.hasSignificantSkew)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+                      child: ParkingSearchBar(
+                        barrios: _barrios,
+                        searching: _searching,
+                        offlineMode: _offlineMode,
+                        darkMode: darkMode,
+                        searchAnchor: _searchAnchor,
+                        onSelectBarrio: _handleSelectBarrio,
+                        onSubmitQuery: _handleSearchSubmit,
+                        onClearAnchor: () =>
+                            setState(() => _searchAnchor = null),
+                        onTapAnchor: _searchAnchor == null
+                            ? null
+                            : () {
+                                final a = _searchAnchor!;
+                                _mapHandle?.flyTo(
+                                  a.lng,
+                                  a.lat,
+                                  zoom: a.isBarrio ? 15.0 : 16.5,
+                                );
+                              },
+                      ),
+                    ),
+                    LayerChipsBar(
+                      layers: _layers,
+                      regimeSnapshot: regime,
+                      colorblindFriendly: _colorblindFriendly,
+                      visibleChips: _visibleLayerChips,
+                      onToggle: _handleToggleLayer,
+                    ),
+                    if (_reportPickMode)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
                         child: Material(
-                          elevation: 2,
-                          color: clockStatus.hasSignificantSkew
-                              ? const Color(0xEEB91C1C)
-                              : const Color(0xEE1D4ED8),
+                          key: const ValueKey('report-pick-banner'),
+                          elevation: 3,
+                          color: const Color(0xF0E11D48),
                           shape: const StadiumBorder(),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
+                              horizontal: 12,
+                              vertical: 6,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  clockStatus.hasSignificantSkew
-                                      ? Icons.warning_amber_rounded
-                                      : Icons.event_rounded,
-                                  size: 13,
+                                const Icon(
+                                  Icons.touch_app_rounded,
+                                  size: 15,
                                   color: Colors.white,
                                 ),
-                                const SizedBox(width: 5),
+                                const SizedBox(width: 6),
                                 Flexible(
                                   child: Text(
-                                    clockStatus.hasSignificantSkew
-                                        ? 'Reloj del dispositivo desfasado · usando hora oficial ART'
-                                        : 'Horario simulado: ${fmtArtShort(startMs, referenceMs: _liveNowMs)} ($_stayHours h)',
+                                    'Tocá en el mapa dónde está el cartel o novedad',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: Colors.white,
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ),
-                                if (_isCustomTime) ...[
-                                  const SizedBox(width: 8),
-                                  InkWell(
-                                    onTap: () =>
-                                        setState(() => _isCustomTime = false),
-                                    child: Text(
-                                      'En vivo',
-                                      style: theme.textTheme.labelSmall?.copyWith(
-                                        color: const Color(0xFFFEF08A),
-                                        fontWeight: FontWeight.w800,
-                                        decoration: TextDecoration.underline,
-                                        decorationColor:
-                                            const Color(0xFFFEF08A),
-                                      ),
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  onTap: () =>
+                                      setState(() => _reportPickMode = false),
+                                  child: Text(
+                                    'Cancelar',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: const Color(0xFFFEF08A),
+                                      fontWeight: FontWeight.w800,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: const Color(0xFFFEF08A),
                                     ),
                                   ),
-                                ],
+                                ),
                               ],
                             ),
                           ),
                         ),
                       ),
+                    if (_isCustomTime || clockStatus.hasSignificantSkew)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Material(
+                            elevation: 2,
+                            color: clockStatus.hasSignificantSkew
+                                ? const Color(0xEEB91C1C)
+                                : const Color(0xEE1D4ED8),
+                            shape: const StadiumBorder(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    clockStatus.hasSignificantSkew
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.event_rounded,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      clockStatus.hasSignificantSkew
+                                          ? 'Reloj del dispositivo desfasado · usando hora oficial ART'
+                                          : 'Horario simulado: ${fmtArtShort(startMs, referenceMs: _liveNowMs)} ($_stayHours h)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  if (_isCustomTime) ...[
+                                    const SizedBox(width: 8),
+                                    InkWell(
+                                      onTap: () =>
+                                          setState(() => _isCustomTime = false),
+                                      child: Text(
+                                        'En vivo',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          color: const Color(0xFFFEF08A),
+                                          fontWeight: FontWeight.w800,
+                                          decoration: TextDecoration.underline,
+                                          decorationColor:
+                                              const Color(0xFFFEF08A),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Positioned(
+              top: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                  child: Material(
+                    elevation: 4,
+                    color: darkMode
+                        ? const Color(0xE60F172A)
+                        : const Color(0xF5FFFFFF),
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: darkMode
+                            ? const Color(0xFF334155)
+                            : const Color(0xFFCBD5E1),
+                      ),
                     ),
-                ],
+                    child: InkWell(
+                      key: const ValueKey('exit-fullscreen-btn'),
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _toggleFullscreen,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.fullscreen_exit_rounded,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Salir pantalla completa',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
 
-          // Bottom area: right-hand controls (Report / Park Here / CABA / GPS),
+          // Bottom area: right-hand controls (Fullscreen / Street Inspect / Report / Park Here / CABA / GPS),
           // active parked car banner, expandable selection card, and attribution.
           Positioned(
             key: const ValueKey('map-bottom-overlay'),
@@ -1807,32 +2033,55 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           key: const ValueKey('map-right-controls'),
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _RoundMapButton(
-                              key: const ValueKey('report-sign-btn'),
-                              icon: _reportPickMode
-                                  ? Icons.close_rounded
-                                  : Icons.flag_rounded,
-                              tooltip: _reportPickMode
-                                  ? 'Cancelar reporte'
-                                  : 'Reportar cartel o novedad',
-                              isDark: darkMode,
-                              highlighted: _reportPickMode,
-                              onPressed: _handleToggleReportPickMode,
-                            ),
-                            const SizedBox(height: 8),
-                            if (_activeSession == null) ...[
+                            if (!_isFullscreen) ...[
                               _RoundMapButton(
-                                icon: Icons.directions_car_filled_rounded,
-                                tooltip: 'Estacioné acá',
+                                key: const ValueKey('fullscreen-toggle-btn'),
+                                icon: Icons.fullscreen_rounded,
+                                tooltip: 'Mapa en pantalla completa',
                                 isDark: darkMode,
-                                highlighted: true,
-                                onPressed: () => _openParkHereFlow(
-                                  vereda: selectedFeat is SelectedVereda
-                                      ? selectedFeat
-                                      : null,
-                                ),
+                                onPressed: _toggleFullscreen,
                               ),
                               const SizedBox(height: 8),
+                              _RoundMapButton(
+                                key: const ValueKey('inspect-street-btn'),
+                                icon: Icons.streetview_rounded,
+                                tooltip:
+                                    'Inspeccionar calle (Street View, Mapillary, KartaView, Satélite, Mapa BA)',
+                                isDark: darkMode,
+                                highlighted: selectedFeat is SelectedPoint,
+                                onPressed: _handleInspectCurrentPoint,
+                              ),
+                              const SizedBox(height: 8),
+                              _RoundMapButton(
+                                key: const ValueKey('report-sign-btn'),
+                                icon: _reportPickMode
+                                    ? Icons.close_rounded
+                                    : Icons.flag_rounded,
+                                tooltip: _reportPickMode
+                                    ? 'Cancelar reporte'
+                                    : 'Reportar cartel o novedad',
+                                isDark: darkMode,
+                                highlighted: _reportPickMode,
+                                onPressed: _handleToggleReportPickMode,
+                              ),
+                              const SizedBox(height: 8),
+                              if (_activeSession == null) ...[
+                                _RoundMapButton(
+                                  icon: Icons.directions_car_filled_rounded,
+                                  tooltip: 'Estacioné acá',
+                                  isDark: darkMode,
+                                  highlighted: true,
+                                  onPressed: () => _openParkHereFlow(
+                                    vereda: selectedFeat is SelectedVereda
+                                        ? selectedFeat
+                                        : null,
+                                    point: selectedFeat is SelectedPoint
+                                        ? selectedFeat
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                             ],
                             _RoundMapButton(
                               icon: Icons.location_city_rounded,
@@ -1859,12 +2108,15 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         ),
                       ),
                     ),
-                  if (_activeSession != null && !_selectionCardExpanded)
+                  if (_activeSession != null &&
+                      !_selectionCardExpanded &&
+                      !_isFullscreen)
                     ActiveSessionBanner(
                       session: _activeSession!,
                       nowMs: _liveNowMs,
                       isSyncedToCloud: _isActiveSessionSyncedToCloud,
                       onSyncToCloud: _handleSyncActiveSessionToCloud,
+                      onOpenExternalUrl: _handleOpenExternalUrl,
                       onCenterOnCar: () {
                         final s = _activeSession!;
                         _mapHandle?.flyTo(s.lng, s.lat, zoom: 17.0);
@@ -1911,12 +2163,19 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                       holidays: _holidays,
                       regimeSnapshot: regime,
                       onParkHere: (vereda) => _openParkHereFlow(vereda: vereda),
+                      onParkAtPoint: (point) => _openParkHereFlow(point: point),
+                      onReportAtPoint: _handleReportAtPoint,
                       onOpenBlinkay: _handleOpenBlinkay,
                       onOpenExternalUrl: _handleOpenExternalUrl,
                       currentUserUid: _authSession?.uid,
+                      isAdminUser: _authSession?.isAdmin ?? false,
+                      initialAdminKey: _runtimeAdminKey,
+                      onSaveAdminKey: _handleSaveRuntimeAdminKey,
                       reportVoteSummary: selectedReportVotes,
                       onVoteReport: _handleVoteReport,
                       onDeleteReport: _handleDeleteReport,
+                      onValidateReportMapillary: _handleValidateReportMapillary,
+                      onAdminDeleteReport: _handleAdminDeleteReport,
                       onClose: () => _handleSelectFeatures(const []),
                     ),
                   Align(

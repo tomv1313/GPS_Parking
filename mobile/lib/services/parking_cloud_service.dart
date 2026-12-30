@@ -29,6 +29,14 @@ class ParkingAuthSession {
 
   bool get canRefresh => (refreshToken ?? '').trim().isNotEmpty;
 
+  /// True when the signed-in Google account matches the configured admin email
+  /// (mirrors Web `ADMIN_EMAIL` in `src/App.tsx`). Server endpoints always
+  /// enforce authorization independently via Firebase ID token / X-Admin-Key.
+  bool get isAdmin {
+    final mail = (email ?? '').trim().toLowerCase();
+    return mail.isNotEmpty && mail == ParkingCloudService.defaultAdminEmail;
+  }
+
   bool isValidAt(int nowMs) {
     if (uid.trim().isEmpty || idToken.trim().isEmpty) return false;
     if (expiresAtMs <= 0) return true;
@@ -349,6 +357,7 @@ class ParkingCloudService {
 
   static const String defaultBaseUrl =
       'https://gps-parking-lhoazz2k7q-ue.a.run.app';
+  static const String defaultAdminEmail = 'tomasvullo@gmail.com';
   static const String firebaseProjectId = 'booming-nimbus-45v9p';
   static const String firestoreDatabaseId = 'gps-parking-db';
   static const String firestoreDocumentPrefix =
@@ -360,6 +369,8 @@ class ParkingCloudService {
   static const String reportsCacheKey = 'baquia_sign_reports_v1';
   static const String votesCacheKey = 'baquia_report_votes_v1';
   static const String sessionsCachePrefix = 'baquia_parking_sessions_v1_';
+  static const String runtimeAdminKeyStorageKey =
+      'baquia_parking_admin_key_v1';
 
   static const int reportsCacheTtlMs = 60 * 60 * 1000; // 60 min (matches Web)
   static const int votesCacheTtlMs = 15 * 60 * 1000; // 15 min (matches Web)
@@ -392,6 +403,9 @@ class ParkingCloudService {
 
   /// Browser URL for 1-tap Google Sign-In returning to `baquiaparking://auth?code=...`.
   String buildLoginUrl() => '$baseUrl/?mobileLogin=1';
+
+  /// Public Privacy Policy URL hosted by `server.js` (`/privacy`).
+  String buildPrivacyPolicyUrl() => '$baseUrl/privacy';
 
   Future<SharedPreferences?> _getPrefs() async {
     if (_prefsCache != null) return _prefsCache;
@@ -455,8 +469,26 @@ class ParkingCloudService {
     final existing = await loadSession();
     await _removeKey(authSessionStorageKey);
     await _removeKey(votesCacheKey);
+    await _removeKey(runtimeAdminKeyStorageKey);
     if (existing != null && existing.uid.isNotEmpty) {
       await _removeKey('$sessionsCachePrefix${existing.uid}');
+    }
+  }
+
+  /// Optional runtime admin key entered locally by an authenticated admin
+  /// (never embedded in code/repo; cleared automatically on sign-out).
+  Future<String?> loadRuntimeAdminKey() async {
+    final raw = (await _readString(runtimeAdminKeyStorageKey))?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  Future<void> saveRuntimeAdminKey(String? key) async {
+    final clean = (key ?? '').trim();
+    if (clean.isEmpty) {
+      await _removeKey(runtimeAdminKeyStorageKey);
+    } else {
+      await _writeString(runtimeAdminKeyStorageKey, clean);
     }
   }
 
@@ -1507,10 +1539,316 @@ class ParkingCloudService {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 4. Admin-only Back-Office Moderation (`POST /api/admin/validate-mapillary`
+  //    & `DELETE /api/admin/reports/:id`) — Mapillary ToS § 5 & § 11 compliant.
+  //    Never embeds `ADMIN_API_KEY` or `MAPILLARY_ACCESS_TOKEN`.
+  // ---------------------------------------------------------------------------
+
+  Future<MapillaryValidationResult> validateReportWithMapillary({
+    required SignReport report,
+    int radiusMeters = 45,
+    bool bypassCache = false,
+    String? adminApiKey,
+  }) async {
+    final runtimeKey = (adminApiKey ?? await loadRuntimeAdminKey() ?? '').trim();
+    final resp = await _authedRequest((session) {
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ${session.idToken}',
+        if (runtimeKey.isNotEmpty) 'X-Admin-Key': runtimeKey,
+      };
+      return _client.post(
+        Uri.parse('$baseUrl/api/admin/validate-mapillary'),
+        headers: headers,
+        body: jsonEncode(<String, dynamic>{
+          'lat': report.lat,
+          'lng': report.lng,
+          'category': report.category.value,
+          'reportedAtMs': report.createdAtMs,
+          'radiusMeters': radiusMeters,
+          'bypassCache': bypassCache,
+        }),
+      );
+    });
+
+    final decoded = _tryDecodeJsonMap(resp.body);
+    if (resp.statusCode == 403) {
+      throw ParkingCloudException(
+        'FORBIDDEN',
+        _extractErrorMessage(decoded) ?? 'Acceso restringido a administradores.',
+        statusCode: 403,
+      );
+    }
+    if (resp.statusCode < 200 ||
+        resp.statusCode >= 300 ||
+        decoded == null ||
+        decoded['ok'] != true) {
+      throw ParkingCloudException(
+        (decoded?['error'] as String?) ?? 'MAPILLARY_ERROR',
+        _extractErrorMessage(decoded) ??
+            'No se pudo consultar Mapillary (HTTP ${resp.statusCode}).',
+        statusCode: resp.statusCode,
+      );
+    }
+
+    return MapillaryValidationResult.fromJson(decoded);
+  }
+
+  Future<void> adminDeleteSignReport(
+    String reportId, {
+    String? adminApiKey,
+  }) async {
+    final cleanId = reportId.trim();
+    if (!RegExp(r'^[A-Za-z0-9_-]{4,80}$').hasMatch(cleanId)) {
+      throw const ParkingCloudException(
+        'INVALID_ID',
+        'ID de reporte inválido.',
+      );
+    }
+
+    final runtimeKey = (adminApiKey ?? await loadRuntimeAdminKey() ?? '').trim();
+    final resp = await _authedRequest((session) {
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ${session.idToken}',
+        if (runtimeKey.isNotEmpty) 'X-Admin-Key': runtimeKey,
+      };
+      return _client.delete(
+        Uri.parse('$baseUrl/api/admin/reports/${Uri.encodeComponent(cleanId)}'),
+        headers: headers,
+      );
+    });
+
+    final decoded = _tryDecodeJsonMap(resp.body);
+    if (resp.statusCode == 403) {
+      throw ParkingCloudException(
+        'FORBIDDEN',
+        _extractErrorMessage(decoded) ?? 'Acceso restringido a administradores.',
+        statusCode: 403,
+      );
+    }
+    if (resp.statusCode < 200 ||
+        resp.statusCode >= 300 ||
+        (decoded != null && decoded['ok'] == false)) {
+      throw ParkingCloudException(
+        (decoded?['error'] as String?) ?? 'ADMIN_DELETE_ERROR',
+        _extractErrorMessage(decoded) ??
+            'No se pudo quitar el reporte (HTTP ${resp.statusCode}).',
+        statusCode: resp.statusCode,
+      );
+    }
+
+    final cached = await readCachedReports();
+    if (cached != null) {
+      final updated =
+          cached.items.where((r) => r.id != cleanId).toList(growable: false);
+      await saveReportsCache(updated, fetchedAtMs: cached.fetchedAtMs);
+    }
+  }
+
   void dispose() {
     if (_ownsClient) {
       _client.close();
     }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Admin-only Mapillary validation DTOs (mirrors server/mapillaryValidator.mjs)
+// -----------------------------------------------------------------------------
+
+enum MapillaryValidationVerdict {
+  corroborated('corroborated'),
+  conflictPostReport('conflict_post_report'),
+  manualReviewPostReport('manual_review_post_report'),
+  staleImageryDoNotReject('stale_imagery_do_not_reject'),
+  noCoverage('no_coverage');
+
+  const MapillaryValidationVerdict(this.value);
+  final String value;
+
+  static MapillaryValidationVerdict fromString(String? raw) {
+    return MapillaryValidationVerdict.values.firstWhere(
+      (v) => v.value == raw,
+      orElse: () => MapillaryValidationVerdict.noCoverage,
+    );
+  }
+}
+
+class MapillarySignMatch {
+  const MapillarySignMatch({
+    required this.id,
+    required this.objectValue,
+    required this.distanceMeters,
+    this.lastSeenDate,
+    this.isPostReport = false,
+  });
+
+  final String id;
+  final String objectValue;
+  final int distanceMeters;
+  final String? lastSeenDate;
+  final bool isPostReport;
+
+  factory MapillarySignMatch.fromJson(Map<String, dynamic> json) {
+    return MapillarySignMatch(
+      id: (json['id'] ?? '').toString(),
+      objectValue: (json['objectValue'] ?? '').toString(),
+      distanceMeters: (json['distanceMeters'] as num?)?.round() ?? 0,
+      lastSeenDate: (json['lastSeenDate'] as String?)?.trim(),
+      isPostReport: json['isPostReport'] == true,
+    );
+  }
+}
+
+class MapillaryImageEvidence {
+  const MapillaryImageEvidence({
+    required this.id,
+    required this.distanceMeters,
+    required this.relationToReport,
+    required this.thumbUrl,
+    required this.viewerUrl,
+    this.capturedDate,
+    this.isPano = false,
+    this.facingTarget = false,
+    this.deltaDaysFromReport,
+  });
+
+  final String id;
+  final String? capturedDate;
+  final int distanceMeters;
+  final bool isPano;
+  final bool facingTarget;
+  final String relationToReport; // 'post_report' | 'pre_report' | 'unknown'
+  final int? deltaDaysFromReport;
+  final String thumbUrl;
+  final String viewerUrl;
+
+  factory MapillaryImageEvidence.fromJson(Map<String, dynamic> json) {
+    return MapillaryImageEvidence(
+      id: (json['id'] ?? '').toString(),
+      capturedDate: (json['capturedDate'] as String?)?.trim(),
+      distanceMeters: (json['distanceMeters'] as num?)?.round() ?? 0,
+      isPano: json['isPano'] == true,
+      facingTarget: json['facingTarget'] == true,
+      relationToReport: (json['relationToReport'] ?? 'unknown').toString(),
+      deltaDaysFromReport: (json['deltaDaysFromReport'] as num?)?.round(),
+      thumbUrl: (json['thumbUrl'] ?? '').toString(),
+      viewerUrl: (json['viewerUrl'] ?? '').toString(),
+    );
+  }
+}
+
+class MapillaryAttribution {
+  const MapillaryAttribution({
+    required this.provider,
+    required this.license,
+    required this.url,
+    required this.text,
+  });
+
+  static const MapillaryAttribution fallback = MapillaryAttribution(
+    provider: 'Mapillary',
+    license: 'CC BY-SA 4.0',
+    url: 'https://www.mapillary.com',
+    text: 'Imágenes y detecciones: Mapillary (CC BY-SA 4.0)',
+  );
+
+  final String provider;
+  final String license;
+  final String url;
+  final String text;
+
+  factory MapillaryAttribution.fromJson(Object? raw) {
+    if (raw is Map<String, dynamic>) {
+      final text = (raw['text'] as String? ?? '').trim();
+      final url = (raw['url'] as String? ?? '').trim();
+      return MapillaryAttribution(
+        provider: (raw['provider'] as String? ?? 'Mapillary').trim(),
+        license: (raw['license'] as String? ?? 'CC BY-SA 4.0').trim(),
+        url: url.isNotEmpty ? url : fallback.url,
+        text: text.isNotEmpty ? text : fallback.text,
+      );
+    }
+    return fallback;
+  }
+}
+
+class MapillaryValidationResult {
+  const MapillaryValidationResult({
+    required this.ok,
+    required this.verdict,
+    required this.confidence,
+    required this.canAutoReject,
+    required this.headline,
+    required this.explanation,
+    required this.hasPostReportImage,
+    required this.matchingSigns,
+    required this.conflictingSigns,
+    required this.images,
+    required this.attribution,
+    this.cached = false,
+    this.reportDate,
+    this.newestImageDate,
+    this.actor,
+  });
+
+  final bool ok;
+  final bool cached;
+  final MapillaryValidationVerdict verdict;
+  final String confidence;
+  final bool canAutoReject;
+  final String headline;
+  final String explanation;
+  final String? reportDate;
+  final String? newestImageDate;
+  final bool hasPostReportImage;
+  final List<MapillarySignMatch> matchingSigns;
+  final List<MapillarySignMatch> conflictingSigns;
+  final List<MapillaryImageEvidence> images;
+  final MapillaryAttribution attribution;
+  final String? actor;
+
+  factory MapillaryValidationResult.fromJson(Map<String, dynamic> json) {
+    final rawMatching = json['matchingSigns'];
+    final rawConflicting = json['conflictingSigns'];
+    final rawImages = json['images'];
+    return MapillaryValidationResult(
+      ok: json['ok'] == true,
+      cached: json['cached'] == true,
+      verdict: MapillaryValidationVerdict.fromString(
+        json['verdict']?.toString(),
+      ),
+      confidence: (json['confidence'] ?? 'none').toString(),
+      canAutoReject: json['canAutoReject'] == true,
+      headline: (json['headline'] ?? '').toString(),
+      explanation: (json['explanation'] ?? '').toString(),
+      reportDate: (json['reportDate'] as String?)?.trim(),
+      newestImageDate: (json['newestImageDate'] as String?)?.trim(),
+      hasPostReportImage: json['hasPostReportImage'] == true,
+      matchingSigns: rawMatching is List
+          ? rawMatching
+              .whereType<Map<String, dynamic>>()
+              .map(MapillarySignMatch.fromJson)
+              .toList(growable: false)
+          : const [],
+      conflictingSigns: rawConflicting is List
+          ? rawConflicting
+              .whereType<Map<String, dynamic>>()
+              .map(MapillarySignMatch.fromJson)
+              .toList(growable: false)
+          : const [],
+      images: rawImages is List
+          ? rawImages
+              .whereType<Map<String, dynamic>>()
+              .map(MapillaryImageEvidence.fromJson)
+              .toList(growable: false)
+          : const [],
+      attribution: MapillaryAttribution.fromJson(json['attribution']),
+      actor: (json['actor'] as String?)?.trim(),
+    );
   }
 }
 
