@@ -109,3 +109,36 @@ String buildGoogleMapsDirectionsUrl(
   final lngStr = lng.toStringAsFixed(6);
   return 'https://www.google.com/maps/dir/?api=1&destination=$latStr,$lngStr&travelmode=$travelMode';
 }
+
+({String url, String label}) buildPreferredNavLink(
+  double lat,
+  double lng, {
+  String preferredNavAppKey = 'ask',
+  String travelMode = 'driving',
+}) {
+  final latStr = lat.toStringAsFixed(6);
+  final lngStr = lng.toStringAsFixed(6);
+  return switch (preferredNavAppKey) {
+    'waze' => (
+        url: 'https://waze.com/ul?ll=$latStr,$lngStr&navigate=yes',
+        label: 'Waze',
+      ),
+    'organic_maps' => (
+        url: 'https://omaps.app/?v=1&ll=$latStr,$lngStr&n=Baquia',
+        label: 'Organic Maps',
+      ),
+    'osmand' => (
+        url: 'https://osmand.net/map?pin=$latStr,$lngStr#17/$latStr/$lngStr',
+        label: 'OsmAnd',
+      ),
+    'google_maps' => (
+        url: buildGoogleMapsDirectionsUrl(lat, lng, travelMode: travelMode),
+        label: 'Google Maps',
+      ),
+    _ => (
+        url: 'geo:$latStr,$lngStr?q=$latStr,$lngStr',
+        label: 'Maps',
+      ),
+  };
+}
+

@@ -189,12 +189,12 @@ void main() {
 
   group('PreferencesRepository & sanitizePreferences', () {
     test(
-      'sanitizePreferences migrates v1/v2 visibleLayerChips to include v2 and v3 chips',
+      'sanitizePreferences migrates v1/v2/v3 visibleLayerChips to include v4 chips',
       () {
         final migrated = sanitizePreferences({
           'visibleLayerChips': ['veredas', 'busZones', 'garages'],
         });
-        expect(migrated.layerChipsVersion, 3);
+        expect(migrated.layerChipsVersion, 4);
         expect(migrated.visibleLayerChips, contains(LayerChipKey.entornos));
         expect(
           migrated.visibleLayerChips,
@@ -216,13 +216,16 @@ void main() {
           migrated.visibleLayerChips,
           contains(LayerChipKey.estadiosAcarreo),
         );
+        expect(migrated.visibleLayerChips, contains(LayerChipKey.ochavas));
+        expect(migrated.visibleLayerChips, contains(LayerChipKey.driveways));
+        expect(migrated.visibleLayerChips, contains(LayerChipKey.reservas5m));
 
-        // Explicit v2 user hiding entornos stays hidden, while v3 chips are added
+        // Explicit v2 user hiding entornos stays hidden, while v3 & v4 chips are added
         final explicitV2 = sanitizePreferences({
           'layerChipsVersion': 2,
           'visibleLayerChips': ['veredas', 'busZones'],
         });
-        expect(explicitV2.layerChipsVersion, 3);
+        expect(explicitV2.layerChipsVersion, 4);
         expect(
           explicitV2.visibleLayerChips,
           isNot(contains(LayerChipKey.entornos)),
@@ -231,15 +234,28 @@ void main() {
           explicitV2.visibleLayerChips,
           contains(LayerChipKey.delitoAutomotor),
         );
+        expect(explicitV2.visibleLayerChips, contains(LayerChipKey.ochavas));
 
-        // Explicit v3 user hiding delitoAutomotor must be respected
+        // Explicit v3 user hiding delitoAutomotor must be respected while v4 chips are added
         final explicitV3 = sanitizePreferences({
           'layerChipsVersion': 3,
           'visibleLayerChips': ['veredas', 'busZones'],
         });
+        expect(explicitV3.layerChipsVersion, 4);
         expect(
           explicitV3.visibleLayerChips,
           isNot(contains(LayerChipKey.delitoAutomotor)),
+        );
+        expect(explicitV3.visibleLayerChips, contains(LayerChipKey.ochavas));
+
+        // Explicit v4 user hiding ochavas must be respected
+        final explicitV4 = sanitizePreferences({
+          'layerChipsVersion': 4,
+          'visibleLayerChips': ['veredas', 'busZones'],
+        });
+        expect(
+          explicitV4.visibleLayerChips,
+          isNot(contains(LayerChipKey.ochavas)),
         );
       },
     );
@@ -298,7 +314,7 @@ void main() {
       expect(loaded.stayHours, 3);
       expect(loaded.remEnabled, isTrue);
       expect(loaded.remLeadMin, 30);
-      expect(loaded.layerChipsVersion, 3);
+      expect(loaded.layerChipsVersion, 4);
       expect(
         loaded.visibleLayerChips,
         [LayerChipKey.veredas, LayerChipKey.busZones],

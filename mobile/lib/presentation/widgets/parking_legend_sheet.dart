@@ -397,6 +397,35 @@ class ParkingLegendSheet extends StatelessWidget {
                       detail: tr.s('legendStadiumsSub'),
                       dimmed: !layers.estadiosAcarreo,
                     ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFFEF4444),
+                        borderColor: Color(0xFFFDE047),
+                        letter: '5',
+                      ),
+                      label: tr.s('legendOchavasTitle'),
+                      detail: tr.s('legendOchavasSub'),
+                      dimmed: !layers.ochavas,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFFD97706),
+                        letter: 'G',
+                      ),
+                      label: tr.s('legendDrivewaysTitle'),
+                      detail: tr.s('legendDrivewaysSub'),
+                      dimmed: !layers.driveways,
+                    ),
+                    _LegendItem(
+                      swatch: const _DotSwatch(
+                        color: Color(0xFF0284C7),
+                        borderColor: Color(0xFFBAE6FD),
+                        letter: 'R',
+                      ),
+                      label: tr.s('legendReservas5mTitle'),
+                      detail: tr.s('legendReservas5mSub'),
+                      dimmed: !layers.reservas5m,
+                    ),
                   ],
                 ),
               ),

@@ -11,14 +11,17 @@ import type {
   ContenedorProps,
   CorteObraProps,
   DelitoAutomotorProps,
+  DrivewayProps,
   EntornoProps,
   EstadioAcarreoProps,
   ExtraUrbanoProps,
   GarageProps,
   LayerVisibility,
   MapillarySignProps,
+  OchavaProps,
   ParkingSession,
   PlayaPublicaProps,
+  Reserva5mProps,
   RiesgoHidricoProps,
   SelectedFeature,
   SignReport,
@@ -106,6 +109,9 @@ const INTERACTIVE_LAYERS = [
   'extras-urbanos-circle',
   'ferias-line',
   'mapillary-signs-circle',
+  'reservas-5m-circle',
+  'driveways-circle',
+  'ochavas-circle',
   'contenedores-circle',
   'garajes-circle',
   'cajones-circle',
@@ -757,6 +763,10 @@ export const ParkingMap = memo(function ParkingMap({
       ['estadios-acarreo-line', ly.estadiosAcarreo],
       ['estadios-acarreo-circle', ly.estadiosAcarreo],
       ['estadios-acarreo-label', ly.estadiosAcarreo],
+      ['ochavas-circle', ly.ochavas],
+      ['driveways-circle', ly.driveways],
+      ['reservas-5m-circle', ly.reservas5m],
+      ['reservas-5m-label', ly.reservas5m],
     ];
     let anyHidden = false;
     for (const [lid, on] of visMap) {
@@ -940,7 +950,12 @@ export const ParkingMap = memo(function ParkingMap({
           features.push(
             isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_lg' } } : ptFallback('point_lg'),
           );
-        } else if (active.type === 'contenedor') {
+        } else if (
+          active.type === 'contenedor' ||
+          active.type === 'ochava' ||
+          active.type === 'driveway' ||
+          active.type === 'reserva_5m'
+        ) {
           features.push(
             isPoint && g ? { type: 'Feature', geometry: g, properties: { kind: 'point_sm' } } : ptFallback('point_sm'),
           );
@@ -1550,7 +1565,7 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 7. Mapillary v4 Signs
+    // 7. Mapillary v4 Signs (highlighting time-restricted plates with amber ring)
     map.addLayer({
       id: 'mapillary-signs-circle',
       type: 'circle',
@@ -1564,12 +1579,13 @@ export const ParkingMap = memo(function ParkingMap({
           'match',
           ['get', 'cat'],
           'no_stopping', '#dc2626',
+          'no_parking_time', '#ea580c',
           'ciclovia_remapped', '#06b6d4',
           'parking_info', '#3b82f6',
           '#f97316',
         ],
-        'circle-stroke-width': 1.5,
-        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': ['case', ['==', ['get', 'tp'], 1], 2.2, 1.5],
+        'circle-stroke-color': ['case', ['==', ['get', 'tp'], 1], '#fde047', '#ffffff'],
         'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
         'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0.3, 15, 1],
       },
@@ -1761,6 +1777,72 @@ export const ParkingMap = memo(function ParkingMap({
           ['get', 'kind'],
           'playa_acarreo', 'G',
           '★',
+        ],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 10,
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': '#ffffff',
+      },
+    });
+
+    // 7h. Ochavas / Esquinas 5 m (Ley 2.148 · z15+)
+    map.addLayer({
+      id: 'ochavas-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'ochavas',
+      minzoom: 15,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 4.5, 17, 9, 18.5, 15],
+        'circle-color': 'rgba(245, 158, 11, 0.28)',
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': '#f59e0b',
+      },
+    });
+
+    // 7i. Posibles entradas de garaje / rebajes de cordón (orientativo · z16+)
+    map.addLayer({
+      id: 'driveways-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'driveways',
+      minzoom: 16,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 16, 3.8, 18, 6.2],
+        'circle-color': '#64748b',
+        'circle-stroke-width': 1.6,
+        'circle-stroke-color': '#fde68a',
+      },
+    });
+
+    // 7j. Reservas ~5 m / Discapacidad (orientativo, sin datos personales · z15+)
+    map.addLayer({
+      id: 'reservas-5m-circle',
+      type: 'circle',
+      source: 'caba_parking',
+      'source-layer': 'reservas_5m',
+      minzoom: 14.5,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 5.5, 17, 8.5],
+        'circle-color': '#0284c7',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+    map.addLayer({
+      id: 'reservas-5m-label',
+      type: 'symbol',
+      source: 'caba_parking',
+      'source-layer': 'reservas_5m',
+      minzoom: 15,
+      layout: {
+        'text-field': [
+          'match',
+          ['get', 'kind'],
+          'disabled_5m', '♿',
+          '5m',
         ],
         'text-font': ['Noto Sans Regular'],
         'text-size': 10,
@@ -2348,6 +2430,27 @@ export const ParkingMap = memo(function ParkingMap({
           lngLat: lid === 'estadios-acarreo-circle' ? pointLngLat : lngLat,
           geometry: geom,
         });
+      } else if (lid === 'ochavas-circle') {
+        selCb({
+          type: 'ochava',
+          props: top.properties as unknown as OchavaProps,
+          lngLat: pointLngLat,
+          geometry: geom,
+        });
+      } else if (lid === 'driveways-circle') {
+        selCb({
+          type: 'driveway',
+          props: top.properties as unknown as DrivewayProps,
+          lngLat: pointLngLat,
+          geometry: geom,
+        });
+      } else if (lid === 'reservas-5m-circle') {
+        selCb({
+          type: 'reserva_5m',
+          props: top.properties as unknown as Reserva5mProps,
+          lngLat: pointLngLat,
+          geometry: geom,
+        });
       }
     });
 
@@ -2437,6 +2540,9 @@ export const ParkingMap = memo(function ParkingMap({
     layers.cargadoresEv,
     layers.arboladoRiesgo,
     layers.estadiosAcarreo,
+    layers.ochavas,
+    layers.driveways,
+    layers.reservas5m,
   ].join('|');
 
   useEffect(() => {

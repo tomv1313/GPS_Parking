@@ -146,7 +146,10 @@ enum LayerChipKey {
   camarasControl('camarasControl', 'Cámaras'),
   cargadoresEv('cargadoresEv', 'Cargadores EV'),
   arboladoRiesgo('arboladoRiesgo', 'Arbolado'),
-  estadiosAcarreo('estadiosAcarreo', 'Estadios/Grúa');
+  estadiosAcarreo('estadiosAcarreo', 'Estadios/Grúa'),
+  ochavas('ochavas', 'Ochavas 5m'),
+  driveways('driveways', 'Portones/Garajes'),
+  reservas5m('reservas5m', 'Reservas 5m');
 
   const LayerChipKey(this.key, this.label);
 
@@ -184,6 +187,9 @@ class LayerVisibility {
     this.cargadoresEv = false,
     this.arboladoRiesgo = false,
     this.estadiosAcarreo = false,
+    this.ochavas = false,
+    this.driveways = false,
+    this.reservas5m = false,
   });
 
   final bool veredas;
@@ -207,6 +213,9 @@ class LayerVisibility {
   final bool cargadoresEv;
   final bool arboladoRiesgo;
   final bool estadiosAcarreo;
+  final bool ochavas;
+  final bool driveways;
+  final bool reservas5m;
 
   bool isVisible(LayerChipKey chip) {
     switch (chip) {
@@ -252,6 +261,12 @@ class LayerVisibility {
         return arboladoRiesgo;
       case LayerChipKey.estadiosAcarreo:
         return estadiosAcarreo;
+      case LayerChipKey.ochavas:
+        return ochavas;
+      case LayerChipKey.driveways:
+        return driveways;
+      case LayerChipKey.reservas5m:
+        return reservas5m;
     }
   }
 
@@ -303,6 +318,12 @@ class LayerVisibility {
         return copyWith(arboladoRiesgo: value);
       case LayerChipKey.estadiosAcarreo:
         return copyWith(estadiosAcarreo: value);
+      case LayerChipKey.ochavas:
+        return copyWith(ochavas: value);
+      case LayerChipKey.driveways:
+        return copyWith(driveways: value);
+      case LayerChipKey.reservas5m:
+        return copyWith(reservas5m: value);
     }
   }
 
@@ -328,6 +349,9 @@ class LayerVisibility {
     bool? cargadoresEv,
     bool? arboladoRiesgo,
     bool? estadiosAcarreo,
+    bool? ochavas,
+    bool? driveways,
+    bool? reservas5m,
   }) {
     return LayerVisibility(
       veredas: veredas ?? this.veredas,
@@ -351,6 +375,9 @@ class LayerVisibility {
       cargadoresEv: cargadoresEv ?? this.cargadoresEv,
       arboladoRiesgo: arboladoRiesgo ?? this.arboladoRiesgo,
       estadiosAcarreo: estadiosAcarreo ?? this.estadiosAcarreo,
+      ochavas: ochavas ?? this.ochavas,
+      driveways: driveways ?? this.driveways,
+      reservas5m: reservas5m ?? this.reservas5m,
     );
   }
 
@@ -377,7 +404,10 @@ class LayerVisibility {
       other.camarasControl == camarasControl &&
       other.cargadoresEv == cargadoresEv &&
       other.arboladoRiesgo == arboladoRiesgo &&
-      other.estadiosAcarreo == estadiosAcarreo;
+      other.estadiosAcarreo == estadiosAcarreo &&
+      other.ochavas == ochavas &&
+      other.driveways == driveways &&
+      other.reservas5m == reservas5m;
 
   @override
   int get hashCode => Object.hashAll([
@@ -402,6 +432,9 @@ class LayerVisibility {
         cargadoresEv,
         arboladoRiesgo,
         estadiosAcarreo,
+        ochavas,
+        driveways,
+        reservas5m,
       ]);
 }
 
@@ -642,6 +675,7 @@ class CajonProps {
 
 enum MapillarySignCategory {
   noParking('no_parking'),
+  noParkingTime('no_parking_time'),
   noStopping('no_stopping'),
   cicloviaRemapped('ciclovia_remapped'),
   parkingInfo('parking_info'),
@@ -676,6 +710,9 @@ class MapillarySignProps {
     required this.nearCic,
     required this.aveCrn,
     required this.status,
+    this.tp = 0,
+    this.tw = 0,
+    this.sh = '',
   });
 
   final String id;
@@ -694,6 +731,12 @@ class MapillarySignProps {
   final int nearCic;
   final int aveCrn;
   final String status;
+  final int tp;
+  final int tw;
+  final String sh;
+
+  bool get hasTimePlate => tp == 1 || cat == MapillarySignCategory.noParkingTime;
+  bool get hasTowPlate => tw == 1;
 
   factory MapillarySignProps.fromMap(Map<String, dynamic> m) {
     return MapillarySignProps(
@@ -713,6 +756,9 @@ class MapillarySignProps {
       nearCic: _asInt(m['near_cic']),
       aveCrn: _asInt(m['ave_crn']),
       status: (m['status'] ?? '').toString(),
+      tp: _asInt(m['tp']),
+      tw: _asInt(m['tw']),
+      sh: (m['sh'] ?? '').toString(),
     );
   }
 }
@@ -720,6 +766,8 @@ class MapillarySignProps {
 enum SignReportCategory {
   noParking('no_parking', 'Cartel Prohibido Estacionar'),
   noStopping('no_stopping', 'Prohibido Estacionar y Detenerse'),
+  yellowCurb('yellow_curb', 'Cordón amarillo pintado'),
+  reserved5m('reserved_5m', 'Reserva 5 m / Discapacidad (sin patente)'),
   busBay('bus_bay', 'Parada de colectivo / cajón pintado'),
   ciclovia('ciclovia', 'Ciclovía / bicisenda nueva'),
   meteredChange('metered_change', 'Cambio en Estacionamiento Medido'),
@@ -743,6 +791,8 @@ enum SignReportCategory {
 enum SignReportSchedule {
   always24h('24h'),
   weekdays7to21('weekdays_7_21'),
+  weekdays8to20('weekdays_8_20'),
+  weekdays7to19('weekdays_7_19'),
   metered('metered'),
   other('other');
 
@@ -1565,6 +1615,81 @@ final class SelectedArboladoRiesgo extends SelectedFeature {
 final class SelectedEstadioAcarreo extends SelectedFeature {
   const SelectedEstadioAcarreo(super.lngLat, this.props, {super.geometry});
   final EstadioAcarreoProps props;
+}
+
+class OchavaProps {
+  const OchavaProps({required this.calles, this.rad = 5});
+
+  final String calles;
+  final int rad;
+
+  factory OchavaProps.fromMap(Map<String, dynamic> m) {
+    return OchavaProps(
+      calles: (m['calles'] ?? '').toString(),
+      rad: _asInt(m['rad']) > 0 ? _asInt(m['rad']) : 5,
+    );
+  }
+}
+
+class DrivewayProps {
+  const DrivewayProps({
+    required this.src,
+    required this.yr,
+    required this.acc,
+    required this.nom,
+  });
+
+  final String src;
+  final int yr;
+  final String acc;
+  final String nom;
+
+  factory DrivewayProps.fromMap(Map<String, dynamic> m) {
+    return DrivewayProps(
+      src: (m['src'] ?? 'mly').toString(),
+      yr: _asInt(m['yr']),
+      acc: (m['acc'] ?? '').toString(),
+      nom: (m['nom'] ?? '').toString(),
+    );
+  }
+}
+
+class Reserva5mProps {
+  const Reserva5mProps({
+    required this.kind,
+    required this.src,
+    required this.yr,
+    this.rad = 5,
+  });
+
+  final String kind;
+  final String src;
+  final int yr;
+  final int rad;
+
+  factory Reserva5mProps.fromMap(Map<String, dynamic> m) {
+    return Reserva5mProps(
+      kind: (m['kind'] ?? 'reserved_5m').toString(),
+      src: (m['src'] ?? 'mly').toString(),
+      yr: _asInt(m['yr']),
+      rad: _asInt(m['rad']) > 0 ? _asInt(m['rad']) : 5,
+    );
+  }
+}
+
+final class SelectedOchava extends SelectedFeature {
+  const SelectedOchava(super.lngLat, this.props, {super.geometry});
+  final OchavaProps props;
+}
+
+final class SelectedDriveway extends SelectedFeature {
+  const SelectedDriveway(super.lngLat, this.props, {super.geometry});
+  final DrivewayProps props;
+}
+
+final class SelectedReserva5m extends SelectedFeature {
+  const SelectedReserva5m(super.lngLat, this.props, {super.geometry});
+  final Reserva5mProps props;
 }
 
 /// Arbitrary map point selected for quick street-level inspection

@@ -582,7 +582,16 @@ void main() {
           'daltonismo',
         );
         await tester.pumpAndSettle();
-        expect(find.text('Paleta apta daltonismo (Okabe-Ito)'), findsOneWidget);
+        final colorblindTitle = find.text('Paleta apta daltonismo (Okabe-Ito)');
+        await tester.scrollUntilVisible(
+          colorblindTitle,
+          300,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(colorblindTitle, findsOneWidget);
 
         await tester.enterText(
           find.byKey(const ValueKey('settings-search-input')),

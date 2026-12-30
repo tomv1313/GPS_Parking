@@ -39,6 +39,9 @@ class ParkingSettingsScreen extends StatefulWidget {
     this.onRestorePreferencesFromCloud,
     this.searchHistoryCount = 0,
     this.onClearSearchHistory,
+    this.cacheSizeLabel,
+    this.onClearTempCache,
+    this.onRepeatQuickGuide,
     this.onOpenExternalUrl,
     this.lang = AppLang.es,
   });
@@ -65,6 +68,9 @@ class ParkingSettingsScreen extends StatefulWidget {
   final Future<StoredPreferences?> Function()? onRestorePreferencesFromCloud;
   final int searchHistoryCount;
   final Future<void> Function()? onClearSearchHistory;
+  final String? cacheSizeLabel;
+  final Future<void> Function()? onClearTempCache;
+  final VoidCallback? onRepeatQuickGuide;
   final void Function(String url, String label)? onOpenExternalUrl;
   final AppLang lang;
 
@@ -75,15 +81,32 @@ class ParkingSettingsScreen extends StatefulWidget {
 class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   static const List<int> _radiusPresets = [200, 400, 600, 1000, 1500, 2000];
   static const List<int> _leadPresets = [10, 15, 20, 30, 45, 60];
+  static const List<int> _secondaryLeadPresets = [5, 10, 15, 30];
+  static const List<int> _nightHourPresets = [20, 21, 22];
   static const List<int> _stayPresets = [1, 2, 3, 4, 6, 8, 12];
+  static const List<int> _autoDimPresets = [0, 30, 60, 120];
+  static const List<int> _cacheMaxPresets = [50, 100, 150, 250, 500];
+  static const List<int> _rainMmPresets = [2, 3, 5, 10];
+  static const List<int> _windKmhPresets = [35, 45, 60];
+  static const List<int> _budgetArsPresets = [2000, 3000, 5000, 10000];
 
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _btDeviceController = TextEditingController();
   String _searchQuery = '';
 
   late bool _darkMode;
   late ThemeModePref _themeMode;
   late bool _amoledBlack;
   late AppLanguagePreference _languagePref;
+  late KeepScreenOnMode _keepScreenOnMode;
+  late int _autoDimSeconds;
+  late PreferredNavApp _preferredNavApp;
+  late double _ttsSpeechRate;
+  String? _ttsVoiceName;
+  late bool _ttsAudioDucking;
+  late TtsAudioChannel _ttsAudioChannel;
+  late bool _wifiOnlyHeavyDownloads;
+  late int _cacheMaxMb;
   late BackExitBehavior _backExitBehavior;
   late UiScale _uiScale;
   late bool _highContrast;
@@ -94,6 +117,13 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   late int _stayHours;
   late bool _remEnabled;
   late int _remLeadMin;
+  late bool _escalatedReminders;
+  late int _secondaryLeadMin;
+  late bool _nightBeforeAlertEnabled;
+  late int _nightBeforeAlertHour;
+  late bool _btCarDisconnectReminder;
+  late bool _promptParkingNotePhoto;
+  late bool _autoOfferCalendarIcs;
   late AlertProfile _alertProfile;
   late AlarmTone _alarmTone;
   late VibrationPattern _vibrationPattern;
@@ -104,6 +134,15 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   late bool _confirmFinishSession;
 
   late VehicleProfile _vehicleProfile;
+  late bool _applyVehicleProfileToMap;
+  late bool _preferFreeOverMetered;
+  late bool _avoidNightCrimeZones;
+  late bool _weatherRainAlertEnabled;
+  late int _weatherRainMinMm;
+  late bool _weatherWindAlertEnabled;
+  late int _weatherWindMinKmh;
+  late bool _blinkayBudgetAlertEnabled;
+  late int _blinkayMaxBudgetArs;
   late bool _residentMibaEnabled;
   double? _residentMibaLat;
   double? _residentMibaLng;
@@ -140,6 +179,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _btDeviceController.dispose();
     super.dispose();
   }
 
@@ -148,6 +188,15 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _themeMode = p.themeMode ?? (darkMode ? ThemeModePref.dark : ThemeModePref.light);
     _amoledBlack = p.amoledBlack ?? false;
     _languagePref = p.language ?? AppLanguagePreference.system;
+    _keepScreenOnMode = p.keepScreenOnMode ?? KeepScreenOnMode.never;
+    _autoDimSeconds = p.autoDimSeconds ?? 0;
+    _preferredNavApp = p.preferredNavApp ?? PreferredNavApp.ask;
+    _ttsSpeechRate = p.ttsSpeechRate ?? 1.0;
+    _ttsVoiceName = p.ttsVoiceName;
+    _ttsAudioDucking = p.ttsAudioDucking ?? true;
+    _ttsAudioChannel = p.ttsAudioChannel ?? TtsAudioChannel.navigation;
+    _wifiOnlyHeavyDownloads = p.wifiOnlyHeavyDownloads ?? false;
+    _cacheMaxMb = p.cacheMaxMb ?? 150;
     _backExitBehavior = p.backExitBehavior ?? BackExitBehavior.doubleTap;
     _uiScale = p.uiScale ?? UiScale.normal;
     _highContrast = p.highContrast ?? false;
@@ -158,6 +207,14 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _stayHours = p.stayHours ?? 3;
     _remEnabled = p.remEnabled ?? true;
     _remLeadMin = p.remLeadMin ?? 30;
+    _escalatedReminders = p.escalatedReminders ?? false;
+    _secondaryLeadMin = p.secondaryLeadMin ?? 10;
+    _nightBeforeAlertEnabled = p.nightBeforeAlertEnabled ?? false;
+    _nightBeforeAlertHour = p.nightBeforeAlertHour ?? 21;
+    _btCarDisconnectReminder = p.btCarDisconnectReminder ?? false;
+    _btDeviceController.text = p.btCarDeviceName ?? '';
+    _promptParkingNotePhoto = p.promptParkingNotePhoto ?? false;
+    _autoOfferCalendarIcs = p.autoOfferCalendarIcs ?? false;
     _alertProfile = p.alertProfile ?? AlertProfile.medium;
     _alarmTone = p.alarmTone ?? AlarmTone.defaultTone;
     _vibrationPattern = p.vibrationPattern ?? VibrationPattern.rapidPulses;
@@ -168,6 +225,15 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _confirmFinishSession = p.confirmFinishSession ?? true;
 
     _vehicleProfile = p.vehicleProfile ?? VehicleProfile.car;
+    _applyVehicleProfileToMap = p.applyVehicleProfileToMap ?? true;
+    _preferFreeOverMetered = p.preferFreeOverMetered ?? false;
+    _avoidNightCrimeZones = p.avoidNightCrimeZones ?? false;
+    _weatherRainAlertEnabled = p.weatherRainAlertEnabled ?? true;
+    _weatherRainMinMm = p.weatherRainMinMm ?? 3;
+    _weatherWindAlertEnabled = p.weatherWindAlertEnabled ?? true;
+    _weatherWindMinKmh = p.weatherWindMinKmh ?? 45;
+    _blinkayBudgetAlertEnabled = p.blinkayBudgetAlertEnabled ?? false;
+    _blinkayMaxBudgetArs = p.blinkayMaxBudgetArs ?? 3000;
     _residentMibaEnabled = p.residentMibaEnabled ?? false;
     _residentMibaLat = p.residentMibaLat;
     _residentMibaLng = p.residentMibaLng;
@@ -209,10 +275,29 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         themeMode: _themeMode,
         amoledBlack: _amoledBlack,
         language: _languagePref,
+        keepScreenOnMode: _keepScreenOnMode,
+        autoDimSeconds: _autoDimSeconds,
+        preferredNavApp: _preferredNavApp,
+        ttsSpeechRate: _ttsSpeechRate,
+        ttsVoiceName: _ttsVoiceName,
+        ttsAudioDucking: _ttsAudioDucking,
+        ttsAudioChannel: _ttsAudioChannel,
+        wifiOnlyHeavyDownloads: _wifiOnlyHeavyDownloads,
+        cacheMaxMb: _cacheMaxMb,
         backExitBehavior: _backExitBehavior,
         stayHours: _stayHours,
         remEnabled: _remEnabled,
         remLeadMin: _remLeadMin,
+        escalatedReminders: _escalatedReminders,
+        secondaryLeadMin: _secondaryLeadMin,
+        nightBeforeAlertEnabled: _nightBeforeAlertEnabled,
+        nightBeforeAlertHour: _nightBeforeAlertHour,
+        btCarDisconnectReminder: _btCarDisconnectReminder,
+        btCarDeviceName: _btDeviceController.text.trim().isEmpty
+            ? null
+            : _btDeviceController.text.trim(),
+        promptParkingNotePhoto: _promptParkingNotePhoto,
+        autoOfferCalendarIcs: _autoOfferCalendarIcs,
         alertProfile: _alertProfile,
         alarmTone: _alarmTone,
         vibrationPattern: _vibrationPattern,
@@ -223,6 +308,15 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         nearbyRadiusMeters: _nearbyRadiusMeters,
         nearbyAnchor: _nearbyAnchor,
         vehicleProfile: _vehicleProfile,
+        applyVehicleProfileToMap: _applyVehicleProfileToMap,
+        preferFreeOverMetered: _preferFreeOverMetered,
+        avoidNightCrimeZones: _avoidNightCrimeZones,
+        weatherRainAlertEnabled: _weatherRainAlertEnabled,
+        weatherRainMinMm: _weatherRainMinMm,
+        weatherWindAlertEnabled: _weatherWindAlertEnabled,
+        weatherWindMinKmh: _weatherWindMinKmh,
+        blinkayBudgetAlertEnabled: _blinkayBudgetAlertEnabled,
+        blinkayMaxBudgetArs: _blinkayMaxBudgetArs,
         residentMibaEnabled: _residentMibaEnabled,
         residentMibaLat: _residentMibaLat,
         residentMibaLng: _residentMibaLng,
@@ -534,6 +628,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       tr.s('languageTitle'),
       tr.s('themeModeTitle'),
       tr.s('amoledTitle'),
+      tr.s('keepScreenOnTitle'),
+      tr.s('autoDimTitle'),
       tr.s('uiScaleTitle'),
       tr.s('highContrastTitle'),
       tr.s('colorblindTitle'),
@@ -542,7 +638,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       tr.s('fullscreenSettingTitle'),
       tr.s('backExitTitle'),
       tr.s('visibleChipsTitle'),
-      'idioma language theme dark light amoled contrast scale chips order fullscreen back exit',
+      'idioma language theme dark light amoled oled dim pantalla screen wake lock contrast scale chips order fullscreen back exit',
     ]);
 
     final showAlerts = _matchesQuery([
@@ -550,6 +646,11 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       tr.s('autoReminderTitle'),
       tr.s('defaultStayTitle'),
       tr.s('defaultLeadTitle'),
+      tr.s('escalatedRemindersTitle'),
+      tr.s('nightBeforeAlertTitle'),
+      tr.s('btCarReminderTitle'),
+      tr.s('promptNotePhotoTitle'),
+      tr.s('autoCalendarIcsTitle'),
       tr.s('alertProfileTitle'),
       tr.s('alarmToneTitle'),
       tr.s('vibrationPatternTitle'),
@@ -557,38 +658,55 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       tr.s('soundAlertsTitle'),
       tr.s('hapticAlertsTitle'),
       tr.s('ttsAlertsTitle'),
+      tr.s('ttsSpeechRateTitle'),
+      tr.s('ttsAudioDuckingTitle'),
+      tr.s('ttsAudioChannelTitle'),
       tr.s('confirmFinishTitle'),
       tr.s('testAlarmBtn'),
       tr.s('androidPermissionsTitle'),
-      'alarm reminder blinkay tone vibrate tts voice sound test notification exact',
+      'alarm reminder blinkay tone vibrate tts voice ducking channel bluetooth photo ics calendar night feria sound test notification exact',
     ]);
 
     final showVehicleMap = _matchesQuery([
       tr.s('catVehicleMap'),
       tr.s('vehicleProfileTitle'),
+      tr.s('applyVehicleProfileTitle'),
+      tr.s('preferredNavAppTitle'),
+      tr.s('idealParkingTitle'),
+      tr.s('preferFreeTitle'),
+      tr.s('avoidNightCrimeTitle'),
+      tr.s('weatherThresholdsTitle'),
+      tr.s('blinkayBudgetTitle'),
       tr.s('residentMibaTitle'),
       tr.s('nearbyFilterTitle'),
       tr.s('coordFormatTitle'),
       tr.s('mapOrientationTitle'),
-      'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading',
+      'auto moto utilitario waze google maps organic osmand nav budget blinkay rain wind crime resident miba 300m radio nearby decimal dms compass north heading',
     ]);
 
     final showCloudOffline = _matchesQuery([
       tr.s('catCloudOffline'),
       tr.s('cloudBackupTitle'),
+      tr.s('wifiOnlyTitle'),
+      tr.s('storageCacheTitle'),
+      tr.s('quickDiagnosticsTitle'),
       tr.s('searchHistoryTitle'),
       tr.s('offlineModeTitle'),
       tr.s('officialClockTitle'),
       tr.s('jsonBackupTitle'),
-      'google account cloud backup restore history offline art clock json export import reset',
+      'google account cloud backup restore wifi data saver cache storage diagnostic history offline art clock json export import reset',
     ]);
 
     final showContactsLegal = _matchesQuery([
       tr.s('catContactsLegal'),
+      tr.s('rateAndEcosystemTitle'),
+      tr.s('rateUsTitle'),
+      tr.s('ecosystemAppsTitle'),
+      tr.s('repeatGuideBtn'),
       tr.s('cabaUsefulTitle'),
       tr.s('privacySectionTitle'),
       tr.s('legalSectionTitle'),
-      '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
+      'valoranos rate review baquia alarma radar guide guia 147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
     ]);
 
     final hasAnySection = showAppearance ||
@@ -731,7 +849,78 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               title: Text(tr.s('amoledTitle')),
               subtitle: Text(tr.s('amoledSub')),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
+            Text(
+              tr.s('keepScreenOnTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              tr.s('keepScreenOnSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (KeepScreenOnMode.never, tr.s('keepScreenNever')),
+                  (KeepScreenOnMode.activeSession, tr.s('keepScreenActive')),
+                  (KeepScreenOnMode.charging, tr.s('keepScreenCharging')),
+                  (KeepScreenOnMode.always, tr.s('keepScreenAlways')),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('settings-keep-screen-${entry.$1.key}'),
+                    label: Text(entry.$2),
+                    selected: _keepScreenOnMode == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _keepScreenOnMode = entry.$1);
+                      _patch(StoredPreferences(keepScreenOnMode: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr.s('autoDimTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              tr.s('autoDimSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final sec in _autoDimPresets)
+                  ChoiceChip(
+                    key: ValueKey('settings-autodim-$sec'),
+                    label: Text(
+                      sec == 0
+                          ? tr.s('autoDimOff')
+                          : tr.s('autoDimSec', {'sec': sec}),
+                    ),
+                    selected: _autoDimSeconds == sec,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _autoDimSeconds = sec);
+                      _patch(StoredPreferences(autoDimSeconds: sec));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
             Text(
               tr.s('uiScaleTitle'),
               style: theme.textTheme.labelMedium?.copyWith(
@@ -1122,6 +1311,201 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               title: Text(tr.s('ttsAlertsTitle')),
               subtitle: Text(tr.s('ttsAlertsSub')),
             ),
+            if (_ttsAlerts) ...[
+              Text(
+                tr.s('ttsSpeechRateTitle'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final entry in [
+                    (0.85, tr.s('ttsSpeechRateSlow')),
+                    (1.0, tr.s('ttsSpeechRateNormal')),
+                    (1.25, tr.s('ttsSpeechRateFast')),
+                  ])
+                    ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: (_ttsSpeechRate - entry.$1).abs() < 0.05,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _ttsSpeechRate = entry.$1);
+                        _patch(StoredPreferences(ttsSpeechRate: entry.$1));
+                      },
+                    ),
+                ],
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                value: _ttsAudioDucking,
+                onChanged: (v) {
+                  setState(() => _ttsAudioDucking = v);
+                  _patch(StoredPreferences(ttsAudioDucking: v));
+                },
+                title: Text(tr.s('ttsAudioDuckingTitle')),
+                subtitle: Text(tr.s('ttsAudioDuckingSub')),
+              ),
+              Text(
+                tr.s('ttsAudioChannelTitle'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final entry in [
+                    (TtsAudioChannel.navigation, tr.s('ttsChannelNav')),
+                    (TtsAudioChannel.media, tr.s('ttsChannelMedia')),
+                    (TtsAudioChannel.alarm, tr.s('ttsChannelAlarm')),
+                  ])
+                    ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: _ttsAudioChannel == entry.$1,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _ttsAudioChannel = entry.$1);
+                        _patch(StoredPreferences(ttsAudioChannel: entry.$1));
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+            ],
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-escalated-reminders-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _escalatedReminders,
+              onChanged: (v) {
+                setState(() => _escalatedReminders = v);
+                _patch(StoredPreferences(escalatedReminders: v));
+              },
+              title: Text(tr.s('escalatedRemindersTitle')),
+              subtitle: Text(tr.s('escalatedRemindersSub')),
+            ),
+            if (_escalatedReminders) ...[
+              Text(
+                tr.s('secondaryLeadTitle'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final m in _secondaryLeadPresets)
+                    ChoiceChip(
+                      label: Text('$m min'),
+                      selected: _secondaryLeadMin == m,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _secondaryLeadMin = m);
+                        _patch(StoredPreferences(secondaryLeadMin: m));
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+            ],
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-night-before-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _nightBeforeAlertEnabled,
+              onChanged: (v) {
+                setState(() => _nightBeforeAlertEnabled = v);
+                _patch(StoredPreferences(nightBeforeAlertEnabled: v));
+              },
+              title: Text(tr.s('nightBeforeAlertTitle')),
+              subtitle: Text(tr.s('nightBeforeAlertSub')),
+            ),
+            if (_nightBeforeAlertEnabled) ...[
+              Text(
+                tr.s('nightBeforeHourLabel'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final hr in _nightHourPresets)
+                    ChoiceChip(
+                      label: Text('$hr:00'),
+                      selected: _nightBeforeAlertHour == hr,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _nightBeforeAlertHour = hr);
+                        _patch(StoredPreferences(nightBeforeAlertHour: hr));
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+            ],
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-bt-car-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _btCarDisconnectReminder,
+              onChanged: (v) {
+                setState(() => _btCarDisconnectReminder = v);
+                _patch(StoredPreferences(btCarDisconnectReminder: v));
+              },
+              title: Text(tr.s('btCarReminderTitle')),
+              subtitle: Text(tr.s('btCarReminderSub')),
+            ),
+            if (_btCarDisconnectReminder) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  controller: _btDeviceController,
+                  maxLength: 60,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    counterText: '',
+                    labelText: tr.s('btCarDeviceLabel'),
+                    hintText: tr.s('btCarDeviceHint'),
+                    border: const OutlineInputBorder(),
+                  ),
+                  onChanged: (v) {
+                    _patch(StoredPreferences(
+                      btCarDeviceName: v.trim(),
+                    ));
+                  },
+                ),
+              ),
+            ],
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-note-photo-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _promptParkingNotePhoto,
+              onChanged: (v) {
+                setState(() => _promptParkingNotePhoto = v);
+                _patch(StoredPreferences(promptParkingNotePhoto: v));
+              },
+              title: Text(tr.s('promptNotePhotoTitle')),
+              subtitle: Text(tr.s('promptNotePhotoSub')),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-auto-ics-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _autoOfferCalendarIcs,
+              onChanged: (v) {
+                setState(() => _autoOfferCalendarIcs = v);
+                _patch(StoredPreferences(autoOfferCalendarIcs: v));
+              },
+              title: Text(tr.s('autoCalendarIcsTitle')),
+              subtitle: Text(tr.s('autoCalendarIcsSub')),
+            ),
             SwitchListTile.adaptive(
               key: const ValueKey('settings-confirm-finish-tile'),
               contentPadding: EdgeInsets.zero,
@@ -1261,6 +1645,175 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 _patch(StoredPreferences(vehicleProfile: next));
               },
             ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-apply-vehicle-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _applyVehicleProfileToMap,
+              onChanged: (v) {
+                setState(() => _applyVehicleProfileToMap = v);
+                _patch(StoredPreferences(applyVehicleProfileToMap: v));
+              },
+              title: Text(tr.s('applyVehicleProfileTitle')),
+              subtitle: Text(tr.s('applyVehicleProfileSub')),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              tr.s('preferredNavAppTitle'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              tr.s('preferredNavAppSub'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in [
+                  (PreferredNavApp.ask, tr.s('navAppAsk')),
+                  (PreferredNavApp.googleMaps, tr.s('navAppGoogle')),
+                  (PreferredNavApp.waze, tr.s('navAppWaze')),
+                  (PreferredNavApp.organicMaps, tr.s('navAppOrganic')),
+                  (PreferredNavApp.osmand, tr.s('navAppOsmand')),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('settings-navapp-${entry.$1.key}'),
+                    label: Text(entry.$2),
+                    selected: _preferredNavApp == entry.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _preferredNavApp = entry.$1);
+                      _patch(StoredPreferences(preferredNavApp: entry.$1));
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tr.s('idealParkingTitle'),
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-prefer-free-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _preferFreeOverMetered,
+              onChanged: (v) {
+                setState(() => _preferFreeOverMetered = v);
+                _patch(StoredPreferences(preferFreeOverMetered: v));
+              },
+              title: Text(tr.s('preferFreeTitle')),
+              subtitle: Text(tr.s('preferFreeSub')),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-avoid-night-crime-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _avoidNightCrimeZones,
+              onChanged: (v) {
+                setState(() => _avoidNightCrimeZones = v);
+                _patch(StoredPreferences(avoidNightCrimeZones: v));
+              },
+              title: Text(tr.s('avoidNightCrimeTitle')),
+              subtitle: Text(tr.s('avoidNightCrimeSub')),
+            ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-weather-rain-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _weatherRainAlertEnabled,
+              onChanged: (v) {
+                setState(() => _weatherRainAlertEnabled = v);
+                _patch(StoredPreferences(weatherRainAlertEnabled: v));
+              },
+              title: Text(tr.s('weatherRainAlertTitle')),
+              subtitle: Text(tr.s('weatherRainMinLabel')),
+            ),
+            if (_weatherRainAlertEnabled)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final mm in _rainMmPresets)
+                    ChoiceChip(
+                      label: Text('$mm mm'),
+                      selected: _weatherRainMinMm == mm,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _weatherRainMinMm = mm);
+                        _patch(StoredPreferences(weatherRainMinMm: mm));
+                      },
+                    ),
+                ],
+              ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-weather-wind-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _weatherWindAlertEnabled,
+              onChanged: (v) {
+                setState(() => _weatherWindAlertEnabled = v);
+                _patch(StoredPreferences(weatherWindAlertEnabled: v));
+              },
+              title: Text(tr.s('weatherWindAlertTitle')),
+              subtitle: Text(tr.s('weatherWindMinLabel')),
+            ),
+            if (_weatherWindAlertEnabled)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final kmh in _windKmhPresets)
+                    ChoiceChip(
+                      label: Text('$kmh km/h'),
+                      selected: _weatherWindMinKmh == kmh,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _weatherWindMinKmh = kmh);
+                        _patch(StoredPreferences(weatherWindMinKmh: kmh));
+                      },
+                    ),
+                ],
+              ),
+            SwitchListTile.adaptive(
+              key: const ValueKey('settings-blinkay-budget-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _blinkayBudgetAlertEnabled,
+              onChanged: (v) {
+                setState(() => _blinkayBudgetAlertEnabled = v);
+                _patch(StoredPreferences(blinkayBudgetAlertEnabled: v));
+              },
+              title: Text(tr.s('blinkayBudgetTitle')),
+              subtitle: Text(tr.s('blinkayBudgetSub')),
+            ),
+            if (_blinkayBudgetAlertEnabled) ...[
+              Text(
+                tr.s('blinkayBudgetMaxLabel'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final ars in _budgetArsPresets)
+                    ChoiceChip(
+                      label: Text('\$$ars'),
+                      selected: _blinkayMaxBudgetArs == ars,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        setState(() => _blinkayMaxBudgetArs = ars);
+                        _patch(StoredPreferences(blinkayMaxBudgetArs: ars));
+                      },
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             SwitchListTile.adaptive(
               key: const ValueKey('settings-resident-miba-tile'),
@@ -1604,6 +2157,17 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 ),
               ),
             SwitchListTile.adaptive(
+              key: const ValueKey('settings-wifi-only-tile'),
+              contentPadding: EdgeInsets.zero,
+              value: _wifiOnlyHeavyDownloads,
+              onChanged: (v) {
+                setState(() => _wifiOnlyHeavyDownloads = v);
+                _patch(StoredPreferences(wifiOnlyHeavyDownloads: v));
+              },
+              title: Text(tr.s('wifiOnlyTitle')),
+              subtitle: Text(tr.s('wifiOnlySub')),
+            ),
+            SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _offlineMode,
               onChanged: (v) {
@@ -1612,6 +2176,115 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               },
               title: Text(tr.s('offlineModeTitle')),
               subtitle: Text(tr.s('offlineModeSub')),
+            ),
+            Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr.s('storageCacheTitle'),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      tr.s('storageCacheSub', {
+                        'size': widget.cacheSizeLabel ?? '6.5 MB',
+                        'max': _cacheMaxMb,
+                      }),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      tr.s('cacheMaxTitle'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final mb in _cacheMaxPresets)
+                          ChoiceChip(
+                            label: Text('$mb MB'),
+                            selected: _cacheMaxMb == mb,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) {
+                              setState(() => _cacheMaxMb = mb);
+                              _patch(StoredPreferences(cacheMaxMb: mb));
+                            },
+                          ),
+                      ],
+                    ),
+                    if (widget.onClearTempCache != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('settings-clear-cache-btn'),
+                        onPressed: () async {
+                          await widget.onClearTempCache!();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(tr.s('cacheClearedMsg')),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.cleaning_services_outlined,
+                            size: 16),
+                        label: Text(tr.s('clearCacheBtn')),
+                      ),
+                    ],
+                    const Divider(height: 18),
+                    Text(
+                      tr.s('quickDiagnosticsTitle'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            widget.hasGps
+                                ? '✓ ${tr.s('diagGpsReady')}'
+                                : '• ${tr.s('diagGpsIdle')}',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ),
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            _clockStatus.source != ClockSource.device
+                                ? '✓ ${tr.s('diagClockSynced')}'
+                                : '• ${tr.s('diagClockDevice')}',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ),
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            '✓ ${tr.s('diagLayersCount')}',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
             Card(
               margin: EdgeInsets.zero,
@@ -1693,12 +2366,162 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ],
 
           // ===================================================================
-          // 5. OFFLINE CABA USEFUL NUMBERS, PRIVACY & LEGAL
+          // 5. OFFLINE CABA USEFUL NUMBERS, RATE US, ECOSYSTEM, PRIVACY & LEGAL
           // ===================================================================
           if (showContactsLegal) ...[
             _SettingsSectionHeader(
               icon: Icons.support_agent_rounded,
               title: tr.s('catContactsLegal'),
+            ),
+            Card(
+              key: const ValueKey('settings-rate-ecosystem-card'),
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr.s('rateAndEcosystemTitle'),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tr.s('rateUsTitle'),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      tr.s('rateUsSub'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('settings-rate-us-btn'),
+                          onPressed: () {
+                            const playUrl =
+                                'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.estacionar';
+                            if (widget.onOpenExternalUrl != null) {
+                              widget.onOpenExternalUrl!(
+                                playUrl,
+                                tr.s('rateUsBtn'),
+                              );
+                            } else {
+                              widget.alarmService.openExternalUrl(playUrl);
+                            }
+                          },
+                          icon: const Icon(Icons.star_rate_rounded, size: 17),
+                          label: Text(tr.s('rateUsBtn')),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('settings-repeat-guide-btn'),
+                          onPressed: () {
+                            if (widget.onRepeatQuickGuide != null) {
+                              widget.onRepeatQuickGuide!.call();
+                            } else {
+                              showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: Text(tr.s('quickGuideTitle')),
+                                  content: Text(tr.s('quickGuideBody')),
+                                  actions: [
+                                    FilledButton(
+                                      onPressed: () => Navigator.of(ctx).pop(),
+                                      child: Text(tr.s('close')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.help_outline_rounded, size: 16),
+                          label: Text(tr.s('repeatGuideBtn')),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 18),
+                    Text(
+                      tr.s('ecosystemAppsTitle'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.local_parking_rounded),
+                      title: Text(
+                        'Baquía Estacionar (${tr.s('ecosystemCurrentBadge')})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        tr.s('ecosystemParkingDesc'),
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    ),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.radar_rounded),
+                      title: const Text(
+                        'Baquía Radar',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        tr.s('ecosystemRadarDesc'),
+                        style: theme.textTheme.labelSmall,
+                      ),
+                      trailing: TextButton(
+                        onPressed: () {
+                          const url =
+                              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.radar';
+                          if (widget.onOpenExternalUrl != null) {
+                            widget.onOpenExternalUrl!(url, 'Baquía Radar');
+                          } else {
+                            widget.alarmService.openExternalUrl(url);
+                          }
+                        },
+                        child: Text(tr.s('ecosystemOpenBtn')),
+                      ),
+                    ),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.alarm_on_rounded),
+                      title: const Text(
+                        'Baquía Alarma',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        tr.s('ecosystemAlarmDesc'),
+                        style: theme.textTheme.labelSmall,
+                      ),
+                      trailing: TextButton(
+                        onPressed: () {
+                          const url =
+                              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.alarma';
+                          if (widget.onOpenExternalUrl != null) {
+                            widget.onOpenExternalUrl!(url, 'Baquía Alarma');
+                          } else {
+                            widget.alarmService.openExternalUrl(url);
+                          }
+                        },
+                        child: Text(tr.s('ecosystemOpenBtn')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
             Text(
               tr.s('cabaUsefulTitle'),

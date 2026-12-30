@@ -257,16 +257,50 @@ object ParkingAlarmScheduler {
         }
     }
 
-    private fun speakAnnouncement(context: Context, text: String, localeTag: String) {
+    private fun speakAnnouncement(
+        context: Context,
+        text: String,
+        localeTag: String,
+        speechRate: Float = 1.0f,
+        audioDucking: Boolean = true,
+        audioChannel: String = "navigation",
+    ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         val appCtx = context.applicationContext
+        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val usage = when (audioChannel) {
+            "alarm" -> AudioAttributes.USAGE_ALARM
+            "media" -> AudioAttributes.USAGE_MEDIA
+            else -> AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+        }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(usage)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        var focusReq: android.media.AudioFocusRequest? = null
+        if (audioDucking && am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                focusReq = android.media.AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+                    .setAudioAttributes(attrs)
+                    .build()
+                am.requestAudioFocus(focusReq!!)
+            }
+        }
         var ttsRef: TextToSpeech? = null
         val utteranceId = "baquia_parking_tts_${System.currentTimeMillis()}"
+        fun cleanup() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null && am != null) {
+                runCatching { am.abandonAudioFocusRequest(focusReq!!) }
+            }
+            runCatching { ttsRef?.shutdown() }
+        }
         ttsRef = TextToSpeech(appCtx) { status ->
             val engine = ttsRef ?: return@TextToSpeech
             if (status != TextToSpeech.SUCCESS) {
-                runCatching { engine.shutdown() }
+                cleanup()
                 return@TextToSpeech
             }
             runCatching {
@@ -275,20 +309,22 @@ object ParkingAlarmScheduler {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     engine.setLanguage(Locale.getDefault())
                 }
+                engine.setAudioAttributes(attrs)
+                engine.setSpeechRate(speechRate.coerceIn(0.75f, 1.4f))
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
                     override fun onDone(id: String?) {
-                        runCatching { engine.shutdown() }
+                        cleanup()
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(id: String?) {
-                        runCatching { engine.shutdown() }
+                        cleanup()
                     }
                 })
                 engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             }.onFailure {
-                runCatching { engine.shutdown() }
+                cleanup()
             }
         }
     }

@@ -38,7 +38,14 @@ interface ReportModalProps {
   coordinateFormat?: CoordinateFormat;
 }
 
-const REPORT_SCHEDULES: readonly SignReportSchedule[] = ['24h', 'weekdays_7_21', 'metered', 'other'];
+const REPORT_SCHEDULES: readonly SignReportSchedule[] = [
+  '24h',
+  'weekdays_7_21',
+  'weekdays_8_20',
+  'weekdays_7_19',
+  'metered',
+  'other',
+];
 
 export function ReportModal({
   initial,

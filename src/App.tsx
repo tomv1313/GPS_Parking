@@ -197,6 +197,9 @@ const DEFAULT_LAYERS: LayerVisibility = {
   cargadoresEv: false,
   arboladoRiesgo: false,
   estadiosAcarreo: false,
+  ochavas: false,
+  driveways: false,
+  reservas5m: false,
 };
 
 const ENTORNO_META: Record<
@@ -251,6 +254,7 @@ const ENTORNO_META: Record<
 
 const MLY_LABELS: Record<string, string> = {
   no_parking: 'Prohibido estacionar ("E" tachada)',
+  no_parking_time: 'Prohibido estacionar con placa horaria',
   no_stopping: 'Prohibido estacionar y detenerse (doble cruz)',
   ciclovia_remapped: 'Ciclovía CABA (señal verificada)',
   parking_info: 'Cartel informativo Estacionamiento',
@@ -307,6 +311,8 @@ function playReminderFeedback(opts: {
   vibrationOnly?: boolean;
   ttsEnabled?: boolean;
   ttsText?: string;
+  ttsSpeechRate?: number;
+  ttsVoiceName?: string;
   lang?: AppLang;
 }): void {
   const {
@@ -317,6 +323,8 @@ function playReminderFeedback(opts: {
     vibrationOnly = false,
     ttsEnabled = false,
     ttsText,
+    ttsSpeechRate = 1.0,
+    ttsVoiceName,
     lang = 'es',
   } = opts;
 
@@ -401,7 +409,13 @@ function playReminderFeedback(opts: {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(ttsText);
       utter.lang = tr(lang, { es: 'es-AR', en: 'en-US', pt: 'pt-BR' });
-      utter.rate = 1.02;
+      utter.rate = Math.max(0.75, Math.min(1.4, ttsSpeechRate));
+      if (ttsVoiceName) {
+        const match = window.speechSynthesis
+          .getVoices?.()
+          .find((v) => v.name.toLowerCase().includes(ttsVoiceName.toLowerCase()));
+        if (match) utter.voice = match;
+      }
       window.speechSynthesis.speak(utter);
     } catch {
       // ignore speech synthesis errors
@@ -480,6 +494,15 @@ export function App() {
         (typeof prefs.darkMode === 'boolean' ? (prefs.darkMode ? 'dark' : 'light') : 'system'),
       amoledBlack: prefs.amoledBlack ?? false,
       language: prefs.language ?? 'system',
+      keepScreenOnMode: prefs.keepScreenOnMode ?? 'never',
+      autoDimSeconds: prefs.autoDimSeconds ?? 0,
+      preferredNavApp: prefs.preferredNavApp ?? 'ask',
+      ttsSpeechRate: prefs.ttsSpeechRate ?? 1.0,
+      ttsVoiceName: prefs.ttsVoiceName,
+      ttsAudioDucking: prefs.ttsAudioDucking ?? true,
+      ttsAudioChannel: prefs.ttsAudioChannel ?? 'navigation',
+      wifiOnlyHeavyDownloads: prefs.wifiOnlyHeavyDownloads ?? false,
+      cacheMaxMb: prefs.cacheMaxMb ?? 150,
       nearbyEnabled: prefs.nearbyEnabled ?? false,
       nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? 500,
       nearbyAnchor: prefs.nearbyAnchor ?? 'auto',
@@ -501,7 +524,24 @@ export function App() {
       stayHours: prefs.stayHours ?? 3,
       remEnabled: prefs.remEnabled ?? true,
       remLeadMin: prefs.remLeadMin ?? 30,
+      escalatedReminders: prefs.escalatedReminders ?? false,
+      secondaryLeadMin: prefs.secondaryLeadMin ?? 10,
+      nightBeforeAlertEnabled: prefs.nightBeforeAlertEnabled ?? false,
+      nightBeforeAlertHour: prefs.nightBeforeAlertHour ?? 21,
+      btCarDisconnectReminder: prefs.btCarDisconnectReminder ?? false,
+      btCarDeviceName: prefs.btCarDeviceName,
+      promptParkingNotePhoto: prefs.promptParkingNotePhoto ?? false,
+      autoOfferCalendarIcs: prefs.autoOfferCalendarIcs ?? false,
       vehicleProfile: prefs.vehicleProfile ?? 'car',
+      applyVehicleProfileToMap: prefs.applyVehicleProfileToMap ?? true,
+      preferFreeOverMetered: prefs.preferFreeOverMetered ?? false,
+      avoidNightCrimeZones: prefs.avoidNightCrimeZones ?? false,
+      weatherRainAlertEnabled: prefs.weatherRainAlertEnabled ?? true,
+      weatherRainMinMm: prefs.weatherRainMinMm ?? 3,
+      weatherWindAlertEnabled: prefs.weatherWindAlertEnabled ?? true,
+      weatherWindMinKmh: prefs.weatherWindMinKmh ?? 45,
+      blinkayBudgetAlertEnabled: prefs.blinkayBudgetAlertEnabled ?? false,
+      blinkayMaxBudgetArs: prefs.blinkayMaxBudgetArs ?? 3000,
       residentMibaEnabled: prefs.residentMibaEnabled ?? false,
       residentMibaLat: prefs.residentMibaLat,
       residentMibaLng: prefs.residentMibaLng,
@@ -532,6 +572,16 @@ export function App() {
   langRef.current = lang;
 
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [quickGuideOpen, setQuickGuideOpen] = useState<boolean>(false);
+  const [isAutoDimmed, setIsAutoDimmed] = useState<boolean>(false);
+  const [cacheVersion, setCacheVersion] = useState<number>(0);
+  const [parkedPhotoDataUrl, setParkedPhotoDataUrl] = useState<string | null>(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem('baquia_parked_photo_v1') : null;
+    } catch {
+      return null;
+    }
+  });
   const [legendOpen, setLegendOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
@@ -607,7 +657,9 @@ export function App() {
   const toastSeqRef = useRef(1);
   const mapHandleRef = useRef<ParkingMapHandle | null>(null);
   const reminderTimerRef = useRef<number | null>(null);
+  const secondaryReminderTimerRef = useRef<number | null>(null);
   const firedReminderKeyRef = useRef<string>('');
+  const firedSecondaryKeyRef = useRef<string>('');
 
   const pushToast = useCallback(
     (
@@ -629,7 +681,10 @@ export function App() {
   const updateAppSettings = useCallback(
     (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => {
       const { clearResidentMiba, ...rest } = patch;
-      if (rest.vehicleProfile === 'moto' || rest.vehicleProfile === 'utility') {
+      const effectiveApplyProfile =
+        rest.applyVehicleProfileToMap ?? appSettingsRef.current.applyVehicleProfileToMap;
+      const effectiveProfile = rest.vehicleProfile ?? appSettingsRef.current.vehicleProfile;
+      if (effectiveApplyProfile && (effectiveProfile === 'moto' || effectiveProfile === 'utility')) {
         setLayers((prev) => (prev.cajones ? prev : { ...prev, cajones: true }));
       }
       setAppSettings((prev) => {
@@ -693,6 +748,65 @@ export function App() {
     setSearchHistory([]);
   }, []);
 
+  const cacheSizeLabel = useMemo(() => {
+    void cacheVersion;
+    try {
+      if (typeof window === 'undefined') return '0 KB';
+      let bytes = 0;
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (!k) continue;
+        if (k.startsWith('baquia_')) {
+          bytes += (window.localStorage.getItem(k) || '').length * 2;
+        }
+      }
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    } catch {
+      return '—';
+    }
+  }, [cacheVersion]);
+
+  const handleClearTempCache = useCallback(() => {
+    try {
+      window.localStorage.removeItem(GEOCODE_CACHE_KEY);
+      fbRef.current?.clearSignReportsCache();
+      fbRef.current?.clearVotesCache();
+    } catch {
+      // ignore storage errors
+    }
+    setCacheVersion((v) => v + 1);
+  }, []);
+
+  const handleSaveParkedPhoto = useCallback((file: File | null) => {
+    if (!file) return;
+    if (file.size > 4_000_000) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : null;
+      if (!result) return;
+      setParkedPhotoDataUrl(result);
+      try {
+        window.localStorage.setItem('baquia_parked_photo_v1', result);
+      } catch {
+        // ignore quota errors
+      }
+      setCacheVersion((v) => v + 1);
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  const handleClearParkedPhoto = useCallback(() => {
+    setParkedPhotoDataUrl(null);
+    try {
+      window.localStorage.removeItem('baquia_parked_photo_v1');
+    } catch {
+      // ignore
+    }
+    setCacheVersion((v) => v + 1);
+  }, []);
+
   const recordSearchHistory = useCallback(
     (label: string, lat: number, lng: number, sub?: string) => {
       if (!appSettingsRef.current.saveSearchHistory) return;
@@ -729,6 +843,8 @@ export function App() {
       vibrationOnly: s.vibrationOnly,
       ttsEnabled: s.ttsAlerts,
       ttsText: speech,
+      ttsSpeechRate: s.ttsSpeechRate,
+      ttsVoiceName: s.ttsVoiceName,
       lang: currentLang,
     });
     const profileLabel =
@@ -758,6 +874,71 @@ export function App() {
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  // OLED Auto-Dim timer (resets on pointer/touch/key interaction)
+  useEffect(() => {
+    const secs = appSettings.autoDimSeconds;
+    if (!secs || secs <= 0) {
+      setIsAutoDimmed(false);
+      return;
+    }
+    let timerId: number | null = null;
+    const arm = () => {
+      setIsAutoDimmed(false);
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => setIsAutoDimmed(true), secs * 1000);
+    };
+    arm();
+    window.addEventListener('pointerdown', arm, { passive: true });
+    window.addEventListener('keydown', arm);
+    window.addEventListener('wheel', arm, { passive: true });
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener('pointerdown', arm);
+      window.removeEventListener('keydown', arm);
+      window.removeEventListener('wheel', arm);
+    };
+  }, [appSettings.autoDimSeconds]);
+
+  // Smart Screen Wake Lock (when browser supports navigator.wakeLock)
+  useEffect(() => {
+    const mode = appSettings.keepScreenOnMode;
+    const hasActiveSession = sessions.some((s) => s.active);
+    const shouldHold =
+      mode === 'always' ||
+      (mode === 'activeSession' && hasActiveSession) ||
+      mode === 'charging';
+    if (!shouldHold || typeof navigator === 'undefined') return;
+    const wakeLockApi = (
+      navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      }
+    ).wakeLock;
+    if (!wakeLockApi) return;
+
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const acquire = () => {
+      if (document.visibilityState !== 'visible') return;
+      wakeLockApi
+        .request('screen')
+        .then((s) => {
+          if (cancelled) s.release().catch(() => {});
+          else sentinel = s;
+        })
+        .catch(() => {});
+    };
+    acquire();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') acquire();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      sentinel?.release().catch(() => {});
+    };
+  }, [appSettings.keepScreenOnMode, sessions]);
 
   // Apply dark mode, AMOLED pure black, language, and accessibility attributes on <html>
   useEffect(() => {
@@ -1132,20 +1313,32 @@ export function App() {
 
   const activeSession = useMemo(() => sessions.find((s) => s.active) || null, [sessions]);
 
-  // Schedule local relative-delay reminder timer + missed-alert recovery when returning from background
+  // Schedule local relative-delay reminder timer (+ optional escalated secondary reminder) & missed-alert recovery
   useEffect(() => {
     if (reminderTimerRef.current !== null) {
       window.clearTimeout(reminderTimerRef.current);
       reminderTimerRef.current = null;
+    }
+    if (secondaryReminderTimerRef.current !== null) {
+      window.clearTimeout(secondaryReminderTimerRef.current);
+      secondaryReminderTimerRef.current = null;
     }
     if (!activeSession || !activeSession.reminderEnabled || !activeSession.nextChangeMs) return;
 
     const triggerMs = activeSession.nextChangeMs - activeSession.reminderLeadMin * 60_000;
     const alertKey = `${activeSession.id}:${activeSession.nextChangeMs}:${activeSession.reminderLeadMin}`;
 
-    const fireAlert = () => {
-      if (firedReminderKeyRef.current === alertKey) return;
-      firedReminderKeyRef.current = alertKey;
+    const fireAlert = (isSecondary = false) => {
+      const key = isSecondary
+        ? `${activeSession.id}:${activeSession.nextChangeMs}:sec:${appSettingsRef.current.secondaryLeadMin}`
+        : alertKey;
+      if (isSecondary) {
+        if (firedSecondaryKeyRef.current === key) return;
+        firedSecondaryKeyRef.current = key;
+      } else {
+        if (firedReminderKeyRef.current === key) return;
+        firedReminderKeyRef.current = key;
+      }
       const isMed = activeSession.rule === 5 || activeSession.rule === 6;
       const nowMs = getOfficialNowMs();
       const minsLeft = Math.max(0, Math.round((activeSession.nextChangeMs - nowMs) / 60_000));
@@ -1184,6 +1377,8 @@ export function App() {
         vibrationOnly: s.vibrationOnly,
         ttsEnabled: s.ttsAlerts,
         ttsText: `${title.replace('🔔 ', '')}. ${activeSession.street} ${activeSession.altura}.`,
+        ttsSpeechRate: s.ttsSpeechRate,
+        ttsVoiceName: s.ttsVoiceName,
         lang: curLang,
       });
       pushToast(
@@ -1202,15 +1397,23 @@ export function App() {
       const nowOfficial = getOfficialNowMs();
       const delayMs = triggerMs - nowOfficial;
       if (delayMs <= 0) {
-        // Recover missed alarm if browser suspended the tab while parked (within +20m of change)
         if (nowOfficial <= activeSession.nextChangeMs + 20 * 60_000) {
-          fireAlert();
+          fireAlert(false);
         }
-        return;
+      } else if (delayMs <= 24 * 3600_000) {
+        if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
+        reminderTimerRef.current = window.setTimeout(() => fireAlert(false), delayMs);
       }
-      if (delayMs > 24 * 3600_000) return;
-      if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
-      reminderTimerRef.current = window.setTimeout(fireAlert, delayMs);
+
+      const s = appSettingsRef.current;
+      if (s.escalatedReminders && s.secondaryLeadMin > 0 && s.secondaryLeadMin < activeSession.reminderLeadMin) {
+        const secTriggerMs = activeSession.nextChangeMs - s.secondaryLeadMin * 60_000;
+        const secDelayMs = secTriggerMs - nowOfficial;
+        if (secDelayMs > 0 && secDelayMs <= 24 * 3600_000) {
+          if (secondaryReminderTimerRef.current !== null) window.clearTimeout(secondaryReminderTimerRef.current);
+          secondaryReminderTimerRef.current = window.setTimeout(() => fireAlert(true), secDelayMs);
+        }
+      }
     };
 
     scheduleOrRecover();
@@ -1222,8 +1425,9 @@ export function App() {
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       if (reminderTimerRef.current !== null) window.clearTimeout(reminderTimerRef.current);
+      if (secondaryReminderTimerRef.current !== null) window.clearTimeout(secondaryReminderTimerRef.current);
     };
-  }, [activeSession, pushToast]);
+  }, [activeSession, appSettings.escalatedReminders, appSettings.secondaryLeadMin, pushToast]);
 
   // Helper: ensure signed in (lazy-loads Firebase SDK + triggers Google Sign-In on first save/report/vote/community)
   const ensureSignedIn = useCallback(async (): Promise<{ user: User; fb: FirebaseClientModule } | null> => {
@@ -1410,6 +1614,17 @@ export function App() {
         existingIds,
       );
       setSessions([created]);
+      if (appSettingsRef.current.autoOfferCalendarIcs && ev.nextChangeMs && ev.nextChangeMs > 0) {
+        downloadParkingReminderIcs({
+          street: vereda.props.calle,
+          altura: vereda.props.alt,
+          barrio: vereda.props.barrio,
+          targetMs: ev.nextChangeMs,
+          leadMin: remLeadMin,
+          isMetered: vereda.props.rule === 5 || vereda.props.rule === 6,
+          blinkayAddress: blinkayAddr,
+        });
+      }
 
       pushToast(
         tr(curLang, {
@@ -2600,6 +2815,9 @@ export function App() {
             layers.cargadoresEv ||
             layers.arboladoRiesgo ||
             layers.estadiosAcarreo ||
+            layers.ochavas ||
+            layers.driveways ||
+            layers.reservas5m ||
             appSettings.nearbyEnabled ||
             residentMibaCenter ||
             layers.community) && (
@@ -2761,6 +2979,21 @@ export function App() {
                       {localizeLayerChipLabel('mapillary', lang)}
                     </span>
                   )}
+                  {layers.ochavas && (
+                    <span>
+                      <LayerSwatch chip="ochavas" /> {localizeLayerChipLabel('ochavas', lang)}
+                    </span>
+                  )}
+                  {layers.driveways && (
+                    <span>
+                      <LayerSwatch chip="driveways" /> {localizeLayerChipLabel('driveways', lang)}
+                    </span>
+                  )}
+                  {layers.reservas5m && (
+                    <span>
+                      <LayerSwatch chip="reservas5m" /> {localizeLayerChipLabel('reservas5m', lang)}
+                    </span>
+                  )}
                   {appSettings.nearbyEnabled && (
                     <span>
                       <i className="swatch dashed" style={{ color: '#0ea5e9' }} />{' '}
@@ -2881,6 +3114,7 @@ export function App() {
                       const removedId = activeSession.id;
                       await fb.clearParkingSession(removedId);
                       setSessions((prev) => prev.filter((s) => s.id !== removedId));
+                      handleClearParkedPhoto();
                       pushToast(t(lang, 'iLeft'), t(lang, 'sessionFinishedToast'), 'info');
                     }}
                     title={t(lang, 'iLeft')}
@@ -2950,7 +3184,42 @@ export function App() {
                     <Copy size={12} /> {t(lang, 'openBlinkay')} ({activeSession.blinkayAddress})
                   </button>
                 )}
+                {(appSettings.promptParkingNotePhoto || parkedPhotoDataUrl) && (
+                  <label className="btn chip" style={{ cursor: 'pointer' }}>
+                    📷 {t(lang, 'parkPhotoAttachBtn')}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      style={{ display: 'none' }}
+                      onChange={(e) => handleSaveParkedPhoto(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                )}
+                {parkedPhotoDataUrl && (
+                  <button type="button" className="btn chip danger" onClick={handleClearParkedPhoto}>
+                    <Trash2 size={11} /> {t(lang, 'parkPhotoClearBtn')}
+                  </button>
+                )}
               </div>
+              {parkedPhotoDataUrl && (
+                <div style={{ marginTop: 8 }}>
+                  <img
+                    src={parkedPhotoDataUrl}
+                    alt={t(lang, 'parkPhotoSavedTag')}
+                    style={{
+                      width: '100%',
+                      maxHeight: 150,
+                      objectFit: 'cover',
+                      borderRadius: 8,
+                      border: '1px solid var(--border)',
+                    }}
+                  />
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 3 }}>
+                    {t(lang, 'parkPhotoSavedTag')}
+                  </div>
+                </div>
+              )}
               <div style={{ marginTop: 8 }}>
                 <StreetInspectBar
                   lat={activeSession.lat}
@@ -2959,6 +3228,7 @@ export function App() {
                   caption={t(lang, 'inspectCaptionCar')}
                   lang={lang}
                   coordinateFormat={appSettings.coordinateFormat}
+                  preferredNavApp={appSettings.preferredNavApp}
                   onCopied={handleCopiedField}
                 />
               </div>
@@ -3113,7 +3383,7 @@ export function App() {
                       </button>
                     </div>
 
-                    {appSettings.vehicleProfile !== 'car' && (
+                    {appSettings.applyVehicleProfileToMap && appSettings.vehicleProfile !== 'car' && (
                       <div
                         style={{
                           borderRadius: 9,
@@ -3127,6 +3397,60 @@ export function App() {
                         {appSettings.vehicleProfile === 'moto'
                           ? t(lang, 'vehicleTipMoto')
                           : t(lang, 'vehicleTipUtility')}
+                      </div>
+                    )}
+
+                    {isMed && appSettings.preferFreeOverMetered && medWindow.activeMins > 0 && !(mibaDistMeters !== null && mibaDistMeters <= 300) && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '6px 9px',
+                          border: '1px solid rgba(14, 165, 233, 0.4)',
+                          background: 'rgba(14, 165, 233, 0.09)',
+                          fontSize: 11,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        💡 {t(lang, 'preferFreeSub')}
+                      </div>
+                    )}
+
+                    {isMed &&
+                      appSettings.blinkayBudgetAlertEnabled &&
+                      !(mibaDistMeters !== null && mibaDistMeters <= 300) &&
+                      (p.tar === 'progresiva' ? blinkayCost.progresiva : blinkayCost.simple) >
+                        appSettings.blinkayMaxBudgetArs && (
+                        <div
+                          style={{
+                            borderRadius: 9,
+                            padding: '6px 9px',
+                            border: '1px solid rgba(245, 158, 11, 0.55)',
+                            background: 'rgba(245, 158, 11, 0.12)',
+                            fontSize: 11,
+                            lineHeight: 1.4,
+                            color: '#d97706',
+                            fontWeight: 600,
+                          }}
+                        >
+                          ⚠{' '}
+                          {t(lang, 'blinkayBudgetExceededWarn', {
+                            max: appSettings.blinkayMaxBudgetArs.toLocaleString('es-AR'),
+                          })}
+                        </div>
+                      )}
+
+                    {appSettings.avoidNightCrimeZones && isNightTime && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '6px 9px',
+                          border: '1px solid rgba(225, 29, 72, 0.35)',
+                          background: 'rgba(225, 29, 72, 0.08)',
+                          fontSize: 11,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        🌙 {t(lang, 'avoidNightCrimeTitle')}: {t(lang, 'avoidNightCrimeSub')}
                       </div>
                     )}
 
@@ -3243,6 +3567,7 @@ export function App() {
                       address={[formatCabaAddress(p.calle, p.alt), formatCabaBarrio(p.barrio)].filter(Boolean).join(' · ')}
                       lang={lang}
                       coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
                       showMapillaryAttribution={p.mnp > 0 || p.mcic > 0}
                       onCopied={handleCopiedField}
                     />
@@ -3743,31 +4068,69 @@ export function App() {
               })()
             ) : selected.type === 'mapillary' ? (
               (() => {
+                const mp = selected.props;
                 const mlyFormattedAddr = [
-                  formatCabaAddress(selected.props.calle, selected.props.altura),
-                  formatCabaBarrio(selected.props.barrio),
+                  formatCabaAddress(mp.calle, mp.altura),
+                  formatCabaBarrio(mp.barrio),
                 ]
                   .filter(Boolean)
                   .join(' · ');
+                const hasTimePlate = mp.tp === 1 || mp.cat === 'no_parking_time';
+                const hasTowPlate = mp.tw === 1;
+                const schedHintText =
+                  mp.sh === 'ave_7_21'
+                    ? t(lang, 'mlySchedHintAve')
+                    : mp.sh === 'med_8_20'
+                      ? t(lang, 'mlySchedHintMed')
+                      : mp.sh === 'prohib_24h'
+                        ? t(lang, 'mlySchedHint24h')
+                        : hasTimePlate
+                          ? t(lang, 'mlySchedHintCheck')
+                          : '';
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
-                          Cartel en calle · {MLY_LABELS[selected.props.cat] || 'Cartel detectado'}
+                          {hasTimePlate
+                            ? t(lang, 'mlyTimePlateTitle')
+                            : localizeParkingText(
+                                `Cartel en calle · ${MLY_LABELS[mp.cat] || 'Cartel detectado'}`,
+                                lang,
+                              )}
                         </strong>
                         {mlyFormattedAddr && (
                           <div style={{ fontSize: 11, color: 'var(--muted)' }}>{mlyFormattedAddr}</div>
                         )}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
+                    {(hasTimePlate || hasTowPlate) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {hasTimePlate && <span className="badge warn">⏱ {t(lang, 'mlyTimePlateBadge')}</span>}
+                        {hasTowPlate && <span className="badge danger">🚨 {t(lang, 'mlyTowPlateBadge')}</span>}
+                      </div>
+                    )}
+                    {schedHintText && (
+                      <div
+                        style={{
+                          borderRadius: 9,
+                          padding: '7px 10px',
+                          border: '1px solid rgba(245, 158, 11, 0.45)',
+                          background: 'rgba(245, 158, 11, 0.09)',
+                          fontSize: 11.5,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {schedHintText}
+                      </div>
+                    )}
                     <div className="kv-row">
-                      <span>Año · Rumbo · Desvío</span>
+                      <span>{tr(lang, { es: 'Año · Rumbo · Desvío', en: 'Year · Bearing · Offset', pt: 'Ano · Rumo · Desvio' })}</span>
                       <strong>
-                        {selected.props.yr} · {selected.props.dir}° · {selected.props.ang}°
+                        {mp.yr} · {mp.dir}° · {mp.ang}°
                       </strong>
                     </div>
                     <StreetInspectBar
@@ -3776,6 +4139,7 @@ export function App() {
                       address={mlyFormattedAddr}
                       lang={lang}
                       coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
                       showMapillaryAttribution
                       onCopied={handleCopiedField}
                     />
@@ -3960,6 +4324,9 @@ export function App() {
                       <span className={`badge ${badgeClass}`}>
                         {nivLabel} ({isNightTime ? 'horario nocturno' : 'horario diurno'})
                       </span>
+                      {appSettings.avoidNightCrimeZones && isNightTime && activeNiv >= 3 && (
+                        <span className="badge danger">🌙 {t(lang, 'avoidNightCrimeTitle')}</span>
+                      )}
                     </div>
                     <div className="kv-row">
                       <span>Casos totales ({dp.per || '2024–2025'})</span>
@@ -3980,7 +4347,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Fuente oficial: Mapa del Delito GCBA (Datos Abiertos 2024–2025). Dato estadístico histórico orientativo; evitá dejar objetos a la vista.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -3988,6 +4355,14 @@ export function App() {
               (() => {
                 const rp = selected.props;
                 const isCrit = rp.kind === 'sector_critico';
+                const customRainAlert =
+                  appSettings.weatherRainAlertEnabled &&
+                  Boolean(
+                    climaSnapshot?.ok &&
+                      (climaSnapshot.rainAlert ||
+                        climaSnapshot.maxRain6h >= appSettings.weatherRainMinMm ||
+                        climaSnapshot.rainMm >= appSettings.weatherRainMinMm),
+                  );
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -4003,10 +4378,10 @@ export function App() {
                       <span className={`badge ${isCrit ? 'danger' : 'warn'}`}>
                         {isCrit ? 'Sector crítico de anegamiento' : 'Cuenca / zona inundable'}
                       </span>
-                      {climaSnapshot?.ok && (
-                        <span className={`badge ${climaSnapshot.rainAlert ? 'danger' : 'ok'}`}>
-                          {climaSnapshot.rainAlert
-                            ? `🌧 Lluvia/alerta activa (${climaSnapshot.maxRain6h} mm/h)`
+                      {climaSnapshot?.ok && appSettings.weatherRainAlertEnabled && (
+                        <span className={`badge ${customRainAlert ? 'danger' : 'ok'}`}>
+                          {customRainAlert
+                            ? `🌧 Lluvia/alerta activa (${climaSnapshot.maxRain6h} mm/h ≥ ${appSettings.weatherRainMinMm} mm)`
                             : `Clima CABA: sin lluvia intensa (${climaSnapshot.rainMm} mm)`}
                         </span>
                       )}
@@ -4021,7 +4396,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Evitá estacionar en zonas bajas o bocacalles anegables si hay pronóstico de tormenta o alerta del SMN.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -4199,6 +4574,14 @@ export function App() {
               (() => {
                 const ap = selected.props;
                 const niv = Number(ap.niv || 1);
+                const customWindAlert =
+                  appSettings.weatherWindAlertEnabled &&
+                  Boolean(
+                    climaSnapshot?.ok &&
+                      (climaSnapshot.windAlert ||
+                        climaSnapshot.gustKmh >= appSettings.weatherWindMinKmh ||
+                        climaSnapshot.windKmh >= appSettings.weatherWindMinKmh),
+                  );
                 const nivLabel =
                   niv >= 5
                     ? 'Nivel 5/5 · Arbolado extremo / gran porte'
@@ -4224,10 +4607,10 @@ export function App() {
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                       <span className={`badge ${niv >= 4 ? 'warn' : 'ok'}`}>{nivLabel}</span>
-                      {climaSnapshot?.ok && (
-                        <span className={`badge ${climaSnapshot.windAlert ? 'danger' : 'ok'}`}>
-                          {climaSnapshot.windAlert
-                            ? `💨 Ráfagas fuertes (${climaSnapshot.gustKmh} km/h) · riesgo de ramas`
+                      {climaSnapshot?.ok && appSettings.weatherWindAlertEnabled && (
+                        <span className={`badge ${customWindAlert ? 'danger' : 'ok'}`}>
+                          {customWindAlert
+                            ? `💨 Ráfagas fuertes (${climaSnapshot.gustKmh} km/h ≥ ${appSettings.weatherWindMinKmh} km/h) · riesgo de ramas`
                             : `Viento CABA: ${climaSnapshot.windKmh} km/h (ráf. ${climaSnapshot.gustKmh} km/h)`}
                         </span>
                       )}
@@ -4245,7 +4628,7 @@ export function App() {
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
                       Útil para buscar sombra en días calurosos y evitar caída de ramas ante alertas de viento fuerte o granizo del SMN. Fuente: GCBA Arbolado.
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={`Arbolado ${ap.esp}`} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={`Arbolado ${ap.esp}`} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -4289,6 +4672,110 @@ export function App() {
                       address={cleanAddr || ea.nombre}
                       lang={lang}
                       coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
+                      onCopied={handleCopiedField}
+                    />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'ochava' ? (
+              (() => {
+                const op = selected.props;
+                const cleanCorner = formatCabaAddress(op.calles) || 'CABA';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{t(lang, 'ochavaTitle')}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cleanCorner}</div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge danger">{t(lang, 'ochavaBadge')}</span>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45 }}>
+                      {t(lang, 'ochavaDesc')}
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={cleanCorner}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
+                      onCopied={handleCopiedField}
+                    />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'driveway' ? (
+              (() => {
+                const dp = selected.props;
+                const isMly = dp.src === 'mly' || dp.src === 'mapillary';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{t(lang, 'drivewayTitle')}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {isMly
+                            ? t(lang, 'drivewaySourceMly', { year: dp.yr || '—' })
+                            : t(lang, 'drivewaySourceOsm')}
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge warn">{t(lang, 'drivewayBadge')}</span>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45 }}>
+                      {t(lang, 'drivewayDesc')}
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      address={dp.nom || undefined}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
+                      showMapillaryAttribution={isMly}
+                      onCopied={handleCopiedField}
+                    />
+                  </div>
+                );
+              })()
+            ) : selected.type === 'reserva_5m' ? (
+              (() => {
+                const rp = selected.props;
+                const isDisabled = rp.kind === 'disabled_5m' || rp.kind === 'disabled';
+                const isMly = rp.src === 'mly' || rp.src === 'mapillary';
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          {isDisabled ? t(lang, 'reserva5mDisabledTitle') : t(lang, 'reserva5mTitle')}
+                        </strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                          {isMly ? `Mapillary (CC BY-SA 4.0) · ${rp.yr || '—'}` : 'OpenStreetMap (ODbL)'}
+                        </div>
+                      </div>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <span className="badge info">{t(lang, 'reserva5mBadge')}</span>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45 }}>
+                      {t(lang, 'reserva5mDesc')}
+                    </div>
+                    <StreetInspectBar
+                      lat={selected.lngLat[1]}
+                      lng={selected.lngLat[0]}
+                      lang={lang}
+                      coordinateFormat={appSettings.coordinateFormat}
+                      preferredNavApp={appSettings.preferredNavApp}
+                      showMapillaryAttribution={isMly}
                       onCopied={handleCopiedField}
                     />
                   </div>
@@ -4530,6 +5017,28 @@ export function App() {
               </div>
             </div>
 
+            {appSettings.blinkayBudgetAlertEnabled &&
+              Math.max(blinkayCost.simple, blinkayCost.progresiva) > appSettings.blinkayMaxBudgetArs && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 9px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(245, 158, 11, 0.55)',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    fontSize: 11,
+                    color: '#d97706',
+                    fontWeight: 600,
+                    lineHeight: 1.35,
+                  }}
+                >
+                  ⚠{' '}
+                  {t(lang, 'blinkayBudgetExceededWarn', {
+                    max: appSettings.blinkayMaxBudgetArs.toLocaleString('es-AR'),
+                  })}
+                </div>
+              )}
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'openBlinkay')}:</span>
               <div style={{ display: 'flex', gap: 5 }}>
@@ -4748,6 +5257,8 @@ export function App() {
             isFullscreen={isFullscreen}
             isSignedIn={Boolean(user && !user.isAnonymous)}
             searchHistoryCount={searchHistory.length}
+            cacheSizeLabel={cacheSizeLabel}
+            clockSynced={clockStatus.source === 'server' || clockStatus.source === 'gps'}
             onChange={updateAppSettings}
             onImportAll={handleImportPreferences}
             onResetDefaults={handleResetDefaults}
@@ -4756,11 +5267,66 @@ export function App() {
             onBackupToCloud={handleBackupToCloud}
             onRestoreFromCloud={handleRestoreFromCloud}
             onClearSearchHistory={handleClearSearchHistory}
+            onClearTempCache={handleClearTempCache}
+            onRepeatQuickGuide={() => {
+              setSettingsOpen(false);
+              setQuickGuideOpen(true);
+            }}
             onTestAlarm={handleTestAlarm}
             onNotify={pushToast}
             onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
+      )}
+
+      {/* Voluntary Quick Guide Modal (accessible anytime via Settings) */}
+      {quickGuideOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t(lang, 'quickGuideTitle')}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQuickGuideOpen(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <strong style={{ fontSize: 15 }}>{t(lang, 'quickGuideTitle')}</strong>
+              <button
+                type="button"
+                className="btn chip"
+                onClick={() => setQuickGuideOpen(false)}
+                aria-label={t(lang, 'close')}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-line', color: 'var(--fg)' }}>
+              {t(lang, 'quickGuideBody')}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+              <button type="button" className="btn primary" onClick={() => setQuickGuideOpen(false)}>
+                {t(lang, 'close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* OLED Auto-Dim Overlay (pointer-events-none, wakes immediately on any interaction) */}
+      {isAutoDimmed && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.52)',
+            pointerEvents: 'none',
+            zIndex: 9990,
+            transition: 'opacity 300ms ease',
+          }}
+        />
       )}
     </div>
   );

@@ -24,6 +24,9 @@ export type AlarmTone = 'default' | 'chime' | 'bell' | 'urgent';
 export type VibrationPattern = 'off' | 'gentle' | 'rapidPulses' | 'intense';
 export type VehicleProfile = 'car' | 'moto' | 'utility';
 export type MapOrientation = 'northUp' | 'headingUp';
+export type KeepScreenOnMode = 'never' | 'activeSession' | 'charging' | 'always';
+export type PreferredNavApp = 'ask' | 'google_maps' | 'waze' | 'organic_maps' | 'osmand';
+export type TtsAudioChannel = 'navigation' | 'media' | 'alarm';
 
 export interface SearchHistoryItem {
   label: string;
@@ -40,10 +43,28 @@ export interface StoredPreferences {
   amoledBlack?: boolean;
   language?: AppLanguagePreference;
   backExitBehavior?: BackExitBehavior;
-  // Parking stay & reminders
+  // Screen, navigation & audio coexistence (transversal)
+  keepScreenOnMode?: KeepScreenOnMode;
+  autoDimSeconds?: number;
+  preferredNavApp?: PreferredNavApp;
+  ttsSpeechRate?: number;
+  ttsVoiceName?: string;
+  ttsAudioDucking?: boolean;
+  ttsAudioChannel?: TtsAudioChannel;
+  wifiOnlyHeavyDownloads?: boolean;
+  cacheMaxMb?: number;
+  // Parking stay, reminders & escalated/night/BT alerts
   stayHours?: number;
   remEnabled?: boolean;
   remLeadMin?: number;
+  escalatedReminders?: boolean;
+  secondaryLeadMin?: number;
+  nightBeforeAlertEnabled?: boolean;
+  nightBeforeAlertHour?: number;
+  btCarDisconnectReminder?: boolean;
+  btCarDeviceName?: string;
+  promptParkingNotePhoto?: boolean;
+  autoOfferCalendarIcs?: boolean;
   alertProfile?: AlertProfile;
   alarmTone?: AlarmTone;
   vibrationPattern?: VibrationPattern;
@@ -55,8 +76,17 @@ export interface StoredPreferences {
   nearbyEnabled?: boolean;
   nearbyRadiusMeters?: number;
   nearbyAnchor?: NearbyAnchorMode;
-  // Vehicle profile & Resident MiBA 300 m home anchor
+  // Vehicle profile, Resident MiBA 300 m, ideal-parking & thresholds
   vehicleProfile?: VehicleProfile;
+  applyVehicleProfileToMap?: boolean;
+  preferFreeOverMetered?: boolean;
+  avoidNightCrimeZones?: boolean;
+  weatherRainAlertEnabled?: boolean;
+  weatherRainMinMm?: number;
+  weatherWindAlertEnabled?: boolean;
+  weatherWindMinKmh?: number;
+  blinkayBudgetAlertEnabled?: boolean;
+  blinkayMaxBudgetArs?: number;
   residentMibaEnabled?: boolean;
   residentMibaLat?: number;
   residentMibaLng?: number;
@@ -84,7 +114,7 @@ export interface StoredPreferences {
 const PREFS_KEY = 'baquia_prefs_v1';
 const SEARCH_HISTORY_KEY = 'baquia_search_history_v1';
 const MAX_SEARCH_HISTORY = 12;
-const CURRENT_CHIPS_VERSION = 3;
+const CURRENT_CHIPS_VERSION = 4;
 const V2_NEW_CHIPS: LayerChipKey[] = ['entornos', 'zonasRestringidas', 'extrasUrbanos'];
 const V3_NEW_CHIPS: LayerChipKey[] = [
   'delitoAutomotor',
@@ -97,6 +127,7 @@ const V3_NEW_CHIPS: LayerChipKey[] = [
   'arboladoRiesgo',
   'estadiosAcarreo',
 ];
+const V4_NEW_CHIPS: LayerChipKey[] = ['ochavas', 'driveways', 'reservas5m'];
 
 const VALID_CHIP_SET = new Set<LayerChipKey>(ALL_LAYER_CHIP_KEYS);
 const VALID_SCALES = new Set<UiScale>(['normal', 'large', 'xlarge']);
@@ -110,6 +141,9 @@ const VALID_VIBRATION_PATTERNS = new Set<VibrationPattern>(['off', 'gentle', 'ra
 const VALID_VEHICLE_PROFILES = new Set<VehicleProfile>(['car', 'moto', 'utility']);
 const VALID_COORD_FORMATS = new Set<CoordinateFormat>(['decimal', 'dms']);
 const VALID_MAP_ORIENTATIONS = new Set<MapOrientation>(['northUp', 'headingUp']);
+const VALID_KEEP_SCREEN_MODES = new Set<KeepScreenOnMode>(['never', 'activeSession', 'charging', 'always']);
+const VALID_NAV_APPS = new Set<PreferredNavApp>(['ask', 'google_maps', 'waze', 'organic_maps', 'osmand']);
+const VALID_TTS_CHANNELS = new Set<TtsAudioChannel>(['navigation', 'media', 'alarm']);
 
 export const DEFAULT_CABA_VIEW: MapViewport = {
   lng: -58.4027,
@@ -270,6 +304,93 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   }
   if (typeof p.saveSearchHistory === 'boolean') out.saveSearchHistory = p.saveSearchHistory;
 
+  if (
+    typeof p.keepScreenOnMode === 'string' &&
+    VALID_KEEP_SCREEN_MODES.has(p.keepScreenOnMode as KeepScreenOnMode)
+  ) {
+    out.keepScreenOnMode = p.keepScreenOnMode as KeepScreenOnMode;
+  }
+  if (typeof p.autoDimSeconds === 'number' && Number.isFinite(p.autoDimSeconds)) {
+    const allowedDims = [0, 30, 60, 120];
+    out.autoDimSeconds = allowedDims.includes(Math.round(p.autoDimSeconds))
+      ? Math.round(p.autoDimSeconds)
+      : 0;
+  }
+  if (
+    typeof p.preferredNavApp === 'string' &&
+    VALID_NAV_APPS.has(p.preferredNavApp as PreferredNavApp)
+  ) {
+    out.preferredNavApp = p.preferredNavApp as PreferredNavApp;
+  }
+  if (typeof p.ttsSpeechRate === 'number' && Number.isFinite(p.ttsSpeechRate)) {
+    out.ttsSpeechRate = Number(Math.max(0.75, Math.min(1.4, p.ttsSpeechRate)).toFixed(2));
+  }
+  if (typeof p.ttsVoiceName === 'string' && p.ttsVoiceName.trim().length > 0) {
+    out.ttsVoiceName = p.ttsVoiceName.trim().slice(0, 80);
+  }
+  if (typeof p.ttsAudioDucking === 'boolean') out.ttsAudioDucking = p.ttsAudioDucking;
+  if (
+    typeof p.ttsAudioChannel === 'string' &&
+    VALID_TTS_CHANNELS.has(p.ttsAudioChannel as TtsAudioChannel)
+  ) {
+    out.ttsAudioChannel = p.ttsAudioChannel as TtsAudioChannel;
+  }
+  if (typeof p.wifiOnlyHeavyDownloads === 'boolean') {
+    out.wifiOnlyHeavyDownloads = p.wifiOnlyHeavyDownloads;
+  }
+  if (typeof p.cacheMaxMb === 'number' && Number.isFinite(p.cacheMaxMb)) {
+    out.cacheMaxMb = Math.max(50, Math.min(500, Math.round(p.cacheMaxMb / 50) * 50));
+  }
+  if (typeof p.escalatedReminders === 'boolean') out.escalatedReminders = p.escalatedReminders;
+  if (typeof p.secondaryLeadMin === 'number' && Number.isFinite(p.secondaryLeadMin)) {
+    out.secondaryLeadMin = Math.max(5, Math.min(120, Math.round(p.secondaryLeadMin)));
+  }
+  if (typeof p.nightBeforeAlertEnabled === 'boolean') {
+    out.nightBeforeAlertEnabled = p.nightBeforeAlertEnabled;
+  }
+  if (typeof p.nightBeforeAlertHour === 'number' && Number.isFinite(p.nightBeforeAlertHour)) {
+    out.nightBeforeAlertHour = Math.max(18, Math.min(23, Math.round(p.nightBeforeAlertHour)));
+  }
+  if (typeof p.btCarDisconnectReminder === 'boolean') {
+    out.btCarDisconnectReminder = p.btCarDisconnectReminder;
+  }
+  if (typeof p.btCarDeviceName === 'string' && p.btCarDeviceName.trim().length > 0) {
+    out.btCarDeviceName = p.btCarDeviceName.trim().slice(0, 80);
+  }
+  if (typeof p.promptParkingNotePhoto === 'boolean') {
+    out.promptParkingNotePhoto = p.promptParkingNotePhoto;
+  }
+  if (typeof p.autoOfferCalendarIcs === 'boolean') {
+    out.autoOfferCalendarIcs = p.autoOfferCalendarIcs;
+  }
+  if (typeof p.applyVehicleProfileToMap === 'boolean') {
+    out.applyVehicleProfileToMap = p.applyVehicleProfileToMap;
+  }
+  if (typeof p.preferFreeOverMetered === 'boolean') {
+    out.preferFreeOverMetered = p.preferFreeOverMetered;
+  }
+  if (typeof p.avoidNightCrimeZones === 'boolean') {
+    out.avoidNightCrimeZones = p.avoidNightCrimeZones;
+  }
+  if (typeof p.weatherRainAlertEnabled === 'boolean') {
+    out.weatherRainAlertEnabled = p.weatherRainAlertEnabled;
+  }
+  if (typeof p.weatherRainMinMm === 'number' && Number.isFinite(p.weatherRainMinMm)) {
+    out.weatherRainMinMm = Math.max(1, Math.min(30, Math.round(p.weatherRainMinMm)));
+  }
+  if (typeof p.weatherWindAlertEnabled === 'boolean') {
+    out.weatherWindAlertEnabled = p.weatherWindAlertEnabled;
+  }
+  if (typeof p.weatherWindMinKmh === 'number' && Number.isFinite(p.weatherWindMinKmh)) {
+    out.weatherWindMinKmh = Math.max(20, Math.min(100, Math.round(p.weatherWindMinKmh)));
+  }
+  if (typeof p.blinkayBudgetAlertEnabled === 'boolean') {
+    out.blinkayBudgetAlertEnabled = p.blinkayBudgetAlertEnabled;
+  }
+  if (typeof p.blinkayMaxBudgetArs === 'number' && Number.isFinite(p.blinkayMaxBudgetArs)) {
+    out.blinkayMaxBudgetArs = Math.max(500, Math.min(50000, Math.round(p.blinkayMaxBudgetArs / 500) * 500));
+  }
+
   const savedVer = typeof p.layerChipsVersion === 'number' ? p.layerChipsVersion : 1;
   if (Array.isArray(p.visibleLayerChips)) {
     const seen = new Set<LayerChipKey>();
@@ -283,6 +404,9 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
     }
     if (savedVer < 3) {
       for (const added of V3_NEW_CHIPS) seen.add(added);
+    }
+    if (savedVer < 4) {
+      for (const added of V4_NEW_CHIPS) seen.add(added);
     }
     out.visibleLayerChips = ALL_LAYER_CHIP_KEYS.filter((k) => seen.has(k));
     out.layerChipsVersion = CURRENT_CHIPS_VERSION;

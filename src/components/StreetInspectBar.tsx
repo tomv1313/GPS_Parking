@@ -6,7 +6,8 @@ import {
   type AppLang,
   type CoordinateFormat,
 } from '../core/i18n';
-import { buildStreetInspectLinks } from '../core/streetLinks';
+import { buildPreferredNavLink, buildStreetInspectLinks } from '../core/streetLinks';
+import type { PreferredNavApp } from '../core/preferences';
 
 interface StreetInspectBarProps {
   lat: number;
@@ -17,6 +18,7 @@ interface StreetInspectBarProps {
   onCopied?: (label: string, value: string) => void;
   lang?: AppLang;
   coordinateFormat?: CoordinateFormat;
+  preferredNavApp?: PreferredNavApp;
 }
 
 function copyText(value: string, label: string, onCopied?: (label: string, value: string) => void) {
@@ -106,8 +108,10 @@ export function StreetInspectBar({
   onCopied,
   lang = 'es',
   coordinateFormat = 'decimal',
+  preferredNavApp = 'ask',
 }: StreetInspectBarProps) {
   const links = buildStreetInspectLinks(lat, lng);
+  const navLink = buildPreferredNavLink(lat, lng, preferredNavApp);
   const coordsText = formatCoordinates(lat, lng, coordinateFormat);
   const cleanAddress = (address || '').trim();
   const addrLabel = t(lang, 'inspectAddressPrefix');
@@ -161,6 +165,15 @@ export function StreetInspectBar({
         )}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+        <a
+          href={navLink.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn chip primary"
+          title={`${t(lang, 'directionsBtn')} (${navLink.appLabel})`}
+        >
+          {t(lang, 'directionsBtn')} · {navLink.appLabel} <ExternalLink size={10} />
+        </a>
         {links.map((item) => (
           <a
             key={item.id}

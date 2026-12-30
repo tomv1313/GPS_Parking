@@ -196,6 +196,60 @@ enum MapOrientation {
   }
 }
 
+enum KeepScreenOnMode {
+  never('never'),
+  activeSession('activeSession'),
+  charging('charging'),
+  always('always');
+
+  const KeepScreenOnMode(this.value);
+  final String value;
+  String get key => value;
+
+  static KeepScreenOnMode? tryFromString(String? raw) {
+    for (final v in KeepScreenOnMode.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum PreferredNavApp {
+  ask('ask'),
+  googleMaps('google_maps'),
+  waze('waze'),
+  organicMaps('organic_maps'),
+  osmand('osmand');
+
+  const PreferredNavApp(this.value);
+  final String value;
+  String get key => value;
+
+  static PreferredNavApp? tryFromString(String? raw) {
+    for (final v in PreferredNavApp.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum TtsAudioChannel {
+  navigation('navigation'),
+  media('media'),
+  alarm('alarm');
+
+  const TtsAudioChannel(this.value);
+  final String value;
+  String get key => value;
+
+  static TtsAudioChannel? tryFromString(String? raw) {
+    for (final v in TtsAudioChannel.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
 class SearchHistoryItem {
   const SearchHistoryItem({
     required this.label,
@@ -282,9 +336,26 @@ class StoredPreferences {
     this.amoledBlack,
     this.language,
     this.backExitBehavior,
+    this.keepScreenOnMode,
+    this.autoDimSeconds,
+    this.preferredNavApp,
+    this.ttsSpeechRate,
+    this.ttsVoiceName,
+    this.ttsAudioDucking,
+    this.ttsAudioChannel,
+    this.wifiOnlyHeavyDownloads,
+    this.cacheMaxMb,
     this.stayHours,
     this.remEnabled,
     this.remLeadMin,
+    this.escalatedReminders,
+    this.secondaryLeadMin,
+    this.nightBeforeAlertEnabled,
+    this.nightBeforeAlertHour,
+    this.btCarDisconnectReminder,
+    this.btCarDeviceName,
+    this.promptParkingNotePhoto,
+    this.autoOfferCalendarIcs,
     this.alertProfile,
     this.alarmTone,
     this.vibrationPattern,
@@ -296,6 +367,15 @@ class StoredPreferences {
     this.nearbyRadiusMeters,
     this.nearbyAnchor,
     this.vehicleProfile,
+    this.applyVehicleProfileToMap,
+    this.preferFreeOverMetered,
+    this.avoidNightCrimeZones,
+    this.weatherRainAlertEnabled,
+    this.weatherRainMinMm,
+    this.weatherWindAlertEnabled,
+    this.weatherWindMinKmh,
+    this.blinkayBudgetAlertEnabled,
+    this.blinkayMaxBudgetArs,
     this.residentMibaEnabled,
     this.residentMibaLat,
     this.residentMibaLng,
@@ -321,9 +401,26 @@ class StoredPreferences {
   final bool? amoledBlack;
   final AppLanguagePreference? language;
   final BackExitBehavior? backExitBehavior;
+  final KeepScreenOnMode? keepScreenOnMode;
+  final int? autoDimSeconds;
+  final PreferredNavApp? preferredNavApp;
+  final double? ttsSpeechRate;
+  final String? ttsVoiceName;
+  final bool? ttsAudioDucking;
+  final TtsAudioChannel? ttsAudioChannel;
+  final bool? wifiOnlyHeavyDownloads;
+  final int? cacheMaxMb;
   final int? stayHours;
   final bool? remEnabled;
   final int? remLeadMin;
+  final bool? escalatedReminders;
+  final int? secondaryLeadMin;
+  final bool? nightBeforeAlertEnabled;
+  final int? nightBeforeAlertHour;
+  final bool? btCarDisconnectReminder;
+  final String? btCarDeviceName;
+  final bool? promptParkingNotePhoto;
+  final bool? autoOfferCalendarIcs;
   final AlertProfile? alertProfile;
   final AlarmTone? alarmTone;
   final VibrationPattern? vibrationPattern;
@@ -335,6 +432,15 @@ class StoredPreferences {
   final int? nearbyRadiusMeters;
   final NearbyAnchorMode? nearbyAnchor;
   final VehicleProfile? vehicleProfile;
+  final bool? applyVehicleProfileToMap;
+  final bool? preferFreeOverMetered;
+  final bool? avoidNightCrimeZones;
+  final bool? weatherRainAlertEnabled;
+  final int? weatherRainMinMm;
+  final bool? weatherWindAlertEnabled;
+  final int? weatherWindMinKmh;
+  final bool? blinkayBudgetAlertEnabled;
+  final int? blinkayMaxBudgetArs;
   final bool? residentMibaEnabled;
   final double? residentMibaLat;
   final double? residentMibaLng;
@@ -363,9 +469,42 @@ class StoredPreferences {
     if (amoledBlack != null) out['amoledBlack'] = amoledBlack;
     if (language != null) out['language'] = language!.value;
     if (backExitBehavior != null) out['backExitBehavior'] = backExitBehavior!.value;
+    if (keepScreenOnMode != null) out['keepScreenOnMode'] = keepScreenOnMode!.value;
+    if (autoDimSeconds != null) out['autoDimSeconds'] = autoDimSeconds;
+    if (preferredNavApp != null) out['preferredNavApp'] = preferredNavApp!.value;
+    if (ttsSpeechRate != null) out['ttsSpeechRate'] = ttsSpeechRate;
+    if (ttsVoiceName != null && ttsVoiceName!.trim().isNotEmpty) {
+      out['ttsVoiceName'] = ttsVoiceName!.trim();
+    }
+    if (ttsAudioDucking != null) out['ttsAudioDucking'] = ttsAudioDucking;
+    if (ttsAudioChannel != null) out['ttsAudioChannel'] = ttsAudioChannel!.value;
+    if (wifiOnlyHeavyDownloads != null) {
+      out['wifiOnlyHeavyDownloads'] = wifiOnlyHeavyDownloads;
+    }
+    if (cacheMaxMb != null) out['cacheMaxMb'] = cacheMaxMb;
     if (stayHours != null) out['stayHours'] = stayHours;
     if (remEnabled != null) out['remEnabled'] = remEnabled;
     if (remLeadMin != null) out['remLeadMin'] = remLeadMin;
+    if (escalatedReminders != null) out['escalatedReminders'] = escalatedReminders;
+    if (secondaryLeadMin != null) out['secondaryLeadMin'] = secondaryLeadMin;
+    if (nightBeforeAlertEnabled != null) {
+      out['nightBeforeAlertEnabled'] = nightBeforeAlertEnabled;
+    }
+    if (nightBeforeAlertHour != null) {
+      out['nightBeforeAlertHour'] = nightBeforeAlertHour;
+    }
+    if (btCarDisconnectReminder != null) {
+      out['btCarDisconnectReminder'] = btCarDisconnectReminder;
+    }
+    if (btCarDeviceName != null && btCarDeviceName!.trim().isNotEmpty) {
+      out['btCarDeviceName'] = btCarDeviceName!.trim();
+    }
+    if (promptParkingNotePhoto != null) {
+      out['promptParkingNotePhoto'] = promptParkingNotePhoto;
+    }
+    if (autoOfferCalendarIcs != null) {
+      out['autoOfferCalendarIcs'] = autoOfferCalendarIcs;
+    }
     if (alertProfile != null) out['alertProfile'] = alertProfile!.value;
     if (alarmTone != null) out['alarmTone'] = alarmTone!.value;
     if (vibrationPattern != null) out['vibrationPattern'] = vibrationPattern!.value;
@@ -381,6 +520,29 @@ class StoredPreferences {
     }
     if (nearbyAnchor != null) out['nearbyAnchor'] = nearbyAnchor!.value;
     if (vehicleProfile != null) out['vehicleProfile'] = vehicleProfile!.value;
+    if (applyVehicleProfileToMap != null) {
+      out['applyVehicleProfileToMap'] = applyVehicleProfileToMap;
+    }
+    if (preferFreeOverMetered != null) {
+      out['preferFreeOverMetered'] = preferFreeOverMetered;
+    }
+    if (avoidNightCrimeZones != null) {
+      out['avoidNightCrimeZones'] = avoidNightCrimeZones;
+    }
+    if (weatherRainAlertEnabled != null) {
+      out['weatherRainAlertEnabled'] = weatherRainAlertEnabled;
+    }
+    if (weatherRainMinMm != null) out['weatherRainMinMm'] = weatherRainMinMm;
+    if (weatherWindAlertEnabled != null) {
+      out['weatherWindAlertEnabled'] = weatherWindAlertEnabled;
+    }
+    if (weatherWindMinKmh != null) out['weatherWindMinKmh'] = weatherWindMinKmh;
+    if (blinkayBudgetAlertEnabled != null) {
+      out['blinkayBudgetAlertEnabled'] = blinkayBudgetAlertEnabled;
+    }
+    if (blinkayMaxBudgetArs != null) {
+      out['blinkayMaxBudgetArs'] = blinkayMaxBudgetArs;
+    }
     if (residentMibaEnabled != null) {
       out['residentMibaEnabled'] = residentMibaEnabled;
     }
@@ -444,7 +606,7 @@ class StoredPreferences {
 const String prefsStorageKey = 'baquia_prefs_v1';
 const String searchHistoryStorageKey = 'baquia_search_history_v1';
 const int maxSearchHistoryItems = 12;
-const int currentChipsVersion = 3;
+const int currentChipsVersion = 4;
 const List<LayerChipKey> _v2NewChips = [
   LayerChipKey.entornos,
   LayerChipKey.zonasRestringidas,
@@ -460,6 +622,11 @@ const List<LayerChipKey> _v3NewChips = [
   LayerChipKey.cargadoresEv,
   LayerChipKey.arboladoRiesgo,
   LayerChipKey.estadiosAcarreo,
+];
+const List<LayerChipKey> _v4NewChips = [
+  LayerChipKey.ochavas,
+  LayerChipKey.driveways,
+  LayerChipKey.reservas5m,
 ];
 
 const MapViewport defaultCabaView = MapViewport(
@@ -520,6 +687,45 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final backExitBehavior = raw['backExitBehavior'] is String
       ? BackExitBehavior.tryFromString(raw['backExitBehavior'] as String)
       : null;
+  final keepScreenOnMode = raw['keepScreenOnMode'] is String
+      ? KeepScreenOnMode.tryFromString(raw['keepScreenOnMode'] as String)
+      : null;
+  int? autoDimSeconds;
+  final rawDim = raw['autoDimSeconds'];
+  if (rawDim is num && rawDim.isFinite) {
+    final rounded = rawDim.round();
+    autoDimSeconds = const [0, 30, 60, 120].contains(rounded) ? rounded : 0;
+  }
+  final preferredNavApp = raw['preferredNavApp'] is String
+      ? PreferredNavApp.tryFromString(raw['preferredNavApp'] as String)
+      : null;
+  double? ttsSpeechRate;
+  final rawRate = _toFiniteDouble(raw['ttsSpeechRate']);
+  if (rawRate != null) {
+    ttsSpeechRate =
+        double.parse(math.max(0.75, math.min(1.4, rawRate)).toStringAsFixed(2));
+  }
+  String? ttsVoiceName;
+  if (raw['ttsVoiceName'] is String) {
+    final trimmed = (raw['ttsVoiceName'] as String).trim();
+    if (trimmed.isNotEmpty) {
+      ttsVoiceName = trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed;
+    }
+  }
+  final ttsAudioDucking =
+      raw['ttsAudioDucking'] is bool ? raw['ttsAudioDucking'] as bool : null;
+  final ttsAudioChannel = raw['ttsAudioChannel'] is String
+      ? TtsAudioChannel.tryFromString(raw['ttsAudioChannel'] as String)
+      : null;
+  final wifiOnlyHeavyDownloads = raw['wifiOnlyHeavyDownloads'] is bool
+      ? raw['wifiOnlyHeavyDownloads'] as bool
+      : null;
+  int? cacheMaxMb;
+  final rawCache = raw['cacheMaxMb'];
+  if (rawCache is num && rawCache.isFinite) {
+    final snapped = (rawCache / 50).round() * 50;
+    cacheMaxMb = math.max(50, math.min(500, snapped));
+  }
 
   int? stayHours;
   final rawStay = raw['stayHours'];
@@ -535,6 +741,40 @@ StoredPreferences sanitizePreferences(Object? raw) {
   if (rawLead is num && rawLead.isFinite && rawLead >= 5 && rawLead <= 720) {
     remLeadMin = rawLead.round();
   }
+
+  final escalatedReminders = raw['escalatedReminders'] is bool
+      ? raw['escalatedReminders'] as bool
+      : null;
+  int? secondaryLeadMin;
+  final rawSecLead = raw['secondaryLeadMin'];
+  if (rawSecLead is num && rawSecLead.isFinite) {
+    secondaryLeadMin = math.max(5, math.min(120, rawSecLead.round()));
+  }
+  final nightBeforeAlertEnabled = raw['nightBeforeAlertEnabled'] is bool
+      ? raw['nightBeforeAlertEnabled'] as bool
+      : null;
+  int? nightBeforeAlertHour;
+  final rawNightHour = raw['nightBeforeAlertHour'];
+  if (rawNightHour is num && rawNightHour.isFinite) {
+    nightBeforeAlertHour = math.max(18, math.min(23, rawNightHour.round()));
+  }
+  final btCarDisconnectReminder = raw['btCarDisconnectReminder'] is bool
+      ? raw['btCarDisconnectReminder'] as bool
+      : null;
+  String? btCarDeviceName;
+  if (raw['btCarDeviceName'] is String) {
+    final trimmed = (raw['btCarDeviceName'] as String).trim();
+    if (trimmed.isNotEmpty) {
+      btCarDeviceName =
+          trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed;
+    }
+  }
+  final promptParkingNotePhoto = raw['promptParkingNotePhoto'] is bool
+      ? raw['promptParkingNotePhoto'] as bool
+      : null;
+  final autoOfferCalendarIcs = raw['autoOfferCalendarIcs'] is bool
+      ? raw['autoOfferCalendarIcs'] as bool
+      : null;
 
   final alertProfile = raw['alertProfile'] is String
       ? AlertProfile.tryFromString(raw['alertProfile'] as String)
@@ -571,6 +811,40 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final vehicleProfile = raw['vehicleProfile'] is String
       ? VehicleProfile.tryFromString(raw['vehicleProfile'] as String)
       : null;
+  final applyVehicleProfileToMap = raw['applyVehicleProfileToMap'] is bool
+      ? raw['applyVehicleProfileToMap'] as bool
+      : null;
+  final preferFreeOverMetered = raw['preferFreeOverMetered'] is bool
+      ? raw['preferFreeOverMetered'] as bool
+      : null;
+  final avoidNightCrimeZones = raw['avoidNightCrimeZones'] is bool
+      ? raw['avoidNightCrimeZones'] as bool
+      : null;
+  final weatherRainAlertEnabled = raw['weatherRainAlertEnabled'] is bool
+      ? raw['weatherRainAlertEnabled'] as bool
+      : null;
+  int? weatherRainMinMm;
+  final rawRainMm = raw['weatherRainMinMm'];
+  if (rawRainMm is num && rawRainMm.isFinite) {
+    weatherRainMinMm = math.max(1, math.min(30, rawRainMm.round()));
+  }
+  final weatherWindAlertEnabled = raw['weatherWindAlertEnabled'] is bool
+      ? raw['weatherWindAlertEnabled'] as bool
+      : null;
+  int? weatherWindMinKmh;
+  final rawWindKmh = raw['weatherWindMinKmh'];
+  if (rawWindKmh is num && rawWindKmh.isFinite) {
+    weatherWindMinKmh = math.max(20, math.min(100, rawWindKmh.round()));
+  }
+  final blinkayBudgetAlertEnabled = raw['blinkayBudgetAlertEnabled'] is bool
+      ? raw['blinkayBudgetAlertEnabled'] as bool
+      : null;
+  int? blinkayMaxBudgetArs;
+  final rawBudget = raw['blinkayMaxBudgetArs'];
+  if (rawBudget is num && rawBudget.isFinite) {
+    final snapped = (rawBudget / 500).round() * 500;
+    blinkayMaxBudgetArs = math.max(500, math.min(50000, snapped));
+  }
   final residentMibaEnabled = raw['residentMibaEnabled'] is bool
       ? raw['residentMibaEnabled'] as bool
       : null;
@@ -620,6 +894,7 @@ StoredPreferences sanitizePreferences(Object? raw) {
     }
     if (savedVer < 2) seen.addAll(_v2NewChips);
     if (savedVer < 3) seen.addAll(_v3NewChips);
+    if (savedVer < 4) seen.addAll(_v4NewChips);
     visibleLayerChips =
         LayerChipKey.values.where(seen.contains).toList(growable: false);
     layerChipsVersion = currentChipsVersion;
@@ -670,9 +945,26 @@ StoredPreferences sanitizePreferences(Object? raw) {
     amoledBlack: amoledBlack,
     language: language,
     backExitBehavior: backExitBehavior,
+    keepScreenOnMode: keepScreenOnMode,
+    autoDimSeconds: autoDimSeconds,
+    preferredNavApp: preferredNavApp,
+    ttsSpeechRate: ttsSpeechRate,
+    ttsVoiceName: ttsVoiceName,
+    ttsAudioDucking: ttsAudioDucking,
+    ttsAudioChannel: ttsAudioChannel,
+    wifiOnlyHeavyDownloads: wifiOnlyHeavyDownloads,
+    cacheMaxMb: cacheMaxMb,
     stayHours: stayHours,
     remEnabled: remEnabled,
     remLeadMin: remLeadMin,
+    escalatedReminders: escalatedReminders,
+    secondaryLeadMin: secondaryLeadMin,
+    nightBeforeAlertEnabled: nightBeforeAlertEnabled,
+    nightBeforeAlertHour: nightBeforeAlertHour,
+    btCarDisconnectReminder: btCarDisconnectReminder,
+    btCarDeviceName: btCarDeviceName,
+    promptParkingNotePhoto: promptParkingNotePhoto,
+    autoOfferCalendarIcs: autoOfferCalendarIcs,
     alertProfile: alertProfile,
     alarmTone: alarmTone,
     vibrationPattern: vibrationPattern,
@@ -684,6 +976,15 @@ StoredPreferences sanitizePreferences(Object? raw) {
     nearbyRadiusMeters: nearbyRadiusMeters,
     nearbyAnchor: nearbyAnchor,
     vehicleProfile: vehicleProfile,
+    applyVehicleProfileToMap: applyVehicleProfileToMap,
+    preferFreeOverMetered: preferFreeOverMetered,
+    avoidNightCrimeZones: avoidNightCrimeZones,
+    weatherRainAlertEnabled: weatherRainAlertEnabled,
+    weatherRainMinMm: weatherRainMinMm,
+    weatherWindAlertEnabled: weatherWindAlertEnabled,
+    weatherWindMinKmh: weatherWindMinKmh,
+    blinkayBudgetAlertEnabled: blinkayBudgetAlertEnabled,
+    blinkayMaxBudgetArs: blinkayMaxBudgetArs,
     residentMibaEnabled: residentMibaEnabled,
     residentMibaLat: residentMibaLat,
     residentMibaLng: residentMibaLng,

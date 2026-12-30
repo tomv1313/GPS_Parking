@@ -1115,5 +1115,11 @@ export function isSelectedFeatureVisibleInLayers(
       return layers.arboladoRiesgo;
     case 'estadio_acarreo':
       return layers.estadiosAcarreo;
+    case 'ochava':
+      return layers.ochavas;
+    case 'driveway':
+      return layers.driveways;
+    case 'reserva_5m':
+      return layers.reservas5m;
   }
 }

@@ -419,6 +419,20 @@ class ParkingAlarmService {
     });
   }
 
+  Future<bool> setKeepScreenOn(bool enabled) async {
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'setKeepScreenOn',
+            enabled,
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<bool> openExternalUrl(String url) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return false;

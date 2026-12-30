@@ -35,7 +35,7 @@ const GeoBox cabaMaxBounds = GeoBox(
   north: -34.40,
 );
 
-/// All 22 `source-layer` names inside `caba_estacionamiento.pmtiles`.
+/// All 25 `source-layer` names inside `caba_estacionamiento.pmtiles`.
 const List<String> allPmtilesSourceLayers = [
   'zonas_tarifadas',
   'zonas_restringidas',
@@ -59,6 +59,9 @@ const List<String> allPmtilesSourceLayers = [
   'cargadores_ev',
   'arbolado_riesgo',
   'estadios_acarreo',
+  'ochavas',
+  'driveways',
+  'reservas_5m',
 ];
 
 /// Priority-ordered interactive style layers for tap detection (highest first).
@@ -72,7 +75,10 @@ const List<String> interactiveLayerIds = [
   'entornos-circle',
   'extras-urbanos-circle',
   'ferias-line',
+  'reservas-5m-circle',
   'mapillary-signs-circle',
+  'driveways-circle',
+  'ochavas-circle',
   'contenedores-circle',
   'garajes-circle',
   'cajones-circle',
@@ -424,6 +430,11 @@ Map<String, bool> buildLayerVisibilityMap(LayerVisibility ly) {
     'estadios-acarreo-line': ly.estadiosAcarreo,
     'estadios-acarreo-circle': ly.estadiosAcarreo,
     'estadios-acarreo-label': ly.estadiosAcarreo,
+    // 3 CABA curb micro-layers
+    'ochavas-circle': ly.ochavas,
+    'driveways-circle': ly.driveways,
+    'reservas-5m-circle': ly.reservas5m,
+    'reservas-5m-label': ly.reservas5m,
   };
 }
 
@@ -1433,7 +1444,7 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         },
       },
 
-    // 7. Mapillary v4 Signs
+    // 7. Mapillary v4 Signs (amber highlight ring when paired with complementary time plate)
     {
       'id': 'mapillary-signs-circle',
       'type': 'circle',
@@ -1449,21 +1460,35 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
           14.5,
           3.8,
           17,
-          6.5,
+          6.8,
         ],
         'circle-color': [
           'match',
           ['get', 'cat'],
           'no_stopping',
           '#dc2626',
+          'no_parking_time',
+          '#d97706',
           'ciclovia_remapped',
           '#06b6d4',
           'parking_info',
           '#3b82f6',
+          'disabled_parking',
+          '#0284c7',
           '#f97316',
         ],
-        'circle-stroke-width': 1.5,
-        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': [
+          'case',
+          ['==', ['get', 'tp'], 1],
+          2.2,
+          1.5,
+        ],
+        'circle-stroke-color': [
+          'case',
+          ['==', ['get', 'tp'], 1],
+          '#fde047',
+          '#ffffff',
+        ],
         'circle-opacity': [
           'interpolate',
           ['linear'],
@@ -1484,6 +1509,75 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         ],
       },
     },
+
+    // 7a-1. Ochavas / Esquinas (5 m Ley 2.148, zoom >= 15)
+    {
+      'id': 'ochavas-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'ochavas',
+      'minzoom': 15.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 4.2, 18, 9.5],
+        'circle-color': 'rgba(239, 68, 68, 0.28)',
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': '#ef4444',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.45, 15.8, 0.92],
+      },
+    },
+
+    // 7a-2. Posibles entradas de garaje / rebajes de cordón (orientativo, zoom >= 16)
+    {
+      'id': 'driveways-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'driveways',
+      'minzoom': 16.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 16, 4.0, 18.5, 7.2],
+        'circle-color': '#d97706',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 16, 0.45, 16.6, 0.95],
+      },
+    },
+
+    // 7a-3. Reservas ~5 m / Discapacidad (orientativo, CERO patentes/PII, zoom >= 15)
+    {
+      'id': 'reservas-5m-circle',
+      'type': 'circle',
+      'source': cabaParkingSourceId,
+      'source-layer': 'reservas_5m',
+      'minzoom': 15.0,
+      'paint': {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 5.0, 18, 9.0],
+        'circle-color': '#0284c7',
+        'circle-stroke-width': 2.0,
+        'circle-stroke-color': '#bae6fd',
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.55, 15.6, 0.96],
+      },
+    },
+    if (includeTextLabels)
+      {
+        'id': 'reservas-5m-label',
+        'type': 'symbol',
+        'source': cabaParkingSourceId,
+        'source-layer': 'reservas_5m',
+        'minzoom': 16.0,
+        'layout': {
+          'text-field': [
+            'match',
+            ['get', 'kind'],
+            'disabled_5m',
+            '♿',
+            'R',
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 9.5,
+          'text-allow-overlap': true,
+        },
+        'paint': {'text-color': '#ffffff'},
+      },
 
     // 7b. Cortes y Obras viales (OSM)
     {
@@ -2261,6 +2355,9 @@ bool isSelectedFeatureVisibleInLayers(
     SelectedCargadorEv() => layers.cargadoresEv,
     SelectedArboladoRiesgo() => layers.arboladoRiesgo,
     SelectedEstadioAcarreo() => layers.estadiosAcarreo,
+    SelectedOchava() => layers.ochavas,
+    SelectedDriveway() => layers.driveways,
+    SelectedReserva5m() => layers.reservas5m,
     SelectedPoint() => true,
   };
 }
@@ -2396,6 +2493,7 @@ GeoJsonData buildSelectedFeatureCollection(
     case SelectedPlayaPublica():
     case SelectedCamaraControl():
     case SelectedCargadorEv():
+    case SelectedReserva5m():
       feature = isPointGeom && geom != null
           ? {
               'type': 'Feature',
@@ -2406,6 +2504,8 @@ GeoJsonData buildSelectedFeatureCollection(
     case SelectedCajon():
     case SelectedMapillarySign():
     case SelectedContenedor():
+    case SelectedOchava():
+    case SelectedDriveway():
       feature = isPointGeom && geom != null
           ? {
               'type': 'Feature',
@@ -2737,6 +2837,24 @@ SelectedFeature? _resolveSingleHit({
         EstadioAcarreoProps.fromMap(props),
         geometry: geom,
       );
+    case 'ochavas-circle':
+      return SelectedOchava(
+        pointLngLat,
+        OchavaProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'driveways-circle':
+      return SelectedDriveway(
+        pointLngLat,
+        DrivewayProps.fromMap(props),
+        geometry: geom,
+      );
+    case 'reservas-5m-circle':
+      return SelectedReserva5m(
+        pointLngLat,
+        Reserva5mProps.fromMap(props),
+        geometry: geom,
+      );
     default:
       return null;
   }
@@ -2773,6 +2891,12 @@ String _selectedFeatureDedupKey(SelectedFeature feat) {
     SelectedArboladoRiesgo(:final props) => 'arb:${props.id}',
     SelectedEstadioAcarreo(:final props) =>
       'estadio:${props.kind}|${props.nombre}',
+    SelectedOchava(:final props) =>
+      'ochava:${props.calles}|${feat.lngLat.lng.toStringAsFixed(4)}|${feat.lngLat.lat.toStringAsFixed(4)}',
+    SelectedDriveway(:final props) =>
+      'driveway:${props.src}|${feat.lngLat.lng.toStringAsFixed(4)}|${feat.lngLat.lat.toStringAsFixed(4)}',
+    SelectedReserva5m(:final props) =>
+      'reserva5m:${props.kind}|${feat.lngLat.lng.toStringAsFixed(4)}|${feat.lngLat.lat.toStringAsFixed(4)}',
     SelectedPoint() =>
       'point:${feat.lngLat.lng.toStringAsFixed(5)}|${feat.lngLat.lat.toStringAsFixed(5)}',
   };

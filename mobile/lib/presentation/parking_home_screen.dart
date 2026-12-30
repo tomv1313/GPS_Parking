@@ -84,16 +84,33 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   int _customStartMs = DateTime.now().millisecondsSinceEpoch;
   int _stayHours = 3;
 
-  // Preferences state (all 15 cross-app settings)
+  // Preferences state (all cross-app & GPS_Parking user-configurable settings)
   ThemeModePref _themeMode = ThemeModePref.light;
   bool _amoledBlack = false;
   AppLanguagePreference _languagePref = AppLanguagePreference.system;
+  KeepScreenOnMode _keepScreenOnMode = KeepScreenOnMode.never;
+  int _autoDimSeconds = 0;
+  PreferredNavApp _preferredNavApp = PreferredNavApp.ask;
+  double _ttsSpeechRate = 1.0;
+  String? _ttsVoiceName;
+  bool _ttsAudioDucking = true;
+  TtsAudioChannel _ttsAudioChannel = TtsAudioChannel.navigation;
+  bool _wifiOnlyHeavyDownloads = false;
+  int _cacheMaxMb = 150;
   BackExitBehavior _backExitBehavior = BackExitBehavior.doubleTap;
   UiScale _uiScale = UiScale.normal;
   bool _highContrast = false;
 
   bool _remEnabled = true;
   int _remLeadMin = 30;
+  bool _escalatedReminders = false;
+  int _secondaryLeadMin = 10;
+  bool _nightBeforeAlertEnabled = false;
+  int _nightBeforeAlertHour = 21;
+  bool _btCarDisconnectReminder = false;
+  String? _btCarDeviceName;
+  bool _promptParkingNotePhoto = false;
+  bool _autoOfferCalendarIcs = false;
   AlertProfile _alertProfile = AlertProfile.medium;
   AlarmTone _alarmTone = AlarmTone.defaultTone;
   VibrationPattern _vibrationPattern = VibrationPattern.rapidPulses;
@@ -102,6 +119,15 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _confirmFinishSession = true;
 
   VehicleProfile _vehicleProfile = VehicleProfile.car;
+  bool _applyVehicleProfileToMap = true;
+  bool _preferFreeOverMetered = false;
+  bool _avoidNightCrimeZones = false;
+  bool _weatherRainAlertEnabled = true;
+  int _weatherRainMinMm = 3;
+  bool _weatherWindAlertEnabled = true;
+  int _weatherWindMinKmh = 45;
+  bool _blinkayBudgetAlertEnabled = false;
+  int _blinkayMaxBudgetArs = 3000;
   bool _residentMibaEnabled = false;
   double? _residentMibaLat;
   double? _residentMibaLng;
@@ -123,6 +149,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _hapticAlerts = true;
   bool _soundAlerts = true;
   bool _offlineMode = false;
+
+  // OLED Auto-Dim timer & dimmed state
+  Timer? _autoDimTimer;
+  bool _isAutoDimmed = false;
 
   // Back button double-tap timestamp
   int _lastBackPressMs = 0;
@@ -230,12 +260,29 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       themeMode: _themeMode,
       amoledBlack: _amoledBlack,
       language: _languagePref,
+      keepScreenOnMode: _keepScreenOnMode,
+      autoDimSeconds: _autoDimSeconds,
+      preferredNavApp: _preferredNavApp,
+      ttsSpeechRate: _ttsSpeechRate,
+      ttsVoiceName: _ttsVoiceName,
+      ttsAudioDucking: _ttsAudioDucking,
+      ttsAudioChannel: _ttsAudioChannel,
+      wifiOnlyHeavyDownloads: _wifiOnlyHeavyDownloads,
+      cacheMaxMb: _cacheMaxMb,
       backExitBehavior: _backExitBehavior,
       uiScale: _uiScale,
       highContrast: _highContrast,
       stayHours: _stayHours,
       remEnabled: _remEnabled,
       remLeadMin: _remLeadMin,
+      escalatedReminders: _escalatedReminders,
+      secondaryLeadMin: _secondaryLeadMin,
+      nightBeforeAlertEnabled: _nightBeforeAlertEnabled,
+      nightBeforeAlertHour: _nightBeforeAlertHour,
+      btCarDisconnectReminder: _btCarDisconnectReminder,
+      btCarDeviceName: _btCarDeviceName,
+      promptParkingNotePhoto: _promptParkingNotePhoto,
+      autoOfferCalendarIcs: _autoOfferCalendarIcs,
       alertProfile: _alertProfile,
       alarmTone: _alarmTone,
       vibrationPattern: _vibrationPattern,
@@ -243,6 +290,15 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       ttsAlerts: _ttsAlerts,
       confirmFinishSession: _confirmFinishSession,
       vehicleProfile: _vehicleProfile,
+      applyVehicleProfileToMap: _applyVehicleProfileToMap,
+      preferFreeOverMetered: _preferFreeOverMetered,
+      avoidNightCrimeZones: _avoidNightCrimeZones,
+      weatherRainAlertEnabled: _weatherRainAlertEnabled,
+      weatherRainMinMm: _weatherRainMinMm,
+      weatherWindAlertEnabled: _weatherWindAlertEnabled,
+      weatherWindMinKmh: _weatherWindMinKmh,
+      blinkayBudgetAlertEnabled: _blinkayBudgetAlertEnabled,
+      blinkayMaxBudgetArs: _blinkayMaxBudgetArs,
       residentMibaEnabled: _residentMibaEnabled,
       residentMibaLat: _residentMibaLat,
       residentMibaLng: _residentMibaLng,
@@ -264,6 +320,29 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     );
   }
 
+  void _syncKeepScreenOn() {
+    final shouldKeepOn = _keepScreenOnMode == KeepScreenOnMode.always ||
+        (_keepScreenOnMode == KeepScreenOnMode.activeSession &&
+            _activeSession != null) ||
+        _keepScreenOnMode == KeepScreenOnMode.charging;
+    unawaited(_alarmService?.setKeepScreenOn(shouldKeepOn));
+  }
+
+  void _armAutoDimTimer() {
+    _autoDimTimer?.cancel();
+    _autoDimTimer = null;
+    if (_autoDimSeconds <= 0) {
+      if (_isAutoDimmed && mounted) setState(() => _isAutoDimmed = false);
+      return;
+    }
+    if (_isAutoDimmed && mounted) setState(() => _isAutoDimmed = false);
+    _autoDimTimer = Timer(Duration(seconds: _autoDimSeconds), () {
+      if (mounted && _autoDimSeconds > 0) {
+        setState(() => _isAutoDimmed = true);
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -280,6 +359,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _alarmService?.setNativeAuthCodeHandler(null);
     _clockTickTimer?.cancel();
+    _autoDimTimer?.cancel();
     _locationSub?.cancel();
     if (_isFullscreen) {
       unawaited(
@@ -467,12 +547,30 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _themeMode = resolvedThemeMode;
         _amoledBlack = stored.amoledBlack ?? false;
         _languagePref = stored.language ?? AppLanguagePreference.system;
+        _keepScreenOnMode = stored.keepScreenOnMode ?? KeepScreenOnMode.never;
+        _autoDimSeconds = stored.autoDimSeconds ?? 0;
+        _preferredNavApp = stored.preferredNavApp ?? PreferredNavApp.ask;
+        _ttsSpeechRate = stored.ttsSpeechRate ?? 1.0;
+        _ttsVoiceName = stored.ttsVoiceName;
+        _ttsAudioDucking = stored.ttsAudioDucking ?? true;
+        _ttsAudioChannel =
+            stored.ttsAudioChannel ?? TtsAudioChannel.navigation;
+        _wifiOnlyHeavyDownloads = stored.wifiOnlyHeavyDownloads ?? false;
+        _cacheMaxMb = stored.cacheMaxMb ?? 150;
         _backExitBehavior = stored.backExitBehavior ?? BackExitBehavior.doubleTap;
         _uiScale = stored.uiScale ?? UiScale.normal;
         _highContrast = stored.highContrast ?? false;
         _stayHours = stored.stayHours ?? 3;
         _remEnabled = stored.remEnabled ?? true;
         _remLeadMin = stored.remLeadMin ?? 30;
+        _escalatedReminders = stored.escalatedReminders ?? false;
+        _secondaryLeadMin = stored.secondaryLeadMin ?? 10;
+        _nightBeforeAlertEnabled = stored.nightBeforeAlertEnabled ?? false;
+        _nightBeforeAlertHour = stored.nightBeforeAlertHour ?? 21;
+        _btCarDisconnectReminder = stored.btCarDisconnectReminder ?? false;
+        _btCarDeviceName = stored.btCarDeviceName;
+        _promptParkingNotePhoto = stored.promptParkingNotePhoto ?? false;
+        _autoOfferCalendarIcs = stored.autoOfferCalendarIcs ?? false;
         _alertProfile = stored.alertProfile ?? AlertProfile.medium;
         _alarmTone = stored.alarmTone ?? AlarmTone.defaultTone;
         _vibrationPattern = stored.vibrationPattern ?? VibrationPattern.rapidPulses;
@@ -480,6 +578,15 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _ttsAlerts = stored.ttsAlerts ?? false;
         _confirmFinishSession = stored.confirmFinishSession ?? true;
         _vehicleProfile = stored.vehicleProfile ?? VehicleProfile.car;
+        _applyVehicleProfileToMap = stored.applyVehicleProfileToMap ?? true;
+        _preferFreeOverMetered = stored.preferFreeOverMetered ?? false;
+        _avoidNightCrimeZones = stored.avoidNightCrimeZones ?? false;
+        _weatherRainAlertEnabled = stored.weatherRainAlertEnabled ?? true;
+        _weatherRainMinMm = stored.weatherRainMinMm ?? 3;
+        _weatherWindAlertEnabled = stored.weatherWindAlertEnabled ?? true;
+        _weatherWindMinKmh = stored.weatherWindMinKmh ?? 45;
+        _blinkayBudgetAlertEnabled = stored.blinkayBudgetAlertEnabled ?? false;
+        _blinkayMaxBudgetArs = stored.blinkayMaxBudgetArs ?? 3000;
         _residentMibaEnabled = stored.residentMibaEnabled ?? false;
         _residentMibaLat = stored.residentMibaLat;
         _residentMibaLng = stored.residentMibaLng;
@@ -499,8 +606,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _hapticAlerts = stored.hapticAlerts ?? true;
         _soundAlerts = stored.soundAlerts ?? true;
         _offlineMode = stored.offlineMode ?? false;
-        if (_vehicleProfile == VehicleProfile.moto ||
-            _vehicleProfile == VehicleProfile.utility) {
+        if (_applyVehicleProfileToMap &&
+            (_vehicleProfile == VehicleProfile.moto ||
+                _vehicleProfile == VehicleProfile.utility)) {
           _layers = _layers.copyWith(cajones: true);
         }
         _activeSession = savedSession;
@@ -511,6 +619,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _liveNowMs = now;
         _customStartMs = now;
       });
+      _syncKeepScreenOn();
+      _armAutoDimTimer();
 
       if (savedSession != null) {
         unawaited(_syncDismissedSessionFromNotification());
@@ -681,6 +791,26 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
   }
 
+  String get _cacheSizeLabel {
+    final approxKb =
+        (_reports.length * 1.2 + _votesByReport.length * 0.25 + _searchHistory.length * 0.3)
+            .clamp(0.0, 99999.0);
+    if (approxKb < 10) {
+      return '${approxKb.toStringAsFixed(1)} KB (+6.5 MB PMTiles)';
+    }
+    return '${approxKb.round()} KB (+6.5 MB PMTiles)';
+  }
+
+  Future<void> _handleClearTempCache() async {
+    await _prefsRepo?.clearSearchHistory();
+    if (mounted) {
+      setState(() {
+        _searchHistory = const [];
+        _votesByReport.clear();
+      });
+    }
+  }
+
   void _handleSelectBarrio(BarrioIndexItem barrio) {
     final anchor = ParkingSearchAnchor(
       lng: barrio.center.lng,
@@ -748,6 +878,27 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.themeMode != null) _themeMode = patch.themeMode!;
       if (patch.amoledBlack != null) _amoledBlack = patch.amoledBlack!;
       if (patch.language != null) _languagePref = patch.language!;
+      if (patch.keepScreenOnMode != null) {
+        _keepScreenOnMode = patch.keepScreenOnMode!;
+      }
+      if (patch.autoDimSeconds != null) {
+        _autoDimSeconds = patch.autoDimSeconds!;
+      }
+      if (patch.preferredNavApp != null) {
+        _preferredNavApp = patch.preferredNavApp!;
+      }
+      if (patch.ttsSpeechRate != null) _ttsSpeechRate = patch.ttsSpeechRate!;
+      if (patch.ttsVoiceName != null) _ttsVoiceName = patch.ttsVoiceName;
+      if (patch.ttsAudioDucking != null) {
+        _ttsAudioDucking = patch.ttsAudioDucking!;
+      }
+      if (patch.ttsAudioChannel != null) {
+        _ttsAudioChannel = patch.ttsAudioChannel!;
+      }
+      if (patch.wifiOnlyHeavyDownloads != null) {
+        _wifiOnlyHeavyDownloads = patch.wifiOnlyHeavyDownloads!;
+      }
+      if (patch.cacheMaxMb != null) _cacheMaxMb = patch.cacheMaxMb!;
       if (patch.backExitBehavior != null) {
         _backExitBehavior = patch.backExitBehavior!;
       }
@@ -756,6 +907,30 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.stayHours != null) _stayHours = patch.stayHours!;
       if (patch.remEnabled != null) _remEnabled = patch.remEnabled!;
       if (patch.remLeadMin != null) _remLeadMin = patch.remLeadMin!;
+      if (patch.escalatedReminders != null) {
+        _escalatedReminders = patch.escalatedReminders!;
+      }
+      if (patch.secondaryLeadMin != null) {
+        _secondaryLeadMin = patch.secondaryLeadMin!;
+      }
+      if (patch.nightBeforeAlertEnabled != null) {
+        _nightBeforeAlertEnabled = patch.nightBeforeAlertEnabled!;
+      }
+      if (patch.nightBeforeAlertHour != null) {
+        _nightBeforeAlertHour = patch.nightBeforeAlertHour!;
+      }
+      if (patch.btCarDisconnectReminder != null) {
+        _btCarDisconnectReminder = patch.btCarDisconnectReminder!;
+      }
+      if (patch.btCarDeviceName != null) {
+        _btCarDeviceName = patch.btCarDeviceName;
+      }
+      if (patch.promptParkingNotePhoto != null) {
+        _promptParkingNotePhoto = patch.promptParkingNotePhoto!;
+      }
+      if (patch.autoOfferCalendarIcs != null) {
+        _autoOfferCalendarIcs = patch.autoOfferCalendarIcs!;
+      }
       if (patch.alertProfile != null) _alertProfile = patch.alertProfile!;
       if (patch.alarmTone != null) _alarmTone = patch.alarmTone!;
       if (patch.vibrationPattern != null) {
@@ -766,12 +941,40 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.confirmFinishSession != null) {
         _confirmFinishSession = patch.confirmFinishSession!;
       }
+      if (patch.applyVehicleProfileToMap != null) {
+        _applyVehicleProfileToMap = patch.applyVehicleProfileToMap!;
+      }
       if (patch.vehicleProfile != null) {
         _vehicleProfile = patch.vehicleProfile!;
-        if (_vehicleProfile == VehicleProfile.moto ||
-            _vehicleProfile == VehicleProfile.utility) {
+        if (_applyVehicleProfileToMap &&
+            (_vehicleProfile == VehicleProfile.moto ||
+                _vehicleProfile == VehicleProfile.utility)) {
           _layers = _layers.copyWith(cajones: true);
         }
+      }
+      if (patch.preferFreeOverMetered != null) {
+        _preferFreeOverMetered = patch.preferFreeOverMetered!;
+      }
+      if (patch.avoidNightCrimeZones != null) {
+        _avoidNightCrimeZones = patch.avoidNightCrimeZones!;
+      }
+      if (patch.weatherRainAlertEnabled != null) {
+        _weatherRainAlertEnabled = patch.weatherRainAlertEnabled!;
+      }
+      if (patch.weatherRainMinMm != null) {
+        _weatherRainMinMm = patch.weatherRainMinMm!;
+      }
+      if (patch.weatherWindAlertEnabled != null) {
+        _weatherWindAlertEnabled = patch.weatherWindAlertEnabled!;
+      }
+      if (patch.weatherWindMinKmh != null) {
+        _weatherWindMinKmh = patch.weatherWindMinKmh!;
+      }
+      if (patch.blinkayBudgetAlertEnabled != null) {
+        _blinkayBudgetAlertEnabled = patch.blinkayBudgetAlertEnabled!;
+      }
+      if (patch.blinkayMaxBudgetArs != null) {
+        _blinkayMaxBudgetArs = patch.blinkayMaxBudgetArs!;
       }
       if (patch.residentMibaEnabled != null) {
         _residentMibaEnabled = patch.residentMibaEnabled!;
@@ -812,6 +1015,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.soundAlerts != null) _soundAlerts = patch.soundAlerts!;
       if (patch.offlineMode != null) _offlineMode = patch.offlineMode!;
     });
+    _syncKeepScreenOn();
+    _armAutoDimTimer();
     unawaited(_prefsRepo?.savePatch(patch));
   }
 
@@ -876,12 +1081,29 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _themeMode = ThemeModePref.light;
       _amoledBlack = false;
       _languagePref = AppLanguagePreference.system;
+      _keepScreenOnMode = KeepScreenOnMode.never;
+      _autoDimSeconds = 0;
+      _preferredNavApp = PreferredNavApp.ask;
+      _ttsSpeechRate = 1.0;
+      _ttsVoiceName = null;
+      _ttsAudioDucking = true;
+      _ttsAudioChannel = TtsAudioChannel.navigation;
+      _wifiOnlyHeavyDownloads = false;
+      _cacheMaxMb = 150;
       _backExitBehavior = BackExitBehavior.doubleTap;
       _uiScale = UiScale.normal;
       _highContrast = false;
       _stayHours = 3;
       _remEnabled = true;
       _remLeadMin = 30;
+      _escalatedReminders = false;
+      _secondaryLeadMin = 10;
+      _nightBeforeAlertEnabled = false;
+      _nightBeforeAlertHour = 21;
+      _btCarDisconnectReminder = false;
+      _btCarDeviceName = null;
+      _promptParkingNotePhoto = false;
+      _autoOfferCalendarIcs = false;
       _alertProfile = AlertProfile.medium;
       _alarmTone = AlarmTone.defaultTone;
       _vibrationPattern = VibrationPattern.rapidPulses;
@@ -889,6 +1111,15 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _ttsAlerts = false;
       _confirmFinishSession = true;
       _vehicleProfile = VehicleProfile.car;
+      _applyVehicleProfileToMap = true;
+      _preferFreeOverMetered = false;
+      _avoidNightCrimeZones = false;
+      _weatherRainAlertEnabled = true;
+      _weatherRainMinMm = 3;
+      _weatherWindAlertEnabled = true;
+      _weatherWindMinKmh = 45;
+      _blinkayBudgetAlertEnabled = false;
+      _blinkayMaxBudgetArs = 3000;
       _residentMibaEnabled = false;
       _residentMibaLat = null;
       _residentMibaLng = null;
@@ -908,6 +1139,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _soundAlerts = true;
       _offlineMode = false;
     });
+    _syncKeepScreenOn();
+    _armAutoDimTimer();
   }
 
   void _handleToggleLayer(LayerChipKey chip) {
@@ -1781,6 +2014,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _remEnabled = session.reminderEnabled;
       _remLeadMin = session.reminderLeadMin;
     });
+    _syncKeepScreenOn();
     unawaited(
       _prefsRepo?.savePatch(
         StoredPreferences(
@@ -1888,6 +2122,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
     if (!mounted) return;
     setState(() => _activeSession = null);
+    _syncKeepScreenOn();
     _showSnack(tr.s('sessionFinishedToast'));
   }
 
@@ -1962,6 +2197,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           },
           searchHistoryCount: _searchHistory.length,
           onClearSearchHistory: _handleClearSearchHistory,
+          cacheSizeLabel: _cacheSizeLabel,
+          onClearTempCache: _handleClearTempCache,
           onOpenExternalUrl: _handleOpenExternalUrl,
           lang: lang,
           onApplyPatch: _handleApplyPreferencesPatch,
@@ -2178,8 +2415,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         }
       },
       child: Scaffold(
-        body: Stack(
-          children: [
+        body: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _armAutoDimTimer(),
+          child: Stack(
+            children: [
             if (_pmtilesUrl == null)
               Center(
                 child: Column(
@@ -2622,14 +2862,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         },
                         onNavigateWalking: () {
                           final s = _activeSession!;
-                          _handleOpenExternalUrl(
-                            buildGoogleMapsDirectionsUrl(
-                              s.lat,
-                              s.lng,
-                              travelMode: 'walking',
-                            ),
-                            'Google Maps',
+                          final nav = buildPreferredNavLink(
+                            s.lat,
+                            s.lng,
+                            preferredNavAppKey: _preferredNavApp.value,
+                            travelMode: 'walking',
                           );
+                          _handleOpenExternalUrl(nav.url, nav.label);
                         },
                         onOpenBlinkay: _activeSession!.blinkayAddress.isNotEmpty
                             ? () => _handleOpenBlinkay(
@@ -2650,6 +2889,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         lang: lang,
                         coordinateFormat: _coordinateFormat,
                         vehicleProfile: _vehicleProfile,
+                        applyVehicleProfileToMap: _applyVehicleProfileToMap,
+                        preferFreeOverMetered: _preferFreeOverMetered,
+                        avoidNightCrimeZones: _avoidNightCrimeZones,
+                        blinkayBudgetAlertEnabled: _blinkayBudgetAlertEnabled,
+                        blinkayMaxBudgetArs: _blinkayMaxBudgetArs,
+                        preferredNavApp: _preferredNavApp,
                         residentMibaDistanceMeters: mibaDistance,
                         onSelectIndex: (idx) {
                           setState(() => _selectedFeatureIndex = idx);
@@ -2713,7 +2958,14 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                 ),
               ),
             ),
+            if (_isAutoDimmed)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(color: Color(0x88000000)),
+                ),
+              ),
           ],
+        ),
         ),
       ),
     );

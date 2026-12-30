@@ -370,6 +370,27 @@ class _LayerChipSwatch extends StatelessWidget {
             ),
           ],
         );
+
+      case LayerChipKey.ochavas:
+        return const _MiniBadgeDot(
+          color: Color(0xFFEF4444),
+          borderColor: Color(0xFFFDE047),
+          letter: '5',
+        );
+
+      case LayerChipKey.driveways:
+        return const _MiniBadgeDot(
+          color: Color(0xFFD97706),
+          borderColor: Colors.white,
+          letter: 'G',
+        );
+
+      case LayerChipKey.reservas5m:
+        return const _MiniBadgeDot(
+          color: Color(0xFF0284C7),
+          borderColor: Color(0xFFBAE6FD),
+          letter: 'R',
+        );
     }
   }
 

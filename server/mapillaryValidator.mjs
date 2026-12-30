@@ -43,6 +43,18 @@ export const PARKING_CATEGORY_RULES = Object.freeze({
     corroboratePrefixes: ['regulatory--no-stopping', 'regulatory--no-parking-or-no-stopping', 'regulatory--no-parking'],
     conflictPrefixes: [],
   },
+  yellow_curb: {
+    label: 'Cordón amarillo pintado',
+    objectValues: [...NO_PARKING_PATTERNS, 'complementary--tow-away-zone*'],
+    corroboratePrefixes: ['regulatory--no-parking', 'regulatory--no-stopping', 'complementary--tow-away-zone'],
+    conflictPrefixes: [],
+  },
+  reserved_5m: {
+    label: 'Reserva 5 m / Discapacidad (sin patente)',
+    objectValues: ['regulatory--reserved-parking*', 'information--disabled-persons*', ...NO_PARKING_PATTERNS],
+    corroboratePrefixes: ['regulatory--reserved-parking', 'information--disabled-persons', 'regulatory--no-parking'],
+    conflictPrefixes: [],
+  },
   bus_bay: {
     label: 'Parada de colectivo / cajón pintado',
     objectValues: ['information--bus-stop*', 'regulatory--buses-only*', ...NO_PARKING_PATTERNS],

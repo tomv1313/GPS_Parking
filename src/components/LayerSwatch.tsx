@@ -195,5 +195,29 @@ export function LayerSwatch({
           <i className="chip-swatch dot" style={{ background: '#ea580c', border: '1.2px solid #fef08a' }} />
         </span>
       );
+    case 'ochavas':
+      return (
+        <i
+          className="chip-swatch dot"
+          style={{ background: '#f59e0b', border: '1.5px solid #fef08a' }}
+          aria-hidden="true"
+        />
+      );
+    case 'driveways':
+      return (
+        <i
+          className="chip-swatch dot"
+          style={{ background: '#64748b', border: '1.5px solid #fde68a' }}
+          aria-hidden="true"
+        />
+      );
+    case 'reservas5m':
+      return (
+        <i
+          className="chip-swatch dot"
+          style={{ background: '#0284c7', border: '1.5px solid #ffffff' }}
+          aria-hidden="true"
+        />
+      );
   }
 }

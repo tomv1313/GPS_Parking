@@ -164,11 +164,13 @@ service cloud.firestore {
         && data.lado is string && data.lado in ['I', 'D', '']
         && data.barrio is string && data.barrio.size() <= 60
         && data.category is string && data.category in [
-          'no_parking', 'no_stopping', 'bus_bay', 'ciclovia',
-          'metered_change', 'garage_closed', 'allowed_change', 'other'
+          'no_parking', 'no_stopping', 'yellow_curb', 'reserved_5m',
+          'bus_bay', 'ciclovia', 'metered_change', 'garage_closed',
+          'allowed_change', 'other'
         ]
         && data.schedule is string && data.schedule in [
-          '24h', 'weekdays_7_21', 'metered', 'other'
+          '24h', 'weekdays_7_21', 'weekdays_8_20', 'weekdays_7_19',
+          'metered', 'other'
         ]
         && data.note is string && data.note.size() <= 280
         && data.createdAt is timestamp;

@@ -119,6 +119,17 @@ class ParkingNativeBridge(
             "openExternalUrl" -> handleOpenExternalUrl(call, result)
             "dialPhoneNumber" -> handleDialPhoneNumber(call, result)
             "openBlinkay" -> handleOpenBlinkay(call, result)
+            "setKeepScreenOn" -> {
+                val enabled = call.arguments as? Boolean ?: false
+                activity.runOnUiThread {
+                    if (enabled) {
+                        activity.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        activity.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }

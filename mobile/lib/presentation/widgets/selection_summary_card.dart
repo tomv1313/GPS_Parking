@@ -49,6 +49,12 @@ class SelectionSummaryCard extends StatefulWidget {
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
     this.vehicleProfile = VehicleProfile.car,
+    this.applyVehicleProfileToMap = true,
+    this.preferFreeOverMetered = false,
+    this.avoidNightCrimeZones = false,
+    this.blinkayBudgetAlertEnabled = false,
+    this.blinkayMaxBudgetArs = 3000,
+    this.preferredNavApp = PreferredNavApp.ask,
     this.residentMibaDistanceMeters,
   });
 
@@ -87,6 +93,12 @@ class SelectionSummaryCard extends StatefulWidget {
   final AppLang lang;
   final CoordinateFormat coordinateFormat;
   final VehicleProfile vehicleProfile;
+  final bool applyVehicleProfileToMap;
+  final bool preferFreeOverMetered;
+  final bool avoidNightCrimeZones;
+  final bool blinkayBudgetAlertEnabled;
+  final int blinkayMaxBudgetArs;
+  final PreferredNavApp preferredNavApp;
   final double? residentMibaDistanceMeters;
 
   @override
@@ -111,6 +123,11 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         : math.min(290.0, screenHeight * 0.40);
 
     final hasMultiple = widget.overlappingFeatures.length > 1;
+    final showMlyAttr = widget.feature is SelectedMapillarySign ||
+        (widget.feature is SelectedDriveway &&
+            (widget.feature as SelectedDriveway).props.src == 'mly') ||
+        (widget.feature is SelectedReserva5m &&
+            (widget.feature as SelectedReserva5m).props.src == 'mly');
 
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -195,8 +212,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         lat: widget.feature.lngLat.lat,
                         lng: widget.feature.lngLat.lng,
                         address: _inspectAddressFor(widget.feature),
-                        showMapillaryAttribution:
-                            widget.feature is SelectedMapillarySign,
+                        showMapillaryAttribution: showMlyAttr,
+                        preferredNavApp: widget.preferredNavApp,
                         onOpenExternalUrl: widget.onOpenExternalUrl!,
                         lang: widget.lang,
                         coordinateFormat: widget.coordinateFormat,
@@ -248,6 +265,14 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             : '';
         final blinkayCost = isMetered ? calcBlinkayCost(ev.paidMins) : null;
         final mibaDist = widget.residentMibaDistanceMeters;
+        final isMibaFree = mibaDist != null && mibaDist <= 300;
+        final estCostArs = blinkayCost == null
+            ? 0
+            : (props.rule == RuleCode.meteredProgressive
+                ? blinkayCost.progresiva
+                : blinkayCost.simple);
+        final isNight = toArtParts(widget.nowMs).hour >= 20 ||
+            toArtParts(widget.nowMs).hour < 6;
 
         final alertsToShow = _expanded
             ? contextAlerts
@@ -329,7 +354,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                 ),
               ),
             ],
-            if (widget.vehicleProfile == VehicleProfile.moto) ...[
+            if (widget.applyVehicleProfileToMap &&
+                widget.vehicleProfile == VehicleProfile.moto) ...[
               const SizedBox(height: 6),
               Text(
                 tr.s('vehicleMotoTip'),
@@ -338,12 +364,59 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ] else if (widget.vehicleProfile == VehicleProfile.utility) ...[
+            ] else if (widget.applyVehicleProfileToMap &&
+                widget.vehicleProfile == VehicleProfile.utility) ...[
               const SizedBox(height: 6),
               Text(
                 tr.s('vehicleUtilityTip'),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: const Color(0xFF0284C7),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (isMetered &&
+                widget.preferFreeOverMetered &&
+                ev.paidMins > 0 &&
+                !isMibaFree) ...[
+              const SizedBox(height: 6),
+              Text(
+                '💡 ${tr.s('preferFreeSub')}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: const Color(0xFF0284C7),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (isMetered &&
+                widget.blinkayBudgetAlertEnabled &&
+                !isMibaFree &&
+                estCostArs > widget.blinkayMaxBudgetArs) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Text(
+                  '⚠ ${tr.s('blinkayBudgetExceededWarn', {'max': widget.blinkayMaxBudgetArs})}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFFD97706),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+            if (widget.avoidNightCrimeZones && isNight) ...[
+              const SizedBox(height: 6),
+              Text(
+                '🌙 ${tr.s('avoidNightCrimeTitle')}: ${tr.s('avoidNightCrimeSub')}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: const Color(0xFFE11D48),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -695,13 +768,31 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           formatCabaAddress(props.calle, props.altura),
           formatCabaBarrio(props.barrio),
         ]);
+        final hasTimePlate =
+            props.hasTimePlate || props.cat == MapillarySignCategory.noParkingTime;
+        final hasTowPlate = props.hasTowPlate;
+        final schedHint = switch (props.sh) {
+          'ave_7_21' => tr.s('mlySchedHintAve'),
+          'med_8_20' => tr.s('mlySchedHintMed'),
+          'prohib_24h' => tr.s('mlySchedHint24h'),
+          _ => hasTimePlate ? tr.s('mlySchedHintCheck') : '',
+        };
+        final detailParts = <String>[
+          if (hasTimePlate) '⏱ ${tr.s('mlyTimePlateBadge')}',
+          if (hasTowPlate) '🚨 ${tr.s('mlyTowPlateBadge')}',
+          if (schedHint.isNotEmpty) schedHint,
+          'Mapillary (CC BY-SA 4.0)${props.yr > 0 ? ' · ${props.yr}' : ''}',
+        ];
         return _SimpleCardBody(
-          title: 'Cartel en calle · ${_mapillaryCatLabel(props.cat)}',
+          title: hasTimePlate
+              ? tr.s('mlyTimePlateTitle')
+              : 'Cartel en calle · ${_mapillaryCatLabel(props.cat)}',
           subtitle: mlyAddr,
           copyAddressText: mlyAddr,
-          detail:
-              'Relevamiento automático${props.yr > 0 ? ' (${props.yr})' : ''} · Fuente: Mapillary (CC BY-SA 4.0). Verificá la señal física al estacionar.',
-          accent: const Color(0xFFF97316),
+          detail: detailParts.join(' · '),
+          accent: hasTimePlate
+              ? const Color(0xFFD97706)
+              : const Color(0xFFF97316),
           expanded: _expanded,
           onToggleExpand: _toggleExpanded,
           onClose: widget.onClose,
@@ -782,12 +873,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         final isVotesLoading = votes?.loading == true;
         final confirmLbl = isVotesLoading ? '…' : '${votes?.confirm ?? 0}';
         final goneLbl = isVotesLoading ? '…' : '${votes?.gone ?? 0}';
-        final schedLabel = switch (report.schedule) {
-          SignReportSchedule.always24h => '24 horas',
-          SignReportSchedule.weekdays7to21 => 'Hábiles 7–21 h',
-          SignReportSchedule.metered => 'Medido (8–20 / Sáb 8–13)',
-          SignReportSchedule.other => 'Otro horario',
-        };
+        final schedLabel = localizeReportSchedule(report.schedule, widget.lang);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1252,6 +1338,57 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
           ],
         );
 
+      case SelectedOchava(:final props):
+        final cleanCorner = formatCabaAddress(props.calles);
+        return _SimpleCardBody(
+          title: tr.s('ochavaTitle'),
+          subtitle: cleanCorner.isNotEmpty ? cleanCorner : 'CABA',
+          copyAddressText: cleanCorner.isNotEmpty ? cleanCorner : 'CABA',
+          detail: '${tr.s('ochavaBadge')} · ${tr.s('ochavaDesc')}',
+          accent: const Color(0xFFEF4444),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+        );
+
+      case SelectedDriveway(:final props):
+        final isMly = props.src == 'mly' || props.src == 'mapillary';
+        final sub = isMly
+            ? tr.s('drivewaySourceMly', {'year': props.yr > 0 ? '${props.yr}' : '—'})
+            : tr.s('drivewaySourceOsm');
+        return _SimpleCardBody(
+          title: tr.s('drivewayTitle'),
+          subtitle: sub,
+          copyAddressText: props.nom.isNotEmpty ? props.nom : sub,
+          detail: '${tr.s('drivewayBadge')} · ${tr.s('drivewayDesc')}',
+          accent: const Color(0xFFD97706),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+        );
+
+      case SelectedReserva5m(:final props):
+        final isDisabled = props.kind == 'disabled_5m' || props.kind == 'disabled';
+        final isMly = props.src == 'mly' || props.src == 'mapillary';
+        final sub = isMly
+            ? 'Mapillary (CC BY-SA 4.0)${props.yr > 0 ? ' · ${props.yr}' : ''}'
+            : 'OpenStreetMap (ODbL)';
+        return _SimpleCardBody(
+          title: isDisabled
+              ? tr.s('reserva5mDisabledTitle')
+              : tr.s('reserva5mTitle'),
+          subtitle: sub,
+          copyAddressText: sub,
+          detail: '${tr.s('reserva5mBadge')} · ${tr.s('reserva5mDesc')}',
+          accent: const Color(0xFF0284C7),
+          expanded: _expanded,
+          onToggleExpand: _toggleExpanded,
+          onClose: widget.onClose,
+          lngLat: feature.lngLat,
+        );
+
       case SelectedPoint(:final label):
         final cleanLabel = label.trim();
         return Column(
@@ -1612,6 +1749,9 @@ String _inspectAddressFor(SelectedFeature feat) {
       formatCabaAddress(props.dir),
       formatCabaBarrio(props.barrio),
     ]),
+    SelectedOchava(:final props) => formatCabaAddress(props.calles),
+    SelectedDriveway(:final props) => props.nom.trim(),
+    SelectedReserva5m() => '',
     SelectedPoint(:final label) => label.trim(),
   };
 }
@@ -1655,6 +1795,10 @@ String _shortLayerTag(SelectedFeature feat, AppLang lang) {
       localizeLayerChipLabel(LayerChipKey.arboladoRiesgo, lang),
     SelectedEstadioAcarreo() =>
       localizeLayerChipLabel(LayerChipKey.estadiosAcarreo, lang),
+    SelectedOchava() => localizeLayerChipLabel(LayerChipKey.ochavas, lang),
+    SelectedDriveway() => localizeLayerChipLabel(LayerChipKey.driveways, lang),
+    SelectedReserva5m() =>
+      localizeLayerChipLabel(LayerChipKey.reservas5m, lang),
     SelectedPoint() => tr.s('pointShortTag'),
   };
 }
@@ -1712,6 +1856,8 @@ String _extraUrbanoKindLabel(ExtraUrbanoKind kind) {
 String _mapillaryCatLabel(MapillarySignCategory cat) {
   return switch (cat) {
     MapillarySignCategory.noParking => 'Prohibido estacionar',
+    MapillarySignCategory.noParkingTime =>
+      'Prohibido estacionar con placa horaria',
     MapillarySignCategory.noStopping => 'Prohibido estacionar y detenerse',
     MapillarySignCategory.cicloviaRemapped => 'Ciclovía',
     MapillarySignCategory.parkingInfo => 'Estacionamiento',

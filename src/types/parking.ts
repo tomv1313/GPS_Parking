@@ -36,6 +36,9 @@ export interface LayerVisibility {
   cargadoresEv: boolean;
   arboladoRiesgo: boolean;
   estadiosAcarreo: boolean;
+  ochavas: boolean;
+  driveways: boolean;
+  reservas5m: boolean;
 }
 
 export type LayerChipKey = keyof LayerVisibility;
@@ -62,6 +65,9 @@ export const ALL_LAYER_CHIP_KEYS: LayerChipKey[] = [
   'cargadoresEv',
   'arboladoRiesgo',
   'estadiosAcarreo',
+  'ochavas',
+  'driveways',
+  'reservas5m',
 ];
 
 export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
@@ -86,6 +92,9 @@ export const LAYER_CHIP_LABELS: Record<LayerChipKey, string> = {
   cargadoresEv: 'Cargadores EV',
   arboladoRiesgo: 'Arbolado',
   estadiosAcarreo: 'Estadios/Grúa',
+  ochavas: 'Ochavas 5m',
+  driveways: 'Portones/Garajes',
+  reservas5m: 'Reservas 5m',
 };
 
 export type BusStopVerif = 'mly_osm' | 'mly' | 'osm' | 'osm_mly' | 'osm_only' | 'gcba_2019';
@@ -155,7 +164,13 @@ export interface CajonProps {
 
 export interface MapillarySignProps {
   id: string;
-  cat: 'no_parking' | 'no_stopping' | 'ciclovia_remapped' | 'parking_info' | 'disabled_parking';
+  cat:
+    | 'no_parking'
+    | 'no_parking_time'
+    | 'no_stopping'
+    | 'ciclovia_remapped'
+    | 'parking_info'
+    | 'disabled_parking';
   ov: string;
   yr: number;
   yr0: number;
@@ -170,11 +185,35 @@ export interface MapillarySignProps {
   near_cic: number;
   ave_crn: number;
   status: string;
+  tp?: number; // 1 = paired with complementary time-restriction plate
+  tw?: number; // 1 = paired with tow-away zone plate
+  sh?: string; // official curb schedule hint ('ave_7_21' | 'med_8_20' | 'prohib_24h' | 'check_sign')
+}
+
+export interface OchavaProps {
+  calles: string;
+  rad: number;
+}
+
+export interface DrivewayProps {
+  src: 'mly' | 'osm' | string;
+  yr: number;
+  acc: string;
+  nom: string;
+}
+
+export interface Reserva5mProps {
+  kind: 'disabled_5m' | 'reserved_5m' | string;
+  src: 'mly' | 'osm' | string;
+  yr: number;
+  rad: number;
 }
 
 export type SignReportCategory =
   | 'no_parking'
   | 'no_stopping'
+  | 'yellow_curb'
+  | 'reserved_5m'
   | 'bus_bay'
   | 'ciclovia'
   | 'metered_change'
@@ -185,6 +224,8 @@ export type SignReportCategory =
 export const CATEGORY_LABELS: Record<SignReportCategory, string> = {
   no_parking: 'Cartel Prohibido Estacionar',
   no_stopping: 'Prohibido Estacionar y Detenerse',
+  yellow_curb: 'Cordón amarillo pintado',
+  reserved_5m: 'Reserva 5 m / Discapacidad (sin patente)',
   bus_bay: 'Parada de colectivo / cajón pintado',
   ciclovia: 'Ciclovía / bicisenda nueva',
   metered_change: 'Cambio en Estacionamiento Medido',
@@ -193,7 +234,13 @@ export const CATEGORY_LABELS: Record<SignReportCategory, string> = {
   other: 'Otra novedad en la cuadra',
 };
 
-export type SignReportSchedule = '24h' | 'weekdays_7_21' | 'metered' | 'other';
+export type SignReportSchedule =
+  | '24h'
+  | 'weekdays_7_21'
+  | 'weekdays_8_20'
+  | 'weekdays_7_19'
+  | 'metered'
+  | 'other';
 
 export interface SignReport {
   id: string;
@@ -422,4 +469,7 @@ export type SelectedFeature =
   | { type: 'cargador_ev'; props: CargadorEvProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | { type: 'arbolado_riesgo'; props: ArboladoRiesgoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | { type: 'estadio_acarreo'; props: EstadioAcarreoProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'ochava'; props: OchavaProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'driveway'; props: DrivewayProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
+  | { type: 'reserva_5m'; props: Reserva5mProps; lngLat: [number, number]; geometry?: SimpleGeoJsonGeometry | null }
   | null;

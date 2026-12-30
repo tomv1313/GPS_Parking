@@ -3,12 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/parking_strings.dart';
 import '../../core/street_links.dart';
+import '../../data/preferences_repository.dart';
 
 /// Quick street-level & aerial inspection bar mirroring Web `StreetInspectBar.tsx`:
 /// - Copyable localized Address and Coordinates (Decimal / DMS) chips
 /// - Caption row + optional `Mapillary (CC BY-SA 4.0)` attribution
 /// - Zero-cost external viewers: Street View, Mapillary, KartaView, Satellite, Mapa BA
-///   (plus optional Google Maps directions).
+///   (plus optional preferred external navigation app directions).
 class StreetInspectBar extends StatelessWidget {
   const StreetInspectBar({
     super.key,
@@ -20,6 +21,7 @@ class StreetInspectBar extends StatelessWidget {
     this.showMapillaryAttribution = false,
     this.showDirections = true,
     this.travelMode = 'driving',
+    this.preferredNavApp = PreferredNavApp.ask,
     this.onCopied,
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
@@ -32,6 +34,7 @@ class StreetInspectBar extends StatelessWidget {
   final bool showMapillaryAttribution;
   final bool showDirections;
   final String travelMode;
+  final PreferredNavApp preferredNavApp;
   final void Function(String url, String label) onOpenExternalUrl;
   final void Function(String label, String value)? onCopied;
   final AppLang lang;
@@ -142,19 +145,22 @@ class StreetInspectBar extends StatelessWidget {
             child: Row(
               children: [
                 if (showDirections) ...[
-                  _InspectLinkChip(
-                    key: const ValueKey('street-inspect-directions'),
-                    icon: Icons.directions_rounded,
-                    label: tr.s('directionsBtn'),
-                    highlighted: true,
-                    onTap: () => onOpenExternalUrl(
-                      buildGoogleMapsDirectionsUrl(
+                  Builder(
+                    builder: (_) {
+                      final nav = buildPreferredNavLink(
                         lat,
                         lng,
+                        preferredNavAppKey: preferredNavApp.key,
                         travelMode: travelMode,
-                      ),
-                      'Google Maps',
-                    ),
+                      );
+                      return _InspectLinkChip(
+                        key: const ValueKey('street-inspect-directions'),
+                        icon: Icons.directions_rounded,
+                        label: '${tr.s('directionsBtn')} · ${nav.label}',
+                        highlighted: true,
+                        onTap: () => onOpenExternalUrl(nav.url, nav.label),
+                      );
+                    },
                   ),
                   const SizedBox(width: 6),
                 ],

@@ -43,10 +43,13 @@ import {
   parseImportedPreferencesJson,
   type AlarmTone,
   type AlertProfile,
+  type KeepScreenOnMode,
   type MapOrientation,
   type NearbyAnchorMode,
+  type PreferredNavApp,
   type StoredPreferences,
   type ThemeModePref,
+  type TtsAudioChannel,
   type UiScale,
   type VehicleProfile,
   type VibrationPattern,
@@ -57,6 +60,15 @@ export interface ParkingSettingsState {
   themeMode: ThemeModePref;
   amoledBlack: boolean;
   language: AppLanguagePreference;
+  keepScreenOnMode: KeepScreenOnMode;
+  autoDimSeconds: number;
+  preferredNavApp: PreferredNavApp;
+  ttsSpeechRate: number;
+  ttsVoiceName?: string;
+  ttsAudioDucking: boolean;
+  ttsAudioChannel: TtsAudioChannel;
+  wifiOnlyHeavyDownloads: boolean;
+  cacheMaxMb: number;
   nearbyEnabled: boolean;
   nearbyRadiusMeters: number;
   nearbyAnchor: NearbyAnchorMode;
@@ -78,7 +90,24 @@ export interface ParkingSettingsState {
   stayHours: number;
   remEnabled: boolean;
   remLeadMin: number;
+  escalatedReminders: boolean;
+  secondaryLeadMin: number;
+  nightBeforeAlertEnabled: boolean;
+  nightBeforeAlertHour: number;
+  btCarDisconnectReminder: boolean;
+  btCarDeviceName?: string;
+  promptParkingNotePhoto: boolean;
+  autoOfferCalendarIcs: boolean;
   vehicleProfile: VehicleProfile;
+  applyVehicleProfileToMap: boolean;
+  preferFreeOverMetered: boolean;
+  avoidNightCrimeZones: boolean;
+  weatherRainAlertEnabled: boolean;
+  weatherRainMinMm: number;
+  weatherWindAlertEnabled: boolean;
+  weatherWindMinKmh: number;
+  blinkayBudgetAlertEnabled: boolean;
+  blinkayMaxBudgetArs: number;
   residentMibaEnabled: boolean;
   residentMibaLat?: number;
   residentMibaLng?: number;
@@ -97,6 +126,8 @@ interface SettingsModalProps {
   isFullscreen: boolean;
   isSignedIn: boolean;
   searchHistoryCount: number;
+  cacheSizeLabel?: string;
+  clockSynced?: boolean;
   onChange: (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => void;
   onImportAll: (prefs: StoredPreferences) => void;
   onResetDefaults: () => void;
@@ -105,6 +136,8 @@ interface SettingsModalProps {
   onBackupToCloud: () => Promise<void>;
   onRestoreFromCloud: () => Promise<void>;
   onClearSearchHistory: () => void;
+  onClearTempCache?: () => void;
+  onRepeatQuickGuide?: () => void;
   onTestAlarm: () => void;
   onNotify: (title: string, body: string, tone?: 'info' | 'warn' | 'danger' | 'ok') => void;
   onClose: () => void;
@@ -113,6 +146,13 @@ interface SettingsModalProps {
 const RADIUS_PRESETS = [200, 400, 600, 1000, 1500, 2000];
 const STAY_PRESETS = [1, 2, 3, 4, 6, 8, 12];
 const LEAD_PRESETS = [10, 15, 20, 30, 45, 60];
+const SECONDARY_LEAD_PRESETS = [5, 10, 15, 30];
+const NIGHT_HOUR_PRESETS = [20, 21, 22];
+const AUTO_DIM_PRESETS = [0, 30, 60, 120];
+const CACHE_MAX_PRESETS = [50, 100, 150, 250, 500];
+const RAIN_MM_PRESETS = [2, 3, 5, 10];
+const WIND_KMH_PRESETS = [35, 45, 60];
+const BUDGET_ARS_PRESETS = [2000, 3000, 5000, 10000];
 
 function normSearch(raw: string): string {
   return raw
@@ -129,6 +169,8 @@ export function SettingsModal({
   isFullscreen,
   isSignedIn,
   searchHistoryCount,
+  cacheSizeLabel = '~0.5 MB',
+  clockSynced = false,
   onChange,
   onImportAll,
   onResetDefaults,
@@ -137,6 +179,8 @@ export function SettingsModal({
   onBackupToCloud,
   onRestoreFromCloud,
   onClearSearchHistory,
+  onClearTempCache,
+  onRepeatQuickGuide,
   onTestAlarm,
   onNotify,
   onClose,
@@ -239,13 +283,21 @@ export function SettingsModal({
     t(lang, 'highlightSelectedTitle'),
     t(lang, 'reducedMotionTitle'),
     t(lang, 'fullscreenTitle'),
+    t(lang, 'keepScreenOnTitle'),
+    t(lang, 'autoDimTitle'),
+    t(lang, 'preferredNavAppTitle'),
     t(lang, 'chipsOrderTitle', { visible: settings.visibleLayerChips.length, total: ALL_LAYER_CHIP_KEYS.length }),
-    'idioma language theme dark light amoled contrast scale chips order fullscreen',
+    'idioma language theme dark light amoled contrast scale chips order fullscreen screen wake oled dim waze google maps osmand',
   ]);
 
   const showAlerts = matches([
     t(lang, 'settingsCatAlerts'),
     t(lang, 'remAutoToggle'),
+    t(lang, 'escalatedRemindersTitle'),
+    t(lang, 'nightBeforeAlertTitle'),
+    t(lang, 'btCarReminderTitle'),
+    t(lang, 'promptNotePhotoTitle'),
+    t(lang, 'autoCalendarIcsTitle'),
     t(lang, 'alertProfileTitle'),
     t(lang, 'alarmToneTitle'),
     t(lang, 'vibrationPatternTitle'),
@@ -253,19 +305,28 @@ export function SettingsModal({
     t(lang, 'soundAlertsTitle'),
     t(lang, 'hapticAlertsTitle'),
     t(lang, 'ttsAlertsTitle'),
+    t(lang, 'ttsSpeechRateTitle'),
+    t(lang, 'ttsAudioDuckingTitle'),
+    t(lang, 'ttsAudioChannelTitle'),
     t(lang, 'confirmFinishTitle'),
     t(lang, 'testAlarmBtn'),
-    'alarm reminder blinkay tone vibrate tts voice sound test',
+    'alarm reminder blinkay tone vibrate tts voice sound test bluetooth ducking ics calendar photo note fiab night',
   ]);
 
   const showVehicleMap = matches([
     t(lang, 'settingsCatVehicleMap'),
     t(lang, 'vehicleProfileTitle'),
+    t(lang, 'applyVehicleProfileTitle'),
+    t(lang, 'idealParkingTitle'),
+    t(lang, 'preferFreeTitle'),
+    t(lang, 'avoidNightCrimeTitle'),
+    t(lang, 'weatherThresholdsTitle'),
+    t(lang, 'blinkayBudgetTitle'),
     t(lang, 'residentMibaTitle'),
     t(lang, 'nearbyTitle'),
     t(lang, 'coordFormatTitle'),
     t(lang, 'mapOrientationTitle'),
-    'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading',
+    'auto moto utilitario resident miba 300m radio nearby decimal dms compass north heading rain wind budget blinkay crime free',
   ]);
 
   const showCloudOffline = matches([
@@ -273,16 +334,22 @@ export function SettingsModal({
     t(lang, 'cloudBackupTitle'),
     t(lang, 'searchHistorySettingTitle'),
     t(lang, 'offlineModeTitle'),
+    t(lang, 'wifiOnlyTitle'),
+    t(lang, 'storageCacheTitle'),
+    t(lang, 'quickDiagnosticsTitle'),
     t(lang, 'jsonBackupTitle'),
-    'cloud backup restore history offline json export import reset',
+    'cloud backup restore history offline wifi data saver cache storage diagnostics json export import reset',
   ]);
 
   const showContactsLegal = matches([
     t(lang, 'settingsCatEmergencyLegal'),
     t(lang, 'cabaUsefulTitle'),
+    t(lang, 'rateAndEcosystemTitle'),
+    t(lang, 'rateUsTitle'),
+    t(lang, 'repeatGuideBtn'),
     t(lang, 'privacySectionTitle'),
     t(lang, 'legalSectionTitle'),
-    '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba',
+    '147 911 107 103 grua acarreo whatsapp same policia defensa civil privacy legal mapillary gcba valorar rate baquia radar alarma tutorial guia',
   ]);
 
   const hasAny = showAppearance || showAlerts || showVehicleMap || showCloudOffline || showContactsLegal;
@@ -494,6 +561,78 @@ export function SettingsModal({
                 {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
                 {isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'activate')}
               </button>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'keepScreenOnTitle')}</span>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
+                {t(lang, 'keepScreenOnSub')}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['never', t(lang, 'keepScreenNever')],
+                    ['activeSession', t(lang, 'keepScreenActive')],
+                    ['charging', t(lang, 'keepScreenCharging')],
+                    ['always', t(lang, 'keepScreenAlways')],
+                  ] as Array<[KeepScreenOnMode, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.keepScreenOnMode === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ keepScreenOnMode: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'autoDimTitle')}</span>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
+                {t(lang, 'autoDimSub')}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {AUTO_DIM_PRESETS.map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    className={`btn chip ${settings.autoDimSeconds === sec ? 'primary' : ''}`}
+                    onClick={() => onChange({ autoDimSeconds: sec })}
+                  >
+                    {sec === 0 ? t(lang, 'autoDimOff') : t(lang, 'autoDimSec', { sec })}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'preferredNavAppTitle')}</span>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
+                {t(lang, 'preferredNavAppSub')}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['ask', t(lang, 'navAppAsk')],
+                    ['google_maps', t(lang, 'navAppGoogle')],
+                    ['waze', t(lang, 'navAppWaze')],
+                    ['organic_maps', t(lang, 'navAppOrganic')],
+                    ['osmand', t(lang, 'navAppOsmand')],
+                  ] as Array<[PreferredNavApp, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.preferredNavApp === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ preferredNavApp: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>
@@ -742,6 +881,177 @@ export function SettingsModal({
               />
             </label>
 
+            {settings.ttsAlerts && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 8, borderLeft: '2px solid var(--border)' }}>
+                <div>
+                  <span className="field-label">{t(lang, 'ttsSpeechRateTitle')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {(
+                      [
+                        [0.85, t(lang, 'ttsSpeechRateSlow')],
+                        [1.0, t(lang, 'ttsSpeechRateNormal')],
+                        [1.25, t(lang, 'ttsSpeechRateFast')],
+                      ] as Array<[number, string]>
+                    ).map(([rate, lbl]) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        className={`btn chip ${Math.abs(settings.ttsSpeechRate - rate) < 0.05 ? 'primary' : ''}`}
+                        onClick={() => onChange({ ttsSpeechRate: rate })}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="switch-row">
+                  <span>
+                    <strong>{t(lang, 'ttsAudioDuckingTitle')}</strong>
+                    <small>{t(lang, 'ttsAudioDuckingSub')}</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.ttsAudioDucking}
+                    onChange={(e) => onChange({ ttsAudioDucking: e.target.checked })}
+                  />
+                </label>
+
+                <div>
+                  <span className="field-label">{t(lang, 'ttsAudioChannelTitle')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {(
+                      [
+                        ['navigation', t(lang, 'ttsChannelNav')],
+                        ['media', t(lang, 'ttsChannelMedia')],
+                        ['alarm', t(lang, 'ttsChannelAlarm')],
+                      ] as Array<[TtsAudioChannel, string]>
+                    ).map(([ch, lbl]) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        className={`btn chip ${settings.ttsAudioChannel === ch ? 'primary' : ''}`}
+                        onClick={() => onChange({ ttsAudioChannel: ch })}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'escalatedRemindersTitle')}</strong>
+                <small>{t(lang, 'escalatedRemindersSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.escalatedReminders}
+                onChange={(e) => onChange({ escalatedReminders: e.target.checked })}
+              />
+            </label>
+
+            {settings.escalatedReminders && (
+              <div>
+                <span className="field-label">{t(lang, 'secondaryLeadTitle')}</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {SECONDARY_LEAD_PRESETS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`btn chip ${settings.secondaryLeadMin === m ? 'primary' : ''}`}
+                      onClick={() => onChange({ secondaryLeadMin: m })}
+                    >
+                      {m} min
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'nightBeforeAlertTitle')}</strong>
+                <small>{t(lang, 'nightBeforeAlertSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.nightBeforeAlertEnabled}
+                onChange={(e) => onChange({ nightBeforeAlertEnabled: e.target.checked })}
+              />
+            </label>
+
+            {settings.nightBeforeAlertEnabled && (
+              <div>
+                <span className="field-label">{t(lang, 'nightBeforeHourLabel')}</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {NIGHT_HOUR_PRESETS.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      className={`btn chip ${settings.nightBeforeAlertHour === h ? 'primary' : ''}`}
+                      onClick={() => onChange({ nightBeforeAlertHour: h })}
+                    >
+                      {h}:00 h
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'btCarReminderTitle')}</strong>
+                <small>{t(lang, 'btCarReminderSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.btCarDisconnectReminder}
+                onChange={(e) => onChange({ btCarDisconnectReminder: e.target.checked })}
+              />
+            </label>
+
+            {settings.btCarDisconnectReminder && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label className="field-label">{t(lang, 'btCarDeviceLabel')}</label>
+                <input
+                  type="text"
+                  className="input"
+                  maxLength={80}
+                  value={settings.btCarDeviceName ?? ''}
+                  placeholder={t(lang, 'btCarDeviceHint')}
+                  onChange={(e) => onChange({ btCarDeviceName: e.target.value })}
+                />
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'btAndroidOnlyHint')}</span>
+              </div>
+            )}
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'promptNotePhotoTitle')}</strong>
+                <small>{t(lang, 'promptNotePhotoSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.promptParkingNotePhoto}
+                onChange={(e) => onChange({ promptParkingNotePhoto: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'autoCalendarIcsTitle')}</strong>
+                <small>{t(lang, 'autoCalendarIcsSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.autoOfferCalendarIcs}
+                onChange={(e) => onChange({ autoOfferCalendarIcs: e.target.checked })}
+              />
+            </label>
+
             <label className="switch-row">
               <span>
                 <strong>{t(lang, 'confirmFinishTitle')}</strong>
@@ -789,6 +1099,132 @@ export function SettingsModal({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'applyVehicleProfileTitle')}</strong>
+                <small>{t(lang, 'applyVehicleProfileSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.applyVehicleProfileToMap}
+                onChange={(e) => onChange({ applyVehicleProfileToMap: e.target.checked })}
+              />
+            </label>
+
+            <div style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>{t(lang, 'idealParkingTitle')}</strong>
+              <label className="switch-row">
+                <span>
+                  <strong>{t(lang, 'preferFreeTitle')}</strong>
+                  <small>{t(lang, 'preferFreeSub')}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.preferFreeOverMetered}
+                  onChange={(e) => onChange({ preferFreeOverMetered: e.target.checked })}
+                />
+              </label>
+
+              <label className="switch-row">
+                <span>
+                  <strong>{t(lang, 'avoidNightCrimeTitle')}</strong>
+                  <small>{t(lang, 'avoidNightCrimeSub')}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.avoidNightCrimeZones}
+                  onChange={(e) => onChange({ avoidNightCrimeZones: e.target.checked })}
+                />
+              </label>
+
+              <label className="switch-row">
+                <span>
+                  <strong>{t(lang, 'blinkayBudgetTitle')}</strong>
+                  <small>{t(lang, 'blinkayBudgetSub')}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.blinkayBudgetAlertEnabled}
+                  onChange={(e) => onChange({ blinkayBudgetAlertEnabled: e.target.checked })}
+                />
+              </label>
+
+              {settings.blinkayBudgetAlertEnabled && (
+                <div>
+                  <span className="field-label">{t(lang, 'blinkayBudgetMaxLabel')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {BUDGET_ARS_PRESETS.map((ars) => (
+                      <button
+                        key={ars}
+                        type="button"
+                        className={`btn chip ${settings.blinkayMaxBudgetArs === ars ? 'primary' : ''}`}
+                        onClick={() => onChange({ blinkayMaxBudgetArs: ars })}
+                      >
+                        ${ars.toLocaleString('es-AR')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <strong style={{ fontSize: 12, marginTop: 2 }}>{t(lang, 'weatherThresholdsTitle')}</strong>
+              <label className="switch-row">
+                <span>
+                  <strong>{t(lang, 'weatherRainAlertTitle')}</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.weatherRainAlertEnabled}
+                  onChange={(e) => onChange({ weatherRainAlertEnabled: e.target.checked })}
+                />
+              </label>
+              {settings.weatherRainAlertEnabled && (
+                <div>
+                  <span className="field-label">{t(lang, 'weatherRainMinLabel')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {RAIN_MM_PRESETS.map((mm) => (
+                      <button
+                        key={mm}
+                        type="button"
+                        className={`btn chip ${settings.weatherRainMinMm === mm ? 'primary' : ''}`}
+                        onClick={() => onChange({ weatherRainMinMm: mm })}
+                      >
+                        {mm} mm
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <label className="switch-row">
+                <span>
+                  <strong>{t(lang, 'weatherWindAlertTitle')}</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.weatherWindAlertEnabled}
+                  onChange={(e) => onChange({ weatherWindAlertEnabled: e.target.checked })}
+                />
+              </label>
+              {settings.weatherWindAlertEnabled && (
+                <div>
+                  <span className="field-label">{t(lang, 'weatherWindMinLabel')}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {WIND_KMH_PRESETS.map((kmh) => (
+                      <button
+                        key={kmh}
+                        type="button"
+                        className={`btn chip ${settings.weatherWindMinKmh === kmh ? 'primary' : ''}`}
+                        onClick={() => onChange({ weatherWindMinKmh: kmh })}
+                      >
+                        {kmh} km/h
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <label className="switch-row">
@@ -953,7 +1389,7 @@ export function SettingsModal({
           </div>
         )}
 
-        {/* 4. CLOUD BACKUP, SEARCH HISTORY & OFFLINE */}
+        {/* 4. CLOUD BACKUP, SEARCH HISTORY, CACHE & OFFLINE */}
         {showCloudOffline && (
           <div className="settings-section">
             <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1017,6 +1453,60 @@ export function SettingsModal({
               />
             </label>
 
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'wifiOnlyTitle')}</strong>
+                <small>{t(lang, 'wifiOnlySub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.wifiOnlyHeavyDownloads}
+                onChange={(e) => onChange({ wifiOnlyHeavyDownloads: e.target.checked })}
+              />
+            </label>
+
+            <div style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ fontSize: 12 }}>{t(lang, 'storageCacheTitle')}</strong>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                {t(lang, 'storageCacheSub', { size: cacheSizeLabel, max: settings.cacheMaxMb })}
+              </span>
+              <div>
+                <span className="field-label">{t(lang, 'cacheMaxTitle')}</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {CACHE_MAX_PRESETS.map((mb) => (
+                    <button
+                      key={mb}
+                      type="button"
+                      className={`btn chip ${settings.cacheMaxMb === mb ? 'primary' : ''}`}
+                      onClick={() => onChange({ cacheMaxMb: mb })}
+                    >
+                      {mb} MB
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn chip"
+                  onClick={() => {
+                    onClearTempCache?.();
+                    onNotify(t(lang, 'storageCacheTitle'), t(lang, 'cacheClearedMsg'), 'ok');
+                  }}
+                >
+                  <Trash2 size={12} /> {t(lang, 'clearCacheBtn')}
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--muted)', borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+                <strong style={{ color: 'var(--fg)', display: 'block', marginBottom: 2 }}>
+                  {t(lang, 'quickDiagnosticsTitle')}
+                </strong>
+                {hasGps ? t(lang, 'diagGpsReady') : t(lang, 'diagGpsIdle')} ·{' '}
+                {clockSynced ? t(lang, 'diagClockSynced') : t(lang, 'diagClockDevice')} ·{' '}
+                {t(lang, 'diagLayersCount')}
+              </div>
+            </div>
+
             <div>
               <span className="field-label">{t(lang, 'jsonBackupTitle')}</span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -1053,7 +1543,7 @@ export function SettingsModal({
           </div>
         )}
 
-        {/* 5. OFFLINE CABA USEFUL NUMBERS, PRIVACY & LEGAL */}
+        {/* 5. OFFLINE CABA USEFUL NUMBERS, ECOSYSTEM, PRIVACY & LEGAL */}
         {showContactsLegal && (
           <div className="settings-section">
             <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1100,6 +1590,71 @@ export function SettingsModal({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ fontSize: 12 }}>{t(lang, 'rateAndEcosystemTitle')}</strong>
+              <div style={{ fontSize: 12, fontWeight: 700 }}>{t(lang, 'rateUsTitle')}</div>
+              <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'rateUsSub')}</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <a
+                  href="https://play.google.com/store/apps/details?id=ar.com.hqsolutions.estacionar"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip primary"
+                >
+                  ★ {t(lang, 'rateUsBtn')} <ExternalLink size={10} />
+                </a>
+                {onRepeatQuickGuide && (
+                  <button
+                    type="button"
+                    className="btn chip"
+                    onClick={() => {
+                      onClose();
+                      onRepeatQuickGuide();
+                    }}
+                  >
+                    {t(lang, 'repeatGuideBtn')}
+                  </button>
+                )}
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 700, marginTop: 4 }}>{t(lang, 'ecosystemAppsTitle')}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                  <span>
+                    <strong>Baquía Estacionar</strong> <span className="badge ok">{t(lang, 'ecosystemCurrentBadge')}</span>
+                    <div style={{ color: 'var(--muted)' }}>{t(lang, 'ecosystemParkingDesc')}</div>
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                  <span>
+                    <strong>Baquía Radar</strong>
+                    <div style={{ color: 'var(--muted)' }}>{t(lang, 'ecosystemRadarDesc')}</div>
+                  </span>
+                  <a
+                    href="https://gps-radar-lhoazz2k7q-ue.a.run.app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn chip"
+                  >
+                    {t(lang, 'ecosystemOpenBtn')} <ExternalLink size={10} />
+                  </a>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                  <span>
+                    <strong>Baquía Alarma (GPS_Alarm)</strong>
+                    <div style={{ color: 'var(--muted)' }}>{t(lang, 'ecosystemAlarmDesc')}</div>
+                  </span>
+                  <a
+                    href="https://play.google.com/store/apps/details?id=ar.com.hqsolutions.alarma"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn chip"
+                  >
+                    {t(lang, 'ecosystemOpenBtn')} <ExternalLink size={10} />
+                  </a>
+                </div>
               </div>
             </div>
 

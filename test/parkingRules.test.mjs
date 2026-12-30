@@ -132,33 +132,48 @@ test('FIAB street fair evaluator warns when parking overnight before fair mornin
   assert.deepEqual(dowStates.crossingDows, [2]);
 });
 
-test('sanitizePreferences migrates v1/v2 visibleLayerChips to include v2 and v3 chips', () => {
+test('sanitizePreferences migrates v1/v2/v3 visibleLayerChips to include v2, v3, and v4 chips', () => {
   const migrated = sanitizePreferences({
     visibleLayerChips: ['veredas', 'busZones', 'garages'],
   });
-  assert.equal(migrated.layerChipsVersion, 3);
+  assert.equal(migrated.layerChipsVersion, 4);
   assert.ok(migrated.visibleLayerChips.includes('entornos'));
   assert.ok(migrated.visibleLayerChips.includes('zonasRestringidas'));
   assert.ok(migrated.visibleLayerChips.includes('extrasUrbanos'));
   assert.ok(migrated.visibleLayerChips.includes('delitoAutomotor'));
   assert.ok(migrated.visibleLayerChips.includes('cargadoresEv'));
   assert.ok(migrated.visibleLayerChips.includes('estadiosAcarreo'));
+  assert.ok(migrated.visibleLayerChips.includes('ochavas'));
+  assert.ok(migrated.visibleLayerChips.includes('driveways'));
+  assert.ok(migrated.visibleLayerChips.includes('reservas5m'));
 
-  // Explicit v2 user hiding entornos stays hidden, while new v3 chips are added
+  // Explicit v2 user hiding entornos stays hidden, while new v3 & v4 chips are added
   const explicitV2 = sanitizePreferences({
     layerChipsVersion: 2,
     visibleLayerChips: ['veredas', 'busZones'],
   });
-  assert.equal(explicitV2.layerChipsVersion, 3);
+  assert.equal(explicitV2.layerChipsVersion, 4);
   assert.ok(!explicitV2.visibleLayerChips.includes('entornos'));
   assert.ok(explicitV2.visibleLayerChips.includes('delitoAutomotor'));
+  assert.ok(explicitV2.visibleLayerChips.includes('ochavas'));
 
-  // Explicit v3 user hiding delitoAutomotor must be respected
+  // Explicit v3 user hiding delitoAutomotor stays hidden, while new v4 chips are added
   const explicitV3 = sanitizePreferences({
     layerChipsVersion: 3,
     visibleLayerChips: ['veredas', 'busZones'],
   });
+  assert.equal(explicitV3.layerChipsVersion, 4);
   assert.ok(!explicitV3.visibleLayerChips.includes('delitoAutomotor'));
+  assert.ok(explicitV3.visibleLayerChips.includes('ochavas'));
+  assert.ok(explicitV3.visibleLayerChips.includes('driveways'));
+  assert.ok(explicitV3.visibleLayerChips.includes('reservas5m'));
+
+  // Explicit v4 user hiding ochavas must be respected
+  const explicitV4 = sanitizePreferences({
+    layerChipsVersion: 4,
+    visibleLayerChips: ['veredas', 'busZones'],
+  });
+  assert.ok(!explicitV4.visibleLayerChips.includes('ochavas'));
 });
 
 test('normalizeStreetForBlinkay formats GCBA names, Spanish accents, and preserves parity', () => {
