@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
@@ -32,6 +33,7 @@ import io.flutter.plugin.common.MethodChannel
  *
  * Strictly Google Play compliant:
  * - Uses only ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION while foregrounded.
+ * - Uses AlarmManager (exact when granted, graceful fallback otherwise) for parking reminders.
  * - Never requests ACCESS_BACKGROUND_LOCATION or battery optimization exemption.
  */
 class ParkingNativeBridge(
@@ -44,6 +46,7 @@ class ParkingNativeBridge(
         const val LOCATION_STREAM_CHANNEL = "com.baquia.gps_parking/location_stream"
         const val REQ_LOCATION_PERMISSION = 4102
         const val REQ_ENABLE_LOCATION = 4103
+        const val REQ_NOTIFICATION_PERMISSION = 4104
         private const val FRESH_FIX_MAX_AGE_MS = 20_000L
         private const val SINGLE_FIX_TIMEOUT_MS = 10_000L
         private const val STREAM_MIN_TIME_MS = 3_000L
@@ -58,6 +61,7 @@ class ParkingNativeBridge(
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingEnableLocationResult: MethodChannel.Result? = null
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var locationEventSink: EventChannel.EventSink? = null
     private var streamListener: LocationListener? = null
     private var activeSingleFixSignal: CancellationSignal? = null
@@ -66,6 +70,7 @@ class ParkingNativeBridge(
     init {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
+        ParkingAlarmScheduler.ensureNotificationChannels(activity)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -75,6 +80,22 @@ class ParkingNativeBridge(
             "isLocationEnabled" -> result.success(isLocationEnabled())
             "requestEnableLocation" -> requestEnableLocation(result)
             "getCurrentLocation" -> fetchCurrentLocation(result)
+            "hasNotificationPermission" ->
+                result.success(ParkingAlarmScheduler.hasNotificationPermission(activity))
+            "requestNotificationPermission" -> requestNotificationPermission(result)
+            "canScheduleExactAlarms" ->
+                result.success(ParkingAlarmScheduler.canScheduleExactAlarms(activity))
+            "openExactAlarmSettings" -> openExactAlarmSettings(result)
+            "scheduleParkingAlarm" -> handleScheduleParkingAlarm(call, result)
+            "cancelParkingAlarm" -> {
+                ParkingAlarmScheduler.cancelAlarm(activity)
+                result.success(true)
+            }
+            "consumeDismissedSessionId" -> {
+                result.success(ParkingAlarmScheduler.consumeDismissedSessionId(activity))
+            }
+            "openExternalUrl" -> handleOpenExternalUrl(call, result)
+            "openBlinkay" -> handleOpenBlinkay(call, result)
             else -> result.notImplemented()
         }
     }
@@ -108,15 +129,166 @@ class ParkingNativeBridge(
         )
     }
 
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (ParkingAlarmScheduler.hasNotificationPermission(activity)) {
+            result.success(true)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        pendingNotificationPermissionResult?.success(false)
+        pendingNotificationPermissionResult = result
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQ_NOTIFICATION_PERMISSION,
+        )
+    }
+
+    private fun openExactAlarmSettings(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            result.success(true)
+            return
+        }
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${activity.packageName}"),
+            )
+            activity.startActivity(intent)
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
+        }
+    }
+
+    private fun handleScheduleParkingAlarm(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *>
+        if (args == null) {
+            result.error("INVALID_ARGS", "Argumentos de alarma inválidos", null)
+            return
+        }
+        val sessionId = (args["sessionId"] as? String).orEmpty()
+        val triggerAtMs = (args["triggerAtMs"] as? Number)?.toLong() ?: 0L
+        val title = (args["title"] as? String).orEmpty().ifBlank { "Recordatorio de estacionamiento" }
+        val body = (args["body"] as? String).orEmpty()
+        val ongoingTitle = (args["ongoingTitle"] as? String).orEmpty().ifBlank { "Auto estacionado" }
+        val ongoingBody = (args["ongoingBody"] as? String).orEmpty()
+        val soundEnabled = args["soundEnabled"] as? Boolean ?: true
+        val hapticEnabled = args["hapticEnabled"] as? Boolean ?: true
+        val isMetered = args["isMetered"] as? Boolean ?: false
+        val blinkayAddress = (args["blinkayAddress"] as? String).orEmpty()
+        val showOngoing = args["showOngoing"] as? Boolean ?: true
+
+        val res = ParkingAlarmScheduler.scheduleAlarm(
+            activity,
+            ParkingAlarmScheduler.AlarmPayload(
+                sessionId = sessionId,
+                triggerAtMs = triggerAtMs,
+                title = title,
+                body = body,
+                ongoingTitle = ongoingTitle,
+                ongoingBody = ongoingBody,
+                soundEnabled = soundEnabled,
+                hapticEnabled = hapticEnabled,
+                isMetered = isMetered,
+                blinkayAddress = blinkayAddress,
+                showOngoing = showOngoing,
+            ),
+        )
+        result.success(
+            mapOf(
+                "scheduled" to res.scheduled,
+                "exact" to res.exact,
+                "notificationPermissionGranted" to res.notificationPermissionGranted,
+            ),
+        )
+    }
+
+    private fun handleOpenExternalUrl(call: MethodCall, result: MethodChannel.Result) {
+        val url = (call.argument<String>("url") ?: "").trim()
+        if (url.isEmpty()) {
+            result.success(false)
+            return
+        }
+        val ok = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        result.success(ok)
+    }
+
+    private fun handleOpenBlinkay(call: MethodCall, result: MethodChannel.Result) {
+        val pkg = (call.argument<String>("packageName") ?: "com.integrapark.iparkmerel").trim()
+        val webUrl = (call.argument<String>("webUrl") ?: "https://webapp.blinkay.app/").trim()
+        val playStoreUrl = (call.argument<String>("playStoreUrl") ?: "").trim()
+
+        val launchIntent = runCatching {
+            activity.packageManager.getLaunchIntentForPackage(pkg)
+        }.getOrNull()
+
+        if (launchIntent != null) {
+            val launched = runCatching {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+            if (launched) {
+                result.success("app")
+                return
+            }
+        }
+
+        val openedWeb = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (openedWeb) {
+            result.success("web")
+            return
+        }
+
+        if (playStoreUrl.isNotEmpty()) {
+            val openedStore = runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(playStoreUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (openedStore) {
+                result.success("store")
+                return
+            }
+        }
+        result.success("failed")
+    }
+
     fun onRequestPermissionsResult(
         requestCode: Int,
         grantResults: IntArray,
     ): Boolean {
-        if (requestCode != REQ_LOCATION_PERMISSION) return false
-        val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
-        pendingPermissionResult?.success(granted)
-        pendingPermissionResult = null
-        return true
+        if (requestCode == REQ_LOCATION_PERMISSION) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+            return true
+        }
+        if (requestCode == REQ_NOTIFICATION_PERMISSION) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            pendingNotificationPermissionResult?.success(granted)
+            pendingNotificationPermissionResult = null
+            return true
+        }
+        return false
     }
 
     private fun requestEnableLocation(result: MethodChannel.Result) {
@@ -360,6 +532,7 @@ class ParkingNativeBridge(
         activeSingleFixListener = null
         pendingPermissionResult = null
         pendingEnableLocationResult = null
+        pendingNotificationPermissionResult = null
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
     }

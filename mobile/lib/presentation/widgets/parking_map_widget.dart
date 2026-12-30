@@ -34,10 +34,14 @@ class ParkingMapWidget extends StatefulWidget {
     this.onSelectFeatures,
     this.selectedFeature,
     this.userLocation,
+    this.searchAnchor,
+    this.nearbyCenter,
+    this.nearbyRadiusMeters,
     this.activeSession,
     this.reports = const [],
     this.colorblindFriendly = false,
     this.highlightSelectedElement = true,
+    this.reducedMotion = false,
     this.onViewportChanged,
     this.onMapReady,
     this.onOfflineFallbackChanged,
@@ -50,10 +54,14 @@ class ParkingMapWidget extends StatefulWidget {
   final ParkingRegimeSnapshot regimeSnapshot;
   final SelectedFeature? selectedFeature;
   final LngLat? userLocation;
+  final LngLat? searchAnchor;
+  final LngLat? nearbyCenter;
+  final int? nearbyRadiusMeters;
   final ParkingSession? activeSession;
   final List<SignReport> reports;
   final bool colorblindFriendly;
   final bool highlightSelectedElement;
+  final bool reducedMotion;
   final ValueChanged<SelectedFeature?> onSelectFeature;
   final ValueChanged<List<SelectedFeature>>? onSelectFeatures;
   final ValueChanged<MapViewport>? onViewportChanged;
@@ -130,6 +138,15 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       _syncUserLocation(_style!);
     }
 
+    if (oldWidget.searchAnchor != widget.searchAnchor) {
+      _syncSearchAnchor(_style!);
+    }
+
+    if (oldWidget.nearbyCenter != widget.nearbyCenter ||
+        oldWidget.nearbyRadiusMeters != widget.nearbyRadiusMeters) {
+      _syncNearbyRadius(_style!);
+    }
+
     if (oldWidget.activeSession != widget.activeSession) {
       _syncParkedCar(_style!);
     }
@@ -166,6 +183,8 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       });
       await _syncSelectionPoint(style);
       await _syncUserLocation(style);
+      await _syncSearchAnchor(style);
+      await _syncNearbyRadius(style);
       await _syncParkedCar(style);
       await _syncCommunityReports(style);
     } catch (err) {
@@ -195,6 +214,8 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       selectedPointSourceId,
       parkedCarSourceId,
       userGpsSourceId,
+      searchAnchorSourceId,
+      nearbyRadiusSourceId,
     ]) {
       if (style.sources[srcId] == null) {
         await style.sources.add(
@@ -273,6 +294,25 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
     await style.sources.updateGeoJsonData(
       userGpsSourceId,
       buildPointFeatureCollection(widget.userLocation),
+    );
+  }
+
+  Future<void> _syncSearchAnchor(StyleController style) async {
+    if (style.sources[searchAnchorSourceId] == null) return;
+    await style.sources.updateGeoJsonData(
+      searchAnchorSourceId,
+      buildPointFeatureCollection(widget.searchAnchor),
+    );
+  }
+
+  Future<void> _syncNearbyRadius(StyleController style) async {
+    if (style.sources[nearbyRadiusSourceId] == null) return;
+    await style.sources.updateGeoJsonData(
+      nearbyRadiusSourceId,
+      buildNearbyRadiusFeatureCollection(
+        widget.nearbyCenter,
+        widget.nearbyRadiusMeters,
+      ),
     );
   }
 
@@ -448,15 +488,20 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
         _controller = controller;
         widget.onMapReady?.call(
           ParkingMapHandle((lng, lat, {double zoom = 16.0}) async {
-            await controller.animateCamera(
-              CameraUpdate.position(
-                center: Geographic(lon: lng, lat: lat),
-                zoom: zoom,
-              ),
-              animation: const CameraAnimation.ease(
-                duration: Duration(milliseconds: 650),
-              ),
+            final update = CameraUpdate.position(
+              center: Geographic(lon: lng, lat: lat),
+              zoom: zoom,
             );
+            if (widget.reducedMotion) {
+              await controller.moveCamera(update);
+            } else {
+              await controller.animateCamera(
+                update,
+                animation: const CameraAnimation.ease(
+                  duration: Duration(milliseconds: 650),
+                ),
+              );
+            }
           }),
         );
       },

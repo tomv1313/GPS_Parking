@@ -1,0 +1,176 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../domain/parking_rules.dart';
+import '../../services/parking_alarm_service.dart';
+
+/// Persistent banner displayed while the user has an active parked car session,
+/// offering quick actions: "Ir a mi auto", walking navigation, Blinkay, and "Ya salí".
+class ActiveSessionBanner extends StatelessWidget {
+  const ActiveSessionBanner({
+    super.key,
+    required this.session,
+    required this.nowMs,
+    required this.onCenterOnCar,
+    required this.onNavigateWalking,
+    required this.onFinishSession,
+    this.onOpenBlinkay,
+  });
+
+  final ParkingSession session;
+  final int nowMs;
+  final VoidCallback onCenterOnCar;
+  final VoidCallback onNavigateWalking;
+  final VoidCallback onFinishSession;
+  final VoidCallback? onOpenBlinkay;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final addr = formatCabaAddress(session.street, session.altura);
+    final titleAddr = addr.isNotEmpty
+        ? addr
+        : (session.barrio.isNotEmpty
+            ? formatCabaBarrio(session.barrio)
+            : 'Auto estacionado');
+
+    final elapsedMin = ((nowMs - session.parkedAtMs) / 60000).floor();
+    final target = computeSessionAlarmTarget(session, nowMs: nowMs);
+    final isMetered = session.rule == RuleCode.meteredSimple ||
+        session.rule == RuleCode.meteredProgressive;
+
+    final String timingSummary;
+    if (target != null) {
+      final minsToEvent = ((target.eventAtMs - nowMs) / 60000).round();
+      final eventText = target.isRuleChange
+          ? (isMetered ? 'Blinkay arranca' : 'Cambio de regla')
+          : 'Fin estadía';
+      timingSummary =
+          '$eventText ${fmtArtHM(target.eventAtMs)} (en ${fmtDuration(minsToEvent)}) · Alarma ${fmtArtHM(target.triggerAtMs)}';
+    } else if (elapsedMin >= 0) {
+      timingSummary =
+          'Estacionado desde ${fmtArtHM(session.parkedAtMs)} (${fmtDuration(elapsedMin)})';
+    } else {
+      timingSummary = 'Planificado ${fmtArtShort(session.parkedAtMs, referenceMs: nowMs)}';
+    }
+
+    return Card(
+      key: const ValueKey('active-session-banner'),
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      elevation: 6,
+      color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2563EB).withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.directions_car_filled_rounded,
+                    size: 16,
+                    color: Color(0xFF2563EB),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Auto estacionado · $titleAddr',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        timingSummary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (session.note.isNotEmpty)
+                        Text(
+                          'Nota: ${session.note}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: onCenterOnCar,
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.my_location_rounded, size: 15),
+                  label: const Text('Ir a mi auto'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onNavigateWalking,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.directions_walk_rounded, size: 15),
+                  label: const Text('Caminar'),
+                ),
+                if (isMetered && onOpenBlinkay != null)
+                  OutlinedButton.icon(
+                    onPressed: onOpenBlinkay,
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: const Icon(Icons.payments_outlined, size: 15),
+                    label: const Text('Blinkay'),
+                  ),
+                OutlinedButton.icon(
+                  key: const ValueKey('finish-session-btn'),
+                  onPressed: onFinishSession,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: theme.colorScheme.error,
+                    side: BorderSide(
+                      color: theme.colorScheme.error.withValues(alpha: 0.6),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.check_circle_outline_rounded, size: 15),
+                  label: const Text('Ya salí'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

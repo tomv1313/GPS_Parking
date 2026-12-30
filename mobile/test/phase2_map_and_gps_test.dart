@@ -9,6 +9,7 @@ import 'package:gps_parking/domain/parking_rules.dart';
 import 'package:gps_parking/main.dart';
 import 'package:gps_parking/presentation/map/parking_map_style.dart';
 import 'package:gps_parking/presentation/providers/parking_providers.dart';
+import 'package:gps_parking/presentation/widgets/layer_chips_bar.dart';
 import 'package:gps_parking/presentation/widgets/parking_map_widget.dart';
 import 'package:gps_parking/services/local_pmtiles_provider.dart';
 import 'package:gps_parking/services/location_service.dart';
@@ -934,7 +935,10 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Cajones/Taxis'),
         150,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.descendant(
+          of: find.byType(LayerChipsBar),
+          matching: find.byType(Scrollable),
+        ),
       );
       await tester.ensureVisible(find.text('Cajones/Taxis'));
       await tester.pumpAndSettle();

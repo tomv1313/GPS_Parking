@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/offline_data_loader.dart';
+import '../../services/geocode_service.dart';
 import '../../services/local_pmtiles_provider.dart';
 import '../../services/location_service.dart';
 import '../../services/official_clock_service.dart';
+import '../../services/parking_alarm_service.dart';
 
 final officialClockServiceProvider = Provider<OfficialClockService>((ref) {
   final service = OfficialClockService();
@@ -22,6 +24,16 @@ final localPmtilesProvider = Provider<LocalPmtilesProvider>((ref) {
 final locationServiceProvider = Provider<LocationService>((ref) {
   final clock = ref.watch(officialClockServiceProvider);
   return LocationService(clockService: clock);
+});
+
+final geocodeServiceProvider = Provider<GeocodeService>((ref) {
+  final service = GeocodeService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final parkingAlarmServiceProvider = Provider<ParkingAlarmService>((ref) {
+  return ParkingAlarmService();
 });
 
 final offlineDataLoaderProvider = Provider<OfflineDataLoader>((ref) {

@@ -3,12 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/street_links.dart';
 import '../../domain/parking_rules.dart';
+import '../map/parking_map_style.dart';
 
 /// Expandable/maximizable floating card shown when a map feature is tapped.
-/// Supports switching between overlapping features at the tapped point and
-/// expanding up to ~68% of the viewport so long descriptions are always fully
-/// readable.
+/// Supports switching between overlapping features at the tapped point,
+/// quick actions ("Estacioné acá", Blinkay, Google Maps, Street View/Mapillary/
+/// KartaView/Satélite/Mapa BA), and expanding up to ~68% of the viewport.
 class SelectionSummaryCard extends StatefulWidget {
   const SelectionSummaryCard({
     super.key,
@@ -17,21 +19,31 @@ class SelectionSummaryCard extends StatefulWidget {
     required this.stayHours,
     required this.holidays,
     required this.onClose,
+    this.referenceMs,
+    this.regimeSnapshot,
     this.overlappingFeatures = const [],
     this.selectedIndex = 0,
     this.onSelectIndex,
     this.onExpandedChanged,
+    this.onParkHere,
+    this.onOpenBlinkay,
+    this.onOpenExternalUrl,
   });
 
   final SelectedFeature feature;
   final int nowMs;
+  final int? referenceMs;
   final num stayHours;
   final Map<String, String> holidays;
+  final ParkingRegimeSnapshot? regimeSnapshot;
   final VoidCallback onClose;
   final List<SelectedFeature> overlappingFeatures;
   final int selectedIndex;
   final ValueChanged<int>? onSelectIndex;
   final ValueChanged<bool>? onExpandedChanged;
+  final ValueChanged<SelectedVereda>? onParkHere;
+  final void Function(String normalizedAddress, String rawLabel)? onOpenBlinkay;
+  final void Function(String url, String label)? onOpenExternalUrl;
 
   @override
   State<SelectionSummaryCard> createState() => _SelectionSummaryCardState();
@@ -51,8 +63,8 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
     final isDark = theme.brightness == Brightness.dark;
     final screenHeight = MediaQuery.sizeOf(context).height;
     final maxCardHeight = _expanded
-        ? math.max(300.0, screenHeight * 0.68)
-        : math.min(260.0, screenHeight * 0.36);
+        ? math.max(320.0, screenHeight * 0.70)
+        : math.min(290.0, screenHeight * 0.40);
 
     final hasMultiple = widget.overlappingFeatures.length > 1;
 
@@ -129,7 +141,20 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
             Flexible(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(14, 4, 10, 12),
-                child: _buildContent(context, theme),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildContent(context, theme),
+                    if (widget.feature is! SelectedVereda &&
+                        widget.onOpenExternalUrl != null)
+                      _QuickExternalActionsRow(
+                        lngLat: widget.feature.lngLat,
+                        onOpenExternalUrl: widget.onOpenExternalUrl!,
+                        expanded: _expanded,
+                      ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -142,12 +167,13 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
     final feature = widget.feature;
     switch (feature) {
       case SelectedVereda(:final props, :final contextAlerts):
+        final refMs = widget.referenceMs ?? widget.nowMs;
         final ev = evaluateVeredaWindow(
           props.rule,
           widget.nowMs,
           widget.stayHours,
           widget.holidays,
-          referenceMs: widget.nowMs,
+          referenceMs: refMs,
           conv: props.conv,
         );
         final accent = _parseHexColor(ev.color);
@@ -165,6 +191,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
         final blinkayAddr = isMetered
             ? normalizeStreetForBlinkay(props.calle, props.alt)
             : '';
+        final blinkayCost = isMetered ? calcBlinkayCost(ev.paidMins) : null;
 
         final alertsToShow = _expanded
             ? contextAlerts
@@ -212,17 +239,89 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               const SizedBox(height: 8),
               InkWell(
                 borderRadius: BorderRadius.circular(6),
+                onTap: widget.onOpenBlinkay != null
+                    ? () => widget.onOpenBlinkay!(
+                          blinkayAddr,
+                          formattedAddr.isNotEmpty ? formattedAddr : props.calle,
+                        )
+                    : null,
                 onLongPress: () =>
                     _copyWithFeedback(context, blinkayAddr, 'Dirección Blinkay'),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(
-                    'Blinkay: $blinkayAddr',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Blinkay: $blinkayAddr',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (blinkayCost != null && ev.paidMins > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF3B82F6).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            props.rule == RuleCode.meteredProgressive
+                                ? 'Est. \$${formatArsInt(blinkayCost.progresiva)}'
+                                : 'Est. \$${formatArsInt(blinkayCost.simple)}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: const Color(0xFF2563EB),
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+              ),
+            ],
+            if (widget.onParkHere != null ||
+                (isMetered && widget.onOpenBlinkay != null)) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (widget.onParkHere != null)
+                    FilledButton.icon(
+                      key: const ValueKey('card-park-here-btn'),
+                      onPressed: () => widget.onParkHere!(feature),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(
+                        Icons.directions_car_filled_rounded,
+                        size: 15,
+                      ),
+                      label: const Text('Estacioné acá'),
+                    ),
+                  if (isMetered &&
+                      blinkayAddr.isNotEmpty &&
+                      widget.onOpenBlinkay != null)
+                    OutlinedButton.icon(
+                      key: const ValueKey('card-open-blinkay-btn'),
+                      onPressed: () => widget.onOpenBlinkay!(
+                        blinkayAddr,
+                        formattedAddr.isNotEmpty ? formattedAddr : props.calle,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.payments_outlined, size: 15),
+                      label: const Text('Abrir Blinkay'),
+                    ),
+                ],
               ),
             ],
             if (_expanded) ...[
@@ -231,14 +330,28 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
               if (props.alt.isEmpty)
                 const _MetaLine(
                   label: 'Altura GCBA',
-                  value: 'Sin numeración en esta acera (tramo frente a plaza, vía o puente)',
+                  value:
+                      'Sin numeración en esta acera (tramo frente a plaza, vía o puente)',
                 ),
               if (props.tar != TarifaType.none)
                 _MetaLine(
                   label: 'Tarifa',
                   value: props.tar == TarifaType.progresiva
-                      ? 'Progresiva (+30%/h)'
+                      ? 'Progresiva (+30%/h${blinkayCost != null && ev.paidMins > 0 ? ' · ${blinkayCost.progresivaSteps}' : ''})'
                       : 'Simple (\$1.000/h)',
+                ),
+              if (isMetered && blinkayCost != null && ev.paidMins > 0)
+                _MetaLine(
+                  label: 'Estimado (${fmtDuration(ev.paidMins)} pagos)',
+                  value: props.rule == RuleCode.meteredProgressive
+                      ? '\$${formatArsInt(blinkayCost.progresiva)} (Progresiva)'
+                      : '\$${formatArsInt(blinkayCost.simple)} (Simple)',
+                ),
+              if (isMetered)
+                const _MetaLine(
+                  label: 'Residentes MiBA',
+                  value:
+                      'Empadronados estacionan gratis en radio de 300 m (no reserva lugar exclusivo).',
                 ),
               if (props.bus > 0)
                 const _MetaLine(
@@ -285,6 +398,12 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   ),
                 ),
             ],
+            if (widget.onOpenExternalUrl != null)
+              _QuickExternalActionsRow(
+                lngLat: feature.lngLat,
+                onOpenExternalUrl: widget.onOpenExternalUrl!,
+                expanded: _expanded,
+              ),
             _CoordsFooter(lngLat: feature.lngLat),
           ],
         );
@@ -1026,6 +1145,123 @@ class _MetaLine extends StatelessWidget {
             ),
             TextSpan(text: value, style: theme.textTheme.bodySmall),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickExternalActionsRow extends StatelessWidget {
+  const _QuickExternalActionsRow({
+    required this.lngLat,
+    required this.onOpenExternalUrl,
+    required this.expanded,
+  });
+
+  final LngLat lngLat;
+  final void Function(String url, String label) onOpenExternalUrl;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final navUrl = buildGoogleMapsDirectionsUrl(
+      lngLat.lat,
+      lngLat.lng,
+      travelMode: 'driving',
+    );
+    final inspectLinks = buildStreetInspectLinks(lngLat.lat, lngLat.lng);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _MiniActionPill(
+              icon: Icons.directions_rounded,
+              label: 'Cómo llegar',
+              highlighted: true,
+              onTap: () => onOpenExternalUrl(navUrl, 'Google Maps'),
+            ),
+            for (final link in inspectLinks) ...[
+              const SizedBox(width: 6),
+              _MiniActionPill(
+                icon: switch (link.id) {
+                  StreetInspectLinkId.streetview => Icons.streetview_rounded,
+                  StreetInspectLinkId.mapillary => Icons.photo_camera_outlined,
+                  StreetInspectLinkId.kartaview => Icons.camera_alt_outlined,
+                  StreetInspectLinkId.satellite => Icons.satellite_alt_rounded,
+                  StreetInspectLinkId.mapaba => Icons.map_outlined,
+                },
+                label: link.label,
+                onTap: () => onOpenExternalUrl(link.href, link.label),
+              ),
+            ],
+            if (expanded) ...[
+              const SizedBox(width: 6),
+              Text(
+                '·',
+                style: theme.textTheme.labelSmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniActionPill extends StatelessWidget {
+  const _MiniActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bg = highlighted
+        ? theme.colorScheme.primaryContainer
+        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7);
+    final fg = highlighted
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurface;
+    return Material(
+      color: bg,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: highlighted
+              ? theme.colorScheme.primary.withValues(alpha: 0.45)
+              : theme.colorScheme.outlineVariant,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13.5, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

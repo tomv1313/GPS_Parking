@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:maplibre/maplibre.dart';
@@ -22,6 +23,8 @@ const String communityReportsSourceId = 'community-reports';
 const String parkedCarSourceId = 'parked-car';
 const String selectedPointSourceId = 'selected-point';
 const String userGpsSourceId = 'user-gps';
+const String searchAnchorSourceId = 'search-anchor';
+const String nearbyRadiusSourceId = 'nearby-radius';
 
 /// Bounding box around CABA + Gran Buenos Aires margin matching web `maxBounds`.
 const GeoBox cabaMaxBounds = GeoBox(
@@ -1775,6 +1778,50 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
         'circle-stroke-color': '#ffffff',
       },
     },
+
+    // 12. Nearby radius reference ring
+    {
+      'id': 'nearby-radius-fill',
+      'type': 'fill',
+      'source': nearbyRadiusSourceId,
+      'paint': {
+        'fill-color': '#0ea5e9',
+        'fill-opacity': 0.08,
+      },
+    },
+    {
+      'id': 'nearby-radius-line',
+      'type': 'line',
+      'source': nearbyRadiusSourceId,
+      'paint': {
+        'line-color': '#0284c7',
+        'line-width': 2.0,
+        'line-dasharray': [4, 3],
+        'line-opacity': 0.85,
+      },
+    },
+
+    // 13. Search destination pin (searchAnchor)
+    {
+      'id': 'search-anchor-halo',
+      'type': 'circle',
+      'source': searchAnchorSourceId,
+      'paint': {
+        'circle-radius': 16,
+        'circle-color': 'rgba(249, 115, 22, 0.24)',
+      },
+    },
+    {
+      'id': 'search-anchor-dot',
+      'type': 'circle',
+      'source': searchAnchorSourceId,
+      'paint': {
+        'circle-radius': 7.5,
+        'circle-color': '#f97316',
+        'circle-stroke-width': 2.6,
+        'circle-stroke-color': '#ffffff',
+      },
+    },
   ];
 }
 
@@ -2789,4 +2836,43 @@ List<String> extractVeredaContextAlerts({
 
 Map<String, dynamic> _asDynamicMap(Map<String, Object?> raw) {
   return Map<String, dynamic>.from(raw);
+}
+
+/// Builds a geodesic circle polygon GeoJSON for the nearby search radius ring.
+GeoJsonData buildNearbyRadiusFeatureCollection(
+  LngLat? center,
+  int? radiusMeters, {
+  int steps = 64,
+}) {
+  if (center == null || radiusMeters == null || radiusMeters <= 0) {
+    return GeoJsonData.json(const {
+      'type': 'FeatureCollection',
+      'features': <Object>[],
+    });
+  }
+  const earthRadiusM = 6371008.8;
+  final latRad = center.lat * math.pi / 180.0;
+  final dLat = (radiusMeters / earthRadiusM) * (180.0 / math.pi);
+  final dLng = dLat / math.cos(latRad).abs().clamp(0.01, 1.0);
+  final ring = <List<double>>[];
+  for (var i = 0; i <= steps; i++) {
+    final theta = (i / steps) * 2.0 * math.pi;
+    ring.add([
+      center.lng + dLng * math.cos(theta),
+      center.lat + dLat * math.sin(theta),
+    ]);
+  }
+  return GeoJsonData.json({
+    'type': 'FeatureCollection',
+    'features': [
+      {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'Polygon',
+          'coordinates': [ring],
+        },
+        'properties': {'radiusMeters': radiusMeters},
+      },
+    ],
+  });
 }
