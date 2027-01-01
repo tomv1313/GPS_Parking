@@ -76,6 +76,7 @@ import {
   loadPreferences,
   loadSearchHistory,
   parseImportedPreferencesJson,
+  resolveAlertProfiles,
   savePreferencesPatch,
   type AlarmTone,
   type MapViewport,
@@ -518,6 +519,7 @@ export function App() {
       hapticAlerts: prefs.hapticAlerts ?? true,
       soundAlerts: prefs.soundAlerts ?? true,
       alertProfile: prefs.alertProfile ?? 'medium',
+      alertProfiles: resolveAlertProfiles(prefs.alertProfiles),
       alarmTone: prefs.alarmTone ?? 'default',
       vibrationPattern: prefs.vibrationPattern ?? 'rapidPulses',
       vibrationOnly: prefs.vibrationOnly ?? false,
@@ -3157,10 +3159,10 @@ export function App() {
 
           {/* Active Parked Car Card */}
           {activeSession && (
-            <div className="card" style={{ borderColor: 'rgba(37,99,235,0.55)', background: 'rgba(37,99,235,0.06)' }}>
+            <div className="card" style={{ borderColor: 'rgba(255,0,128,0.55)', background: 'rgba(255,0,128,0.06)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <strong style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Car size={15} color="#2563eb" /> {t(lang, 'parkedCarFallback')}
+                  <Car size={15} color="#ff0080" /> {t(lang, 'parkedCarFallback')}
                 </strong>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button

@@ -254,5 +254,121 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('147'), findsWidgets);
     });
+
+    test('AlertProfileConfig round-trips in PreferencesRepository and tracks customization', () async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = await PreferencesRepository.open();
+
+      final customProfiles = Map<AlertProfile, AlertProfileConfig>.from(
+        resolveAlertProfiles(null),
+      )..[AlertProfile.medium] = defaultAlertProfileConfig(AlertProfile.medium)
+          .copyWith(alarmTone: AlarmTone.bell, ttsAlerts: true);
+
+      await repo.savePatch(
+        StoredPreferences(
+          alertProfile: AlertProfile.medium,
+          alertProfiles: customProfiles,
+          alarmTone: AlarmTone.bell,
+          ttsAlerts: true,
+        ),
+      );
+
+      final loaded = repo.load();
+      expect(
+        isAlertProfileCustomized(loaded.alertProfiles, AlertProfile.medium),
+        isTrue,
+      );
+      expect(
+        isAlertProfileCustomized(loaded.alertProfiles, AlertProfile.soft),
+        isFalse,
+      );
+      expect(loaded.alertProfiles?[AlertProfile.medium]?.alarmTone, AlarmTone.bell);
+      expect(loaded.alertProfiles?[AlertProfile.medium]?.ttsAlerts, isTrue);
+
+      final exported = exportPreferencesJson(loaded);
+      final reimported = parseImportedPreferencesJson(exported);
+      expect(
+        reimported.alertProfiles?[AlertProfile.medium]?.alarmTone,
+        AlarmTone.bell,
+      );
+      expect(reimported.alertProfiles?[AlertProfile.medium]?.ttsAlerts, isTrue);
+    });
+
+    testWidgets('Settings sheet preserves custom edits across alert profile switches and supports Save/Reset buttons', (tester) async {
+      tester.view.physicalSize = const Size(480, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final patches = <StoredPreferences>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParkingSettingsScreen(
+            darkMode: true,
+            lang: AppLang.es,
+            prefs: const StoredPreferences(
+              language: AppLanguagePreference.es,
+              alertProfile: AlertProfile.medium,
+              alarmTone: AlarmTone.defaultTone,
+              vibrationPattern: VibrationPattern.rapidPulses,
+              soundAlerts: true,
+              hapticAlerts: true,
+              ttsAlerts: false,
+            ),
+            hasGps: true,
+            hasSearchAnchor: false,
+            clockStatus: stubClock,
+            alarmService: ParkingAlarmService(),
+            onApplyPatch: (patch) => patches.add(patch),
+            onImportAll: (_) {},
+            onResetDefaults: () async {},
+            onSyncClock: () async => stubClock,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Alerts category
+      await tester.tap(find.byKey(const ValueKey('settings-hub-alerts')));
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.byKey(const ValueKey('save-alert-profile-btn'));
+      final resetBtn = find.byKey(const ValueKey('reset-alert-profile-btn'));
+      final resetAllBtn =
+          find.byKey(const ValueKey('reset-all-alert-profiles-btn'));
+      expect(saveBtn, findsOneWidget);
+      expect(resetBtn, findsOneWidget);
+      expect(resetAllBtn, findsOneWidget);
+
+      // Change tone to "Timbre clásico" (bell) while on Medium
+      final bellChip = find.text('Timbre clásico');
+      await tester.tap(bellChip);
+      await tester.pumpAndSettle();
+
+      // Explicitly tap Save to profile
+      final countBeforeSave = patches.length;
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(patches.length, greaterThan(countBeforeSave));
+      expect(
+        patches.last.alertProfiles?[AlertProfile.medium]?.alarmTone,
+        AlarmTone.bell,
+      );
+
+      // Switch to Intense then back to Medium -> custom bell is preserved!
+      await tester.tap(find.text('Intenso').first);
+      await tester.pumpAndSettle();
+      expect(patches.last.alertProfile, AlertProfile.intense);
+      expect(patches.last.alarmTone, AlarmTone.urgent);
+
+      await tester.tap(find.text('Medio').first);
+      await tester.pumpAndSettle();
+      expect(patches.last.alertProfile, AlertProfile.medium);
+      expect(patches.last.alarmTone, AlarmTone.bell);
+
+      // Tap Reset profile -> restores Medium back to defaultTone!
+      await tester.tap(resetBtn);
+      await tester.pumpAndSettle();
+      expect(patches.last.alarmTone, AlarmTone.defaultTone);
+    });
   });
 }

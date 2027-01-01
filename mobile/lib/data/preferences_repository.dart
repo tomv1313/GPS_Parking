@@ -297,10 +297,104 @@ class SearchHistoryItem {
   }
 }
 
-StoredPreferences alertProfilePreset(AlertProfile profile) {
+class AlertProfileConfig {
+  const AlertProfileConfig({
+    required this.alarmTone,
+    required this.vibrationPattern,
+    required this.vibrationOnly,
+    required this.soundAlerts,
+    required this.hapticAlerts,
+    required this.ttsAlerts,
+  });
+
+  final AlarmTone alarmTone;
+  final VibrationPattern vibrationPattern;
+  final bool vibrationOnly;
+  final bool soundAlerts;
+  final bool hapticAlerts;
+  final bool ttsAlerts;
+
+  AlertProfileConfig copyWith({
+    AlarmTone? alarmTone,
+    VibrationPattern? vibrationPattern,
+    bool? vibrationOnly,
+    bool? soundAlerts,
+    bool? hapticAlerts,
+    bool? ttsAlerts,
+  }) {
+    return AlertProfileConfig(
+      alarmTone: alarmTone ?? this.alarmTone,
+      vibrationPattern: vibrationPattern ?? this.vibrationPattern,
+      vibrationOnly: vibrationOnly ?? this.vibrationOnly,
+      soundAlerts: soundAlerts ?? this.soundAlerts,
+      hapticAlerts: hapticAlerts ?? this.hapticAlerts,
+      ttsAlerts: ttsAlerts ?? this.ttsAlerts,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'alarmTone': alarmTone.value,
+        'vibrationPattern': vibrationPattern.value,
+        'vibrationOnly': vibrationOnly,
+        'soundAlerts': soundAlerts,
+        'hapticAlerts': hapticAlerts,
+        'ttsAlerts': ttsAlerts,
+      };
+
+  static AlertProfileConfig? tryFromJson(
+    Object? raw,
+    AlertProfileConfig fallback,
+  ) {
+    if (raw is! Map) return null;
+    final tone = raw['alarmTone'] is String
+        ? AlarmTone.tryFromString(raw['alarmTone'] as String)
+        : null;
+    final vib = raw['vibrationPattern'] is String
+        ? VibrationPattern.tryFromString(raw['vibrationPattern'] as String)
+        : null;
+    return AlertProfileConfig(
+      alarmTone: tone ?? fallback.alarmTone,
+      vibrationPattern: vib ?? fallback.vibrationPattern,
+      vibrationOnly: raw['vibrationOnly'] is bool
+          ? raw['vibrationOnly'] as bool
+          : fallback.vibrationOnly,
+      soundAlerts: raw['soundAlerts'] is bool
+          ? raw['soundAlerts'] as bool
+          : fallback.soundAlerts,
+      hapticAlerts: raw['hapticAlerts'] is bool
+          ? raw['hapticAlerts'] as bool
+          : fallback.hapticAlerts,
+      ttsAlerts: raw['ttsAlerts'] is bool
+          ? raw['ttsAlerts'] as bool
+          : fallback.ttsAlerts,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AlertProfileConfig &&
+        other.alarmTone == alarmTone &&
+        other.vibrationPattern == vibrationPattern &&
+        other.vibrationOnly == vibrationOnly &&
+        other.soundAlerts == soundAlerts &&
+        other.hapticAlerts == hapticAlerts &&
+        other.ttsAlerts == ttsAlerts;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        alarmTone,
+        vibrationPattern,
+        vibrationOnly,
+        soundAlerts,
+        hapticAlerts,
+        ttsAlerts,
+      );
+}
+
+AlertProfileConfig defaultAlertProfileConfig(AlertProfile profile) {
   return switch (profile) {
-    AlertProfile.soft => const StoredPreferences(
-        alertProfile: AlertProfile.soft,
+    AlertProfile.soft => const AlertProfileConfig(
         alarmTone: AlarmTone.chime,
         vibrationPattern: VibrationPattern.gentle,
         vibrationOnly: false,
@@ -308,8 +402,7 @@ StoredPreferences alertProfilePreset(AlertProfile profile) {
         hapticAlerts: true,
         ttsAlerts: false,
       ),
-    AlertProfile.medium => const StoredPreferences(
-        alertProfile: AlertProfile.medium,
+    AlertProfile.medium => const AlertProfileConfig(
         alarmTone: AlarmTone.defaultTone,
         vibrationPattern: VibrationPattern.rapidPulses,
         vibrationOnly: false,
@@ -317,8 +410,7 @@ StoredPreferences alertProfilePreset(AlertProfile profile) {
         hapticAlerts: true,
         ttsAlerts: false,
       ),
-    AlertProfile.intense => const StoredPreferences(
-        alertProfile: AlertProfile.intense,
+    AlertProfile.intense => const AlertProfileConfig(
         alarmTone: AlarmTone.urgent,
         vibrationPattern: VibrationPattern.intense,
         vibrationOnly: false,
@@ -327,6 +419,36 @@ StoredPreferences alertProfilePreset(AlertProfile profile) {
         ttsAlerts: true,
       ),
   };
+}
+
+Map<AlertProfile, AlertProfileConfig> resolveAlertProfiles(
+  Map<AlertProfile, AlertProfileConfig>? saved,
+) {
+  return {
+    for (final id in AlertProfile.values)
+      id: saved?[id] ?? defaultAlertProfileConfig(id),
+  };
+}
+
+bool isAlertProfileCustomized(
+  Map<AlertProfile, AlertProfileConfig>? saved,
+  AlertProfile profile,
+) {
+  final current = resolveAlertProfiles(saved)[profile]!;
+  return current != defaultAlertProfileConfig(profile);
+}
+
+StoredPreferences alertProfilePreset(AlertProfile profile) {
+  final cfg = defaultAlertProfileConfig(profile);
+  return StoredPreferences(
+    alertProfile: profile,
+    alarmTone: cfg.alarmTone,
+    vibrationPattern: cfg.vibrationPattern,
+    vibrationOnly: cfg.vibrationOnly,
+    soundAlerts: cfg.soundAlerts,
+    hapticAlerts: cfg.hapticAlerts,
+    ttsAlerts: cfg.ttsAlerts,
+  );
 }
 
 class StoredPreferences {
@@ -357,6 +479,7 @@ class StoredPreferences {
     this.promptParkingNotePhoto,
     this.autoOfferCalendarIcs,
     this.alertProfile,
+    this.alertProfiles,
     this.alarmTone,
     this.vibrationPattern,
     this.vibrationOnly,
@@ -422,6 +545,7 @@ class StoredPreferences {
   final bool? promptParkingNotePhoto;
   final bool? autoOfferCalendarIcs;
   final AlertProfile? alertProfile;
+  final Map<AlertProfile, AlertProfileConfig>? alertProfiles;
   final AlarmTone? alarmTone;
   final VibrationPattern? vibrationPattern;
   final bool? vibrationOnly;
@@ -506,6 +630,12 @@ class StoredPreferences {
       out['autoOfferCalendarIcs'] = autoOfferCalendarIcs;
     }
     if (alertProfile != null) out['alertProfile'] = alertProfile!.value;
+    if (alertProfiles != null && alertProfiles!.isNotEmpty) {
+      out['alertProfiles'] = {
+        for (final entry in alertProfiles!.entries)
+          entry.key.value: entry.value.toJson(),
+      };
+    }
     if (alarmTone != null) out['alarmTone'] = alarmTone!.value;
     if (vibrationPattern != null) out['vibrationPattern'] = vibrationPattern!.value;
     if (vibrationOnly != null) out['vibrationOnly'] = vibrationOnly;
@@ -779,6 +909,19 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final alertProfile = raw['alertProfile'] is String
       ? AlertProfile.tryFromString(raw['alertProfile'] as String)
       : null;
+  Map<AlertProfile, AlertProfileConfig>? alertProfiles;
+  if (raw['alertProfiles'] is Map) {
+    final rawProfiles = raw['alertProfiles'] as Map;
+    final parsed = <AlertProfile, AlertProfileConfig>{};
+    for (final id in AlertProfile.values) {
+      final cfg = AlertProfileConfig.tryFromJson(
+        rawProfiles[id.value],
+        defaultAlertProfileConfig(id),
+      );
+      if (cfg != null) parsed[id] = cfg;
+    }
+    if (parsed.isNotEmpty) alertProfiles = parsed;
+  }
   final alarmTone = raw['alarmTone'] is String
       ? AlarmTone.tryFromString(raw['alarmTone'] as String)
       : null;
@@ -966,6 +1109,7 @@ StoredPreferences sanitizePreferences(Object? raw) {
     promptParkingNotePhoto: promptParkingNotePhoto,
     autoOfferCalendarIcs: autoOfferCalendarIcs,
     alertProfile: alertProfile,
+    alertProfiles: alertProfiles,
     alarmTone: alarmTone,
     vibrationPattern: vibrationPattern,
     vibrationOnly: vibrationOnly,

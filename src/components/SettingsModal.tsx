@@ -18,6 +18,7 @@ import {
   Palette,
   Phone,
   RotateCcw,
+  Save,
   Search,
   ShieldCheck,
   Sliders,
@@ -41,11 +42,15 @@ import {
   type CoordinateFormat,
 } from '../core/i18n';
 import {
-  alertProfilePreset,
+  applyAlertProfile,
   exportPreferencesJson,
+  isAlertProfileCustomized,
   parseImportedPreferencesJson,
+  resetAlertProfiles,
+  saveAlertProfileConfig,
   type AlarmTone,
   type AlertProfile,
+  type AlertProfilesMap,
   type KeepScreenOnMode,
   type MapOrientation,
   type NearbyAnchorMode,
@@ -85,6 +90,7 @@ export interface ParkingSettingsState {
   hapticAlerts: boolean;
   soundAlerts: boolean;
   alertProfile: AlertProfile;
+  alertProfiles: AlertProfilesMap;
   alarmTone: AlarmTone;
   vibrationPattern: VibrationPattern;
   vibrationOnly: boolean;
@@ -918,7 +924,26 @@ export function SettingsModal({
             </div>
 
             <div>
-              <span className="field-label">{t(lang, 'alertProfileTitle')}</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                <span className="field-label" style={{ marginBottom: 0 }}>
+                  {t(lang, 'alertProfileTitle')}
+                </span>
+                {isAlertProfileCustomized(settings.alertProfiles, settings.alertProfile) && (
+                  <span
+                    className="badge"
+                    style={{
+                      fontSize: '0.68rem',
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      background: 'rgba(14, 165, 233, 0.14)',
+                      color: 'var(--primary)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {t(lang, 'alertProfileCustomizedBadge')}
+                  </span>
+                )}
+              </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 {(
                   [
@@ -931,12 +956,78 @@ export function SettingsModal({
                     key={val}
                     type="button"
                     className={`btn chip ${settings.alertProfile === val ? 'primary' : ''}`}
-                    onClick={() => onChange(alertProfilePreset(val))}
+                    onClick={() => onChange(applyAlertProfile(settings, val))}
                   >
                     {lbl}
                   </button>
                 ))}
               </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                <button
+                  type="button"
+                  id="save-alert-profile-btn"
+                  className="btn primary"
+                  style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                  onClick={() => {
+                    const savedPatch = saveAlertProfileConfig(settings);
+                    onChange(savedPatch);
+                    const profileLabel =
+                      settings.alertProfile === 'soft'
+                        ? t(lang, 'alertProfileSoft')
+                        : settings.alertProfile === 'intense'
+                          ? t(lang, 'alertProfileIntense')
+                          : t(lang, 'alertProfileMedium');
+                    onNotify(
+                      t(lang, 'alertProfileTitle'),
+                      t(lang, 'alertProfileSavedToast', { profile: profileLabel }),
+                      'ok',
+                    );
+                  }}
+                >
+                  <Save size={13} /> {t(lang, 'saveAlertProfileBtn')}
+                </button>
+                <button
+                  type="button"
+                  id="reset-alert-profile-btn"
+                  className="btn"
+                  style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                  onClick={() => {
+                    onChange(resetAlertProfiles(settings, false));
+                    const profileLabel =
+                      settings.alertProfile === 'soft'
+                        ? t(lang, 'alertProfileSoft')
+                        : settings.alertProfile === 'intense'
+                          ? t(lang, 'alertProfileIntense')
+                          : t(lang, 'alertProfileMedium');
+                    onNotify(
+                      t(lang, 'alertProfileTitle'),
+                      t(lang, 'alertProfileResetToast', { profile: profileLabel }),
+                      'info',
+                    );
+                  }}
+                >
+                  <RotateCcw size={13} /> {t(lang, 'resetAlertProfileBtn')}
+                </button>
+                <button
+                  type="button"
+                  id="reset-all-alert-profiles-btn"
+                  className="btn"
+                  style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                  onClick={() => {
+                    onChange(resetAlertProfiles(settings, true));
+                    onNotify(
+                      t(lang, 'alertProfileTitle'),
+                      t(lang, 'alertProfilesAllResetToast'),
+                      'info',
+                    );
+                  }}
+                >
+                  {t(lang, 'resetAllAlertProfilesBtn')}
+                </button>
+              </div>
+              <small style={{ display: 'block', marginTop: 6, color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                {t(lang, 'alertProfileHelperHint')}
+              </small>
             </div>
 
             <div>
@@ -954,7 +1045,7 @@ export function SettingsModal({
                     key={val}
                     type="button"
                     className={`btn chip ${settings.alarmTone === val ? 'primary' : ''}`}
-                    onClick={() => onChange({ alarmTone: val })}
+                    onClick={() => onChange(saveAlertProfileConfig(settings, { alarmTone: val }))}
                   >
                     {lbl}
                   </button>
@@ -977,7 +1068,7 @@ export function SettingsModal({
                     key={val}
                     type="button"
                     className={`btn chip ${settings.vibrationPattern === val ? 'primary' : ''}`}
-                    onClick={() => onChange({ vibrationPattern: val })}
+                    onClick={() => onChange(saveAlertProfileConfig(settings, { vibrationPattern: val }))}
                   >
                     {lbl}
                   </button>
@@ -993,7 +1084,7 @@ export function SettingsModal({
               <input
                 type="checkbox"
                 checked={settings.vibrationOnly}
-                onChange={(e) => onChange({ vibrationOnly: e.target.checked })}
+                onChange={(e) => onChange(saveAlertProfileConfig(settings, { vibrationOnly: e.target.checked }))}
               />
             </label>
 
@@ -1006,7 +1097,7 @@ export function SettingsModal({
                 type="checkbox"
                 disabled={settings.vibrationOnly}
                 checked={settings.soundAlerts}
-                onChange={(e) => onChange({ soundAlerts: e.target.checked })}
+                onChange={(e) => onChange(saveAlertProfileConfig(settings, { soundAlerts: e.target.checked }))}
               />
             </label>
 
@@ -1018,7 +1109,7 @@ export function SettingsModal({
               <input
                 type="checkbox"
                 checked={settings.hapticAlerts}
-                onChange={(e) => onChange({ hapticAlerts: e.target.checked })}
+                onChange={(e) => onChange(saveAlertProfileConfig(settings, { hapticAlerts: e.target.checked }))}
               />
             </label>
 
@@ -1030,7 +1121,7 @@ export function SettingsModal({
               <input
                 type="checkbox"
                 checked={settings.ttsAlerts}
-                onChange={(e) => onChange({ ttsAlerts: e.target.checked })}
+                onChange={(e) => onChange(saveAlertProfileConfig(settings, { ttsAlerts: e.target.checked }))}
               />
             </label>
 

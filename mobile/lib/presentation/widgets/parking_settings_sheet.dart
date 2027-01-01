@@ -127,6 +127,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   late bool _promptParkingNotePhoto;
   late bool _autoOfferCalendarIcs;
   late AlertProfile _alertProfile;
+  late Map<AlertProfile, AlertProfileConfig> _alertProfiles;
   late AlarmTone _alarmTone;
   late VibrationPattern _vibrationPattern;
   late bool _vibrationOnly;
@@ -227,6 +228,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _promptParkingNotePhoto = p.promptParkingNotePhoto ?? false;
     _autoOfferCalendarIcs = p.autoOfferCalendarIcs ?? false;
     _alertProfile = p.alertProfile ?? AlertProfile.medium;
+    _alertProfiles = resolveAlertProfiles(p.alertProfiles);
     _alarmTone = p.alarmTone ?? AlarmTone.defaultTone;
     _vibrationPattern = p.vibrationPattern ?? VibrationPattern.rapidPulses;
     _vibrationOnly = p.vibrationOnly ?? false;
@@ -310,6 +312,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         promptParkingNotePhoto: _promptParkingNotePhoto,
         autoOfferCalendarIcs: _autoOfferCalendarIcs,
         alertProfile: _alertProfile,
+        alertProfiles: _alertProfiles,
         alarmTone: _alarmTone,
         vibrationPattern: _vibrationPattern,
         vibrationOnly: _vibrationOnly,
@@ -401,18 +404,161 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _patch(StoredPreferences(layerChipOrder: def));
   }
 
+  String _alertProfileName(ParkingStrings tr, AlertProfile profile) {
+    return switch (profile) {
+      AlertProfile.soft => tr.s('alertProfileSoft'),
+      AlertProfile.medium => tr.s('alertProfileMedium'),
+      AlertProfile.intense => tr.s('alertProfileIntense'),
+    };
+  }
+
+  AlertProfileConfig _currentAlertConfig() => AlertProfileConfig(
+        alarmTone: _alarmTone,
+        vibrationPattern: _vibrationPattern,
+        vibrationOnly: _vibrationOnly,
+        soundAlerts: _soundAlerts,
+        hapticAlerts: _hapticAlerts,
+        ttsAlerts: _ttsAlerts,
+      );
+
   void _applyAlertProfile(AlertProfile profile) {
-    final preset = alertProfilePreset(profile);
+    final resolved = resolveAlertProfiles(_alertProfiles);
+    final cfg = resolved[profile]!;
     setState(() {
       _alertProfile = profile;
-      _alarmTone = preset.alarmTone ?? _alarmTone;
-      _vibrationPattern = preset.vibrationPattern ?? _vibrationPattern;
-      _vibrationOnly = preset.vibrationOnly ?? false;
-      _soundAlerts = preset.soundAlerts ?? true;
-      _hapticAlerts = preset.hapticAlerts ?? true;
-      _ttsAlerts = preset.ttsAlerts ?? false;
+      _alertProfiles = resolved;
+      _alarmTone = cfg.alarmTone;
+      _vibrationPattern = cfg.vibrationPattern;
+      _vibrationOnly = cfg.vibrationOnly;
+      _soundAlerts = cfg.soundAlerts;
+      _hapticAlerts = cfg.hapticAlerts;
+      _ttsAlerts = cfg.ttsAlerts;
     });
-    _patch(preset);
+    _patch(
+      StoredPreferences(
+        alertProfile: profile,
+        alertProfiles: resolved,
+        alarmTone: cfg.alarmTone,
+        vibrationPattern: cfg.vibrationPattern,
+        vibrationOnly: cfg.vibrationOnly,
+        soundAlerts: cfg.soundAlerts,
+        hapticAlerts: cfg.hapticAlerts,
+        ttsAlerts: cfg.ttsAlerts,
+      ),
+    );
+  }
+
+  void _patchAlertProfileField({
+    AlarmTone? alarmTone,
+    VibrationPattern? vibrationPattern,
+    bool? vibrationOnly,
+    bool? soundAlerts,
+    bool? hapticAlerts,
+    bool? ttsAlerts,
+  }) {
+    final nextCfg = _currentAlertConfig().copyWith(
+      alarmTone: alarmTone,
+      vibrationPattern: vibrationPattern,
+      vibrationOnly: vibrationOnly,
+      soundAlerts: soundAlerts,
+      hapticAlerts: hapticAlerts,
+      ttsAlerts: ttsAlerts,
+    );
+    final nextProfiles = Map<AlertProfile, AlertProfileConfig>.from(
+      resolveAlertProfiles(_alertProfiles),
+    )..[_alertProfile] = nextCfg;
+    setState(() {
+      _alarmTone = nextCfg.alarmTone;
+      _vibrationPattern = nextCfg.vibrationPattern;
+      _vibrationOnly = nextCfg.vibrationOnly;
+      _soundAlerts = nextCfg.soundAlerts;
+      _hapticAlerts = nextCfg.hapticAlerts;
+      _ttsAlerts = nextCfg.ttsAlerts;
+      _alertProfiles = nextProfiles;
+    });
+    _patch(
+      StoredPreferences(
+        alertProfiles: nextProfiles,
+        alarmTone: nextCfg.alarmTone,
+        vibrationPattern: nextCfg.vibrationPattern,
+        vibrationOnly: nextCfg.vibrationOnly,
+        soundAlerts: nextCfg.soundAlerts,
+        hapticAlerts: nextCfg.hapticAlerts,
+        ttsAlerts: nextCfg.ttsAlerts,
+      ),
+    );
+  }
+
+  void _saveActiveAlertProfile(ParkingStrings tr) {
+    final cfg = _currentAlertConfig();
+    final nextProfiles = Map<AlertProfile, AlertProfileConfig>.from(
+      resolveAlertProfiles(_alertProfiles),
+    )..[_alertProfile] = cfg;
+    setState(() => _alertProfiles = nextProfiles);
+    _patch(
+      StoredPreferences(
+        alertProfile: _alertProfile,
+        alertProfiles: nextProfiles,
+        alarmTone: cfg.alarmTone,
+        vibrationPattern: cfg.vibrationPattern,
+        vibrationOnly: cfg.vibrationOnly,
+        soundAlerts: cfg.soundAlerts,
+        hapticAlerts: cfg.hapticAlerts,
+        ttsAlerts: cfg.ttsAlerts,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tr.s('alertProfileSavedToast', {
+            'profile': _alertProfileName(tr, _alertProfile),
+          }),
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _resetAlertProfiles(ParkingStrings tr, {required bool all}) {
+    final nextProfiles = all
+        ? resolveAlertProfiles(null)
+        : (Map<AlertProfile, AlertProfileConfig>.from(
+            resolveAlertProfiles(_alertProfiles),
+          )..[_alertProfile] = defaultAlertProfileConfig(_alertProfile));
+    final cfg = nextProfiles[_alertProfile]!;
+    setState(() {
+      _alertProfiles = nextProfiles;
+      _alarmTone = cfg.alarmTone;
+      _vibrationPattern = cfg.vibrationPattern;
+      _vibrationOnly = cfg.vibrationOnly;
+      _soundAlerts = cfg.soundAlerts;
+      _hapticAlerts = cfg.hapticAlerts;
+      _ttsAlerts = cfg.ttsAlerts;
+    });
+    _patch(
+      StoredPreferences(
+        alertProfile: _alertProfile,
+        alertProfiles: nextProfiles,
+        alarmTone: cfg.alarmTone,
+        vibrationPattern: cfg.vibrationPattern,
+        vibrationOnly: cfg.vibrationOnly,
+        soundAlerts: cfg.soundAlerts,
+        hapticAlerts: cfg.hapticAlerts,
+        ttsAlerts: cfg.ttsAlerts,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          all
+              ? tr.s('alertProfilesAllResetToast')
+              : tr.s('alertProfileResetToast', {
+                  'profile': _alertProfileName(tr, _alertProfile),
+                }),
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   Future<void> _handleTestAlarm(ParkingStrings tr) async {
@@ -1441,11 +1587,35 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(
-              tr.s('alertProfileTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr.s('alertProfileTitle'),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (isAlertProfileCustomized(_alertProfiles, _alertProfile))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      tr.s('alertProfileCustomizedBadge'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             SegmentedButton<AlertProfile>(
@@ -1465,6 +1635,38 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ],
               selected: {_alertProfile},
               onSelectionChanged: (sel) => _applyAlertProfile(sel.first),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('save-alert-profile-btn'),
+                  onPressed: () => _saveActiveAlertProfile(tr),
+                  icon: const Icon(Icons.save_outlined, size: 16),
+                  label: Text(tr.s('saveAlertProfileBtn')),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('reset-alert-profile-btn'),
+                  onPressed: () => _resetAlertProfiles(tr, all: false),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                  label: Text(tr.s('resetAlertProfileBtn')),
+                ),
+                TextButton.icon(
+                  key: const ValueKey('reset-all-alert-profiles-btn'),
+                  onPressed: () => _resetAlertProfiles(tr, all: true),
+                  icon: const Icon(Icons.restore_rounded, size: 16),
+                  label: Text(tr.s('resetAllAlertProfilesBtn')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              tr.s('alertProfileHelperHint'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 10),
             Text(
@@ -1488,10 +1690,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     label: Text(entry.$2),
                     selected: _alarmTone == entry.$1,
                     visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _alarmTone = entry.$1);
-                      _patch(StoredPreferences(alarmTone: entry.$1));
-                    },
+                    onSelected: (_) =>
+                        _patchAlertProfileField(alarmTone: entry.$1),
                   ),
               ],
             ),
@@ -1517,20 +1717,15 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     label: Text(entry.$2),
                     selected: _vibrationPattern == entry.$1,
                     visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _vibrationPattern = entry.$1);
-                      _patch(StoredPreferences(vibrationPattern: entry.$1));
-                    },
+                    onSelected: (_) =>
+                        _patchAlertProfileField(vibrationPattern: entry.$1),
                   ),
               ],
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _vibrationOnly,
-              onChanged: (v) {
-                setState(() => _vibrationOnly = v);
-                _patch(StoredPreferences(vibrationOnly: v));
-              },
+              onChanged: (v) => _patchAlertProfileField(vibrationOnly: v),
               title: Text(tr.s('vibrationOnlyTitle')),
               subtitle: Text(tr.s('vibrationOnlySub')),
             ),
@@ -1539,20 +1734,14 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               value: _soundAlerts,
               onChanged: _vibrationOnly
                   ? null
-                  : (v) {
-                      setState(() => _soundAlerts = v);
-                      _patch(StoredPreferences(soundAlerts: v));
-                    },
+                  : (v) => _patchAlertProfileField(soundAlerts: v),
               title: Text(tr.s('soundAlertsTitle')),
               subtitle: Text(tr.s('soundAlertsSub')),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _hapticAlerts,
-              onChanged: (v) {
-                setState(() => _hapticAlerts = v);
-                _patch(StoredPreferences(hapticAlerts: v));
-              },
+              onChanged: (v) => _patchAlertProfileField(hapticAlerts: v),
               title: Text(tr.s('hapticAlertsTitle')),
               subtitle: Text(tr.s('hapticAlertsSub')),
             ),
@@ -1560,10 +1749,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               key: const ValueKey('settings-tts-tile'),
               contentPadding: EdgeInsets.zero,
               value: _ttsAlerts,
-              onChanged: (v) {
-                setState(() => _ttsAlerts = v);
-                _patch(StoredPreferences(ttsAlerts: v));
-              },
+              onChanged: (v) => _patchAlertProfileField(ttsAlerts: v),
               title: Text(tr.s('ttsAlertsTitle')),
               subtitle: Text(tr.s('ttsAlertsSub')),
             ),

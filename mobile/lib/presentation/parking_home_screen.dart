@@ -112,6 +112,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _promptParkingNotePhoto = false;
   bool _autoOfferCalendarIcs = false;
   AlertProfile _alertProfile = AlertProfile.medium;
+  Map<AlertProfile, AlertProfileConfig> _alertProfiles =
+      resolveAlertProfiles(null);
   AlarmTone _alarmTone = AlarmTone.defaultTone;
   VibrationPattern _vibrationPattern = VibrationPattern.rapidPulses;
   bool _vibrationOnly = false;
@@ -285,6 +287,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       promptParkingNotePhoto: _promptParkingNotePhoto,
       autoOfferCalendarIcs: _autoOfferCalendarIcs,
       alertProfile: _alertProfile,
+      alertProfiles: _alertProfiles,
       alarmTone: _alarmTone,
       vibrationPattern: _vibrationPattern,
       vibrationOnly: _vibrationOnly,
@@ -573,6 +576,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _promptParkingNotePhoto = stored.promptParkingNotePhoto ?? false;
         _autoOfferCalendarIcs = stored.autoOfferCalendarIcs ?? false;
         _alertProfile = stored.alertProfile ?? AlertProfile.medium;
+        _alertProfiles = resolveAlertProfiles(stored.alertProfiles);
         _alarmTone = stored.alarmTone ?? AlarmTone.defaultTone;
         _vibrationPattern = stored.vibrationPattern ?? VibrationPattern.rapidPulses;
         _vibrationOnly = stored.vibrationOnly ?? false;
@@ -935,6 +939,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _autoOfferCalendarIcs = patch.autoOfferCalendarIcs!;
       }
       if (patch.alertProfile != null) _alertProfile = patch.alertProfile!;
+      if (patch.alertProfiles != null) {
+        _alertProfiles = resolveAlertProfiles(patch.alertProfiles);
+      }
       if (patch.alarmTone != null) _alarmTone = patch.alarmTone!;
       if (patch.vibrationPattern != null) {
         _vibrationPattern = patch.vibrationPattern!;
@@ -1108,6 +1115,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _promptParkingNotePhoto = false;
       _autoOfferCalendarIcs = false;
       _alertProfile = AlertProfile.medium;
+      _alertProfiles = resolveAlertProfiles(null);
       _alarmTone = AlarmTone.defaultTone;
       _vibrationPattern = VibrationPattern.rapidPulses;
       _vibrationOnly = false;

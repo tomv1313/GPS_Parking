@@ -3,9 +3,13 @@ import test from 'node:test';
 
 import {
   alertProfilePreset,
+  applyAlertProfile,
   exportPreferencesJson,
+  isAlertProfileCustomized,
   parseImportedPreferencesJson,
+  resetAlertProfiles,
   sanitizePreferences,
+  saveAlertProfileConfig,
 } from '../src/core/preferences.ts';
 import { ALL_LAYER_CHIP_KEYS } from '../src/types/parking.ts';
 
@@ -141,4 +145,73 @@ test('exportPreferencesJson and parseImportedPreferencesJson preserve all 15 set
   assert.equal(restored.ttsAlerts, true);
   assert.equal(restored.vibrationOnly, true);
   assert.equal(restored.residentMibaLabel, 'Obelisco');
+});
+
+test('editable alert profiles persist changes across profile switches and reset cleanly', () => {
+  // Customize medium profile
+  const saved = saveAlertProfileConfig(
+    {
+      alertProfile: 'medium',
+      alarmTone: 'default',
+      vibrationPattern: 'rapidPulses',
+      vibrationOnly: false,
+      soundAlerts: true,
+      hapticAlerts: true,
+      ttsAlerts: false,
+    },
+    { alarmTone: 'bell', ttsAlerts: true },
+  );
+  assert.equal(saved.alarmTone, 'bell');
+  assert.equal(saved.ttsAlerts, true);
+  assert.equal(isAlertProfileCustomized(saved.alertProfiles, 'medium'), true);
+  assert.equal(isAlertProfileCustomized(saved.alertProfiles, 'soft'), false);
+
+  // Switch to intense and back to medium -> custom bell + ttsAlerts preserved!
+  const intense = applyAlertProfile({ alertProfile: 'medium', alertProfiles: saved.alertProfiles }, 'intense');
+  assert.equal(intense.alarmTone, 'urgent');
+  const backToMedium = applyAlertProfile(
+    { alertProfile: 'intense', alertProfiles: intense.alertProfiles },
+    'medium',
+  );
+  assert.equal(backToMedium.alarmTone, 'bell');
+  assert.equal(backToMedium.ttsAlerts, true);
+
+  // Round-trip through sanitizePreferences
+  const sanitized = sanitizePreferences({
+    alertProfile: 'medium',
+    alertProfiles: backToMedium.alertProfiles,
+  });
+  assert.equal(sanitized.alertProfiles?.medium?.alarmTone, 'bell');
+  assert.equal(sanitized.alertProfiles?.medium?.ttsAlerts, true);
+
+  // Reset only active profile (medium)
+  const resetSingle = resetAlertProfiles(
+    { alertProfile: 'medium', alertProfiles: backToMedium.alertProfiles },
+    false,
+  );
+  assert.equal(resetSingle.alarmTone, 'default');
+  assert.equal(resetSingle.ttsAlerts, false);
+  assert.equal(isAlertProfileCustomized(resetSingle.alertProfiles, 'medium'), false);
+
+  // Customize soft, then reset all
+  const savedSoft = saveAlertProfileConfig(
+    {
+      alertProfile: 'soft',
+      alertProfiles: resetSingle.alertProfiles,
+      alarmTone: 'chime',
+      vibrationPattern: 'gentle',
+      vibrationOnly: false,
+      soundAlerts: true,
+      hapticAlerts: true,
+      ttsAlerts: false,
+    },
+    { vibrationOnly: true },
+  );
+  assert.equal(isAlertProfileCustomized(savedSoft.alertProfiles, 'soft'), true);
+  const resetAll = resetAlertProfiles(
+    { alertProfile: 'soft', alertProfiles: savedSoft.alertProfiles },
+    true,
+  );
+  assert.equal(resetAll.vibrationOnly, false);
+  assert.equal(isAlertProfileCustomized(resetAll.alertProfiles, 'soft'), false);
 });

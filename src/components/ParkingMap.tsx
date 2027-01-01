@@ -1870,7 +1870,7 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
-    // 9. Active Parked Car marker
+    // 9. Active Parked Car marker (high-contrast electric magenta beacon, unused on map layers)
     map.addSource('parked-car', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
@@ -1880,8 +1880,11 @@ export const ParkingMap = memo(function ParkingMap({
       type: 'circle',
       source: 'parked-car',
       paint: {
-        'circle-radius': 16,
-        'circle-color': 'rgba(37, 99, 235, 0.25)',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 16, 15, 24, 18, 32],
+        'circle-color': 'rgba(255, 0, 128, 0.24)',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ff0080',
+        'circle-stroke-opacity': 0.85,
       },
     });
     map.addLayer({
@@ -1889,10 +1892,21 @@ export const ParkingMap = memo(function ParkingMap({
       type: 'circle',
       source: 'parked-car',
       paint: {
-        'circle-radius': 8,
-        'circle-color': '#2563eb',
-        'circle-stroke-width': 3,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 9, 15, 12, 18, 15],
+        'circle-color': '#ff0080',
+        'circle-stroke-width': 3.5,
         'circle-stroke-color': '#ffffff',
+      },
+    });
+    map.addLayer({
+      id: 'parked-car-core',
+      type: 'circle',
+      source: 'parked-car',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 3.2, 15, 4.2, 18, 5.2],
+        'circle-color': '#ffffff',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#111827',
       },
     });
 

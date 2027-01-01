@@ -1830,14 +1830,27 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
-    // 10. Active Parked Car marker
+    // 10. Active Parked Car marker (high-contrast electric magenta beacon, unused on map layers)
     {
       'id': 'parked-car-halo',
       'type': 'circle',
       'source': parkedCarSourceId,
       'paint': {
-        'circle-radius': 16,
-        'circle-color': 'rgba(37, 99, 235, 0.25)',
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          16,
+          15,
+          24,
+          18,
+          32,
+        ],
+        'circle-color': 'rgba(255, 0, 128, 0.24)',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ff0080',
+        'circle-stroke-opacity': 0.85,
       },
     },
     {
@@ -1845,10 +1858,41 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       'type': 'circle',
       'source': parkedCarSourceId,
       'paint': {
-        'circle-radius': 8,
-        'circle-color': '#2563eb',
-        'circle-stroke-width': 3,
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          9,
+          15,
+          12,
+          18,
+          15,
+        ],
+        'circle-color': '#ff0080',
+        'circle-stroke-width': 3.5,
         'circle-stroke-color': '#ffffff',
+      },
+    },
+    {
+      'id': 'parked-car-core',
+      'type': 'circle',
+      'source': parkedCarSourceId,
+      'paint': {
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          3.2,
+          15,
+          4.2,
+          18,
+          5.2,
+        ],
+        'circle-color': '#ffffff',
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#111827',
       },
     },
 

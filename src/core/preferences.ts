@@ -28,6 +28,17 @@ export type KeepScreenOnMode = 'never' | 'activeSession' | 'charging' | 'always'
 export type PreferredNavApp = 'ask' | 'google_maps' | 'waze' | 'organic_maps' | 'osmand';
 export type TtsAudioChannel = 'navigation' | 'media' | 'alarm';
 
+export interface AlertProfileConfig {
+  alarmTone: AlarmTone;
+  vibrationPattern: VibrationPattern;
+  vibrationOnly: boolean;
+  soundAlerts: boolean;
+  hapticAlerts: boolean;
+  ttsAlerts: boolean;
+}
+
+export type AlertProfilesMap = Record<AlertProfile, AlertProfileConfig>;
+
 export interface SearchHistoryItem {
   label: string;
   sub?: string;
@@ -66,6 +77,7 @@ export interface StoredPreferences {
   promptParkingNotePhoto?: boolean;
   autoOfferCalendarIcs?: boolean;
   alertProfile?: AlertProfile;
+  alertProfiles?: Partial<AlertProfilesMap>;
   alarmTone?: AlarmTone;
   vibrationPattern?: VibrationPattern;
   vibrationOnly?: boolean;
@@ -151,19 +163,9 @@ export const DEFAULT_CABA_VIEW: MapViewport = {
   zoom: 15,
 };
 
-export function alertProfilePreset(profile: AlertProfile): Pick<
-  StoredPreferences,
-  | 'alertProfile'
-  | 'alarmTone'
-  | 'vibrationPattern'
-  | 'vibrationOnly'
-  | 'soundAlerts'
-  | 'hapticAlerts'
-  | 'ttsAlerts'
-> {
+export function defaultAlertProfileConfig(profile: AlertProfile): AlertProfileConfig {
   if (profile === 'soft') {
     return {
-      alertProfile: 'soft',
       alarmTone: 'chime',
       vibrationPattern: 'gentle',
       vibrationOnly: false,
@@ -174,7 +176,6 @@ export function alertProfilePreset(profile: AlertProfile): Pick<
   }
   if (profile === 'intense') {
     return {
-      alertProfile: 'intense',
       alarmTone: 'urgent',
       vibrationPattern: 'intense',
       vibrationOnly: false,
@@ -184,13 +185,159 @@ export function alertProfilePreset(profile: AlertProfile): Pick<
     };
   }
   return {
-    alertProfile: 'medium',
     alarmTone: 'default',
     vibrationPattern: 'rapidPulses',
     vibrationOnly: false,
     soundAlerts: true,
     hapticAlerts: true,
     ttsAlerts: false,
+  };
+}
+
+export function resolveAlertProfiles(
+  saved?: Partial<AlertProfilesMap>,
+): AlertProfilesMap {
+  return {
+    soft: { ...defaultAlertProfileConfig('soft'), ...(saved?.soft ?? {}) },
+    medium: { ...defaultAlertProfileConfig('medium'), ...(saved?.medium ?? {}) },
+    intense: { ...defaultAlertProfileConfig('intense'), ...(saved?.intense ?? {}) },
+  };
+}
+
+export function isAlertProfileCustomized(
+  saved: Partial<AlertProfilesMap> | undefined,
+  profile: AlertProfile,
+): boolean {
+  const resolved = resolveAlertProfiles(saved)[profile];
+  const def = defaultAlertProfileConfig(profile);
+  return (
+    resolved.alarmTone !== def.alarmTone ||
+    resolved.vibrationPattern !== def.vibrationPattern ||
+    resolved.vibrationOnly !== def.vibrationOnly ||
+    resolved.soundAlerts !== def.soundAlerts ||
+    resolved.hapticAlerts !== def.hapticAlerts ||
+    resolved.ttsAlerts !== def.ttsAlerts
+  );
+}
+
+export function alertProfilePreset(profile: AlertProfile): Pick<
+  StoredPreferences,
+  | 'alertProfile'
+  | 'alarmTone'
+  | 'vibrationPattern'
+  | 'vibrationOnly'
+  | 'soundAlerts'
+  | 'hapticAlerts'
+  | 'ttsAlerts'
+> {
+  return {
+    alertProfile: profile,
+    ...defaultAlertProfileConfig(profile),
+  };
+}
+
+export interface AlertProfilePatch extends AlertProfileConfig {
+  alertProfile?: AlertProfile;
+  alertProfiles: AlertProfilesMap;
+}
+
+export function applyAlertProfile(
+  current: Pick<StoredPreferences, 'alertProfile' | 'alertProfiles'>,
+  target: AlertProfile,
+): AlertProfilePatch & { alertProfile: AlertProfile } {
+  const profiles = resolveAlertProfiles(current.alertProfiles);
+  const cfg = profiles[target];
+  return {
+    alertProfile: target,
+    alertProfiles: profiles,
+    alarmTone: cfg.alarmTone,
+    vibrationPattern: cfg.vibrationPattern,
+    vibrationOnly: cfg.vibrationOnly,
+    soundAlerts: cfg.soundAlerts,
+    hapticAlerts: cfg.hapticAlerts,
+    ttsAlerts: cfg.ttsAlerts,
+  };
+}
+
+export function saveAlertProfileConfig(
+  current: {
+    alertProfile: AlertProfile;
+    alertProfiles?: Partial<AlertProfilesMap>;
+    alarmTone: AlarmTone;
+    vibrationPattern: VibrationPattern;
+    vibrationOnly: boolean;
+    soundAlerts: boolean;
+    hapticAlerts: boolean;
+    ttsAlerts: boolean;
+  },
+  patch?: Partial<AlertProfileConfig>,
+): AlertProfilePatch {
+  const nextCfg: AlertProfileConfig = {
+    alarmTone: patch?.alarmTone ?? current.alarmTone,
+    vibrationPattern: patch?.vibrationPattern ?? current.vibrationPattern,
+    vibrationOnly: patch?.vibrationOnly ?? current.vibrationOnly,
+    soundAlerts: patch?.soundAlerts ?? current.soundAlerts,
+    hapticAlerts: patch?.hapticAlerts ?? current.hapticAlerts,
+    ttsAlerts: patch?.ttsAlerts ?? current.ttsAlerts,
+  };
+  const profiles = resolveAlertProfiles(current.alertProfiles);
+  profiles[current.alertProfile] = nextCfg;
+  return {
+    alertProfiles: profiles,
+    ...nextCfg,
+  };
+}
+
+export function resetAlertProfiles(
+  current: {
+    alertProfile: AlertProfile;
+    alertProfiles?: Partial<AlertProfilesMap>;
+  },
+  all = false,
+): AlertProfilePatch & { alertProfile: AlertProfile } {
+  const profiles = all
+    ? resolveAlertProfiles(undefined)
+    : {
+        ...resolveAlertProfiles(current.alertProfiles),
+        [current.alertProfile]: defaultAlertProfileConfig(current.alertProfile),
+      };
+  const cfg = profiles[current.alertProfile];
+  return {
+    alertProfile: current.alertProfile,
+    alertProfiles: profiles,
+    alarmTone: cfg.alarmTone,
+    vibrationPattern: cfg.vibrationPattern,
+    vibrationOnly: cfg.vibrationOnly,
+    soundAlerts: cfg.soundAlerts,
+    hapticAlerts: cfg.hapticAlerts,
+    ttsAlerts: cfg.ttsAlerts,
+  };
+}
+
+function sanitizeAlertProfileConfig(
+  raw: unknown,
+  fallback: AlertProfileConfig,
+): AlertProfileConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  return {
+    alarmTone:
+      typeof obj.alarmTone === 'string' && VALID_ALARM_TONES.has(obj.alarmTone as AlarmTone)
+        ? (obj.alarmTone as AlarmTone)
+        : fallback.alarmTone,
+    vibrationPattern:
+      typeof obj.vibrationPattern === 'string' &&
+      VALID_VIBRATION_PATTERNS.has(obj.vibrationPattern as VibrationPattern)
+        ? (obj.vibrationPattern as VibrationPattern)
+        : fallback.vibrationPattern,
+    vibrationOnly:
+      typeof obj.vibrationOnly === 'boolean' ? obj.vibrationOnly : fallback.vibrationOnly,
+    soundAlerts:
+      typeof obj.soundAlerts === 'boolean' ? obj.soundAlerts : fallback.soundAlerts,
+    hapticAlerts:
+      typeof obj.hapticAlerts === 'boolean' ? obj.hapticAlerts : fallback.hapticAlerts,
+    ttsAlerts:
+      typeof obj.ttsAlerts === 'boolean' ? obj.ttsAlerts : fallback.ttsAlerts,
   };
 }
 
@@ -248,6 +395,17 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   }
   if (typeof p.alertProfile === 'string' && VALID_ALERT_PROFILES.has(p.alertProfile as AlertProfile)) {
     out.alertProfile = p.alertProfile as AlertProfile;
+  }
+  if (p.alertProfiles && typeof p.alertProfiles === 'object') {
+    const rawMap = p.alertProfiles as Record<string, unknown>;
+    const parsedProfiles: Partial<AlertProfilesMap> = {};
+    for (const id of ['soft', 'medium', 'intense'] as AlertProfile[]) {
+      const cfg = sanitizeAlertProfileConfig(rawMap[id], defaultAlertProfileConfig(id));
+      if (cfg) parsedProfiles[id] = cfg;
+    }
+    if (Object.keys(parsedProfiles).length > 0) {
+      out.alertProfiles = parsedProfiles;
+    }
   }
   if (typeof p.alarmTone === 'string' && VALID_ALARM_TONES.has(p.alarmTone as AlarmTone)) {
     out.alarmTone = p.alarmTone as AlarmTone;

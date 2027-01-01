@@ -21,6 +21,7 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
                 ParkingAlarmScheduler.cancelAlarm(context, markDismissedSessionId = sessionId)
             }
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
                 ParkingAlarmScheduler.rescheduleIfPending(context)
             }

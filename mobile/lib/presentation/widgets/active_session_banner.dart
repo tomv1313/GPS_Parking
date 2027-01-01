@@ -101,7 +101,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
         color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xFF2563EB), width: 1.2),
+          side: const BorderSide(color: Color(0xFFFF0080), width: 1.4),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -110,7 +110,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
               const Icon(
                 Icons.directions_car_filled_rounded,
                 size: 16,
-                color: Color(0xFF2563EB),
+                color: Color(0xFFFF0080),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -170,7 +170,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
       color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+        side: const BorderSide(color: Color(0xFFFF0080), width: 1.6),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
@@ -183,13 +183,13 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                 Container(
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF2563EB).withValues(alpha: 0.16),
+                    color: const Color(0xFFFF0080).withValues(alpha: 0.16),
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
                     Icons.directions_car_filled_rounded,
                     size: 16,
-                    color: Color(0xFF2563EB),
+                    color: Color(0xFFFF0080),
                   ),
                 ),
                 const SizedBox(width: 8),
