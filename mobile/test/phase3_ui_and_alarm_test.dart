@@ -808,15 +808,31 @@ void main() {
         );
         expect(mapRect.bottom, lessThanOrEqualTo(820.0 - 48.0));
 
-        // First-launch mandatory clickwrap legal modal appears automatically
+        // First-launch mandatory scrollwrap + checkbox legal modal appears automatically
         expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsOneWidget);
 
-        // Tapping outside barrier cannot dismiss mandatory modal
+        // Tapping outside barrier or tapping Continue before scrolling/checking cannot dismiss modal
         await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('legal-dialog-accept-btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsOneWidget);
 
-        // Explicit acceptance closes modal and persists v1 + timestamp
+        // Scroll terms to the bottom to enable the acceptance checkbox
+        await tester.drag(
+          find.byKey(const ValueKey('legal-scroll-view')),
+          const Offset(0, -1200),
+        );
+        await tester.pumpAndSettle();
+
+        // Continue still stays disabled until the checkbox is checked
+        await tester.tap(find.byKey(const ValueKey('legal-dialog-accept-btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsOneWidget);
+
+        // Check acceptance box and tap Continue -> unlocks app & persists v1 + timestamp
+        await tester.tap(find.byKey(const ValueKey('legal-accept-checkbox')));
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const ValueKey('legal-dialog-accept-btn')),
         );
@@ -831,11 +847,12 @@ void main() {
           greaterThan(0),
         );
 
-        // Tapping attribution pill later re-opens full legal dialog voluntarily
+        // Tapping attribution pill later re-opens full legal dialog voluntarily (no checkbox required)
         await tester.tap(
           find.byKey(const ValueKey('map-attribution-legal-btn')),
         );
         await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-accept-checkbox')), findsNothing);
         expect(find.byKey(const ValueKey('legal-dialog-accept-btn')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('legal-dialog-accept-btn')));
         await tester.pumpAndSettle();

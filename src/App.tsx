@@ -31,6 +31,7 @@ import {
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
 import { StreetInspectBar } from './components/StreetInspectBar';
 import { ParkHereModal, type WebParkHereDraft, type WebParkHereSubmitData } from './components/ParkHereModal';
+import { LegalScrollwrapModal } from './components/LegalScrollwrapModal';
 import type { ParkingSettingsState } from './components/SettingsModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
@@ -5449,74 +5450,17 @@ export function App() {
         />
       )}
 
-      {/* Mandatory first-use clickwrap Terms & Legal Disclaimer modal (non-dismissible until accepted) */}
+      {/* Mandatory first-use scrollwrap + checkbox Terms & Legal Disclaimer modal (v1) */}
       {(!legalDisclaimerAccepted || legalDialogOpen) && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t(lang, 'legalNoticeTitle')}
-          style={{ zIndex: 1400 }}
-          onClick={(e) => {
-            if (legalDisclaimerAccepted && e.target === e.currentTarget) {
-              setLegalDialogOpen(false);
-            }
+        <LegalScrollwrapModal
+          lang={lang}
+          mandatory={!legalDisclaimerAccepted}
+          onAccept={() => {
+            acceptLegalDisclaimer();
+            setLegalDialogOpen(false);
           }}
-        >
-          <div className="modal-card" style={{ maxWidth: 490 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
-              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <AlertTriangle size={16} color="#d97706" />
-                {t(lang, 'legalNoticeTitle')}
-              </strong>
-              {legalDisclaimerAccepted && (
-                <button
-                  type="button"
-                  className="btn chip"
-                  onClick={() => setLegalDialogOpen(false)}
-                  aria-label={t(lang, 'close')}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-line', color: 'var(--fg)', maxHeight: '55vh', overflowY: 'auto' }}>
-              {t(lang, 'legalNoticeBody')}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <a
-                  href="/terms"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn chip"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  {t(lang, 'termsBtn')} <ExternalLink size={11} />
-                </a>
-                <a
-                  href="/privacy"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn chip"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  {t(lang, 'privacyPolicyBtn')} <ExternalLink size={11} />
-                </a>
-              </div>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => {
-                  acceptLegalDisclaimer();
-                  setLegalDialogOpen(false);
-                }}
-              >
-                {t(lang, 'legalNoticeAcceptBtn')}
-              </button>
-            </div>
-          </div>
-        </div>
+          onClose={() => setLegalDialogOpen(false)}
+        />
       )}
 
       {/* Voluntary Quick Guide Modal (accessible anytime via Settings) */}

@@ -1825,41 +1825,19 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       await showDialog<void>(
         context: context,
         barrierDismissible: !mandatory,
-        builder: (ctx) => PopScope(
-          canPop: !mandatory,
-          child: AlertDialog(
-            key: const ValueKey('legal-clickwrap-dialog'),
-            title: Row(
-              children: [
-                const Icon(Icons.gavel_rounded, size: 20),
-                const SizedBox(width: 8),
-                Expanded(child: Text(tr.s('legalNoticeTitle'))),
-              ],
-            ),
-            content: SingleChildScrollView(
-              child: Text(tr.s('legalNoticeBody')),
-            ),
-            actions: [
-              TextButton(
-                key: const ValueKey('legal-dialog-privacy-btn'),
-                onPressed: _handleOpenPrivacyPolicy,
-                child: Text(tr.s('privacyPolicyBtn')),
-              ),
-              TextButton(
-                key: const ValueKey('legal-dialog-terms-btn'),
-                onPressed: _handleOpenTerms,
-                child: Text(tr.s('termsBtn')),
-              ),
-              FilledButton(
-                key: const ValueKey('legal-dialog-accept-btn'),
-                onPressed: () {
-                  _acceptLegalDisclaimer();
-                  Navigator.of(ctx).pop();
-                },
-                child: Text(tr.s('legalNoticeAcceptBtn')),
-              ),
-            ],
-          ),
+        builder: (_) => _LegalScrollwrapDialog(
+          mandatory: mandatory,
+          title: tr.s('legalNoticeTitle'),
+          body: tr.s('legalNoticeBody'),
+          scrollHint: tr.s('legalScrollHint'),
+          checkboxLabel: tr.s('legalCheckboxLabel'),
+          continueLabel: tr.s('legalContinueBtn'),
+          closeLabel: tr.s('close'),
+          privacyLabel: tr.s('privacyPolicyBtn'),
+          termsLabel: tr.s('termsBtn'),
+          onOpenPrivacy: _handleOpenPrivacyPolicy,
+          onOpenTerms: _handleOpenTerms,
+          onAccepted: _acceptLegalDisclaimer,
         ),
       );
     } finally {
@@ -3455,6 +3433,226 @@ class _RoundMapButton extends StatelessWidget {
                     ? theme.colorScheme.primary
                     : theme.colorScheme.onSurface,
               ),
+      ),
+    );
+  }
+}
+
+class _LegalScrollwrapDialog extends StatefulWidget {
+  const _LegalScrollwrapDialog({
+    required this.mandatory,
+    required this.title,
+    required this.body,
+    required this.scrollHint,
+    required this.checkboxLabel,
+    required this.continueLabel,
+    required this.closeLabel,
+    required this.privacyLabel,
+    required this.termsLabel,
+    required this.onOpenPrivacy,
+    required this.onOpenTerms,
+    required this.onAccepted,
+  });
+
+  final bool mandatory;
+  final String title;
+  final String body;
+  final String scrollHint;
+  final String checkboxLabel;
+  final String continueLabel;
+  final String closeLabel;
+  final String privacyLabel;
+  final String termsLabel;
+  final VoidCallback onOpenPrivacy;
+  final VoidCallback onOpenTerms;
+  final VoidCallback onAccepted;
+
+  @override
+  State<_LegalScrollwrapDialog> createState() => _LegalScrollwrapDialogState();
+}
+
+class _LegalScrollwrapDialogState extends State<_LegalScrollwrapDialog> {
+  final ScrollController _scrollCtrl = ScrollController();
+  late bool _reachedEnd;
+  late bool _checked;
+
+  @override
+  void initState() {
+    super.initState();
+    _reachedEnd = !widget.mandatory;
+    _checked = !widget.mandatory;
+    if (widget.mandatory) {
+      _scrollCtrl.addListener(_checkScrollPosition);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkScrollPosition();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_checkScrollPosition);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _checkScrollPosition() {
+    if (!widget.mandatory || _reachedEnd || !_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.maxScrollExtent <= 4 || pos.pixels >= pos.maxScrollExtent - 12) {
+      if (mounted) {
+        setState(() => _reachedEnd = true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final canContinue = !widget.mandatory || (_reachedEnd && _checked);
+    final screenH = MediaQuery.sizeOf(context).height;
+    final maxBoxHeight =
+        (screenH * (widget.mandatory ? 0.28 : 0.42)).clamp(110.0, widget.mandatory ? 210.0 : 320.0);
+
+    return PopScope(
+      canPop: !widget.mandatory,
+      child: AlertDialog(
+        key: const ValueKey('legal-clickwrap-dialog'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+        contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        title: Row(
+          children: [
+            const Icon(Icons.gavel_rounded, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.title,
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxBoxHeight),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant,
+                      ),
+                      color: theme.colorScheme.surfaceContainerLowest,
+                    ),
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (_) {
+                        _checkScrollPosition();
+                        return false;
+                      },
+                      child: Scrollbar(
+                        controller: _scrollCtrl,
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          key: const ValueKey('legal-scroll-view'),
+                          controller: _scrollCtrl,
+                          padding: const EdgeInsets.all(10),
+                          child: Text(
+                            widget.body,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              height: 1.45,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.mandatory) ...[
+                if (!_reachedEnd)
+                  Padding(
+                    key: const ValueKey('legal-scroll-hint'),
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.arrow_downward_rounded,
+                          size: 14,
+                          color: Color(0xFFD97706),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            widget.scrollHint,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: const Color(0xFFD97706),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                CheckboxListTile(
+                  key: const ValueKey('legal-accept-checkbox'),
+                  value: _checked,
+                  onChanged: _reachedEnd
+                      ? (v) => setState(() => _checked = v ?? false)
+                      : null,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  dense: true,
+                  title: Text(
+                    widget.checkboxLabel,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      height: 1.3,
+                      color: _reachedEnd
+                          ? theme.colorScheme.onSurface
+                          : theme.disabledColor,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('legal-dialog-privacy-btn'),
+            onPressed: widget.onOpenPrivacy,
+            child: Text(widget.privacyLabel),
+          ),
+          TextButton(
+            key: const ValueKey('legal-dialog-terms-btn'),
+            onPressed: widget.onOpenTerms,
+            child: Text(widget.termsLabel),
+          ),
+          FilledButton(
+            key: const ValueKey('legal-dialog-accept-btn'),
+            onPressed: canContinue
+                ? () {
+                    if (widget.mandatory) {
+                      widget.onAccepted();
+                    }
+                    Navigator.of(context).pop();
+                  }
+                : null,
+            child: Text(
+              widget.mandatory ? widget.continueLabel : widget.closeLabel,
+            ),
+          ),
+        ],
       ),
     );
   }
