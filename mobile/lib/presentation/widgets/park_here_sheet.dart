@@ -11,6 +11,7 @@ enum ParkHereSource {
   selectedPoint,
   gpsLocation,
   mapCenter,
+  activeSession,
 }
 
 class ParkHereDraft {
@@ -49,10 +50,10 @@ class ParkHereSubmission {
   final bool showOngoingNotification;
 }
 
-/// Bottom sheet to confirm "Estacioné acá", add an optional note, choose stay
-/// duration OR fixed calendar departure time, pick alarm mode (Auto / Rule
-/// change / Exact date & time), and schedule a native Android AlarmManager alert.
-/// Fully localized in ES / EN / PT.
+/// Bottom sheet to confirm "Estacioné acá" (or edit an existing active parking
+/// alarm), add an optional note, choose stay duration OR fixed calendar
+/// departure time, pick alarm mode (Auto / Rule change / Exact date & time),
+/// and schedule a native Android AlarmManager alert. Fully localized in ES / EN / PT.
 class ParkHereSheet extends StatefulWidget {
   const ParkHereSheet({
     super.key,
@@ -64,6 +65,8 @@ class ParkHereSheet extends StatefulWidget {
     required this.initialReminderLeadMin,
     required this.holidays,
     this.existingSession,
+    this.editingSession,
+    this.initialShowOngoing = true,
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
   });
@@ -76,6 +79,8 @@ class ParkHereSheet extends StatefulWidget {
   final int initialReminderLeadMin;
   final Map<String, String> holidays;
   final ParkingSession? existingSession;
+  final ParkingSession? editingSession;
+  final bool initialShowOngoing;
   final AppLang lang;
   final CoordinateFormat coordinateFormat;
 
@@ -92,7 +97,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
   late int _stayHours;
   late bool _remEnabled;
   late int _remLeadMin;
-  bool _showOngoing = true;
+  late bool _showOngoing;
 
   // Advanced schedule (fixed calendar departure + exact alarm time)
   bool _advancedExpanded = false;
@@ -104,29 +109,56 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
   @override
   void initState() {
     super.initState();
+    final edit = widget.editingSession;
     final formattedAddr =
         formatCabaAddress(widget.draft.street, widget.draft.altura);
     _streetController = TextEditingController(
       text: formattedAddr.isNotEmpty
           ? formattedAddr
-          : formatCoordinates(
-              widget.draft.lat,
-              widget.draft.lng,
-              format: widget.coordinateFormat,
-            ),
+          : (widget.draft.street.isNotEmpty
+              ? widget.draft.street
+              : formatCoordinates(
+                  widget.draft.lat,
+                  widget.draft.lng,
+                  format: widget.coordinateFormat,
+                )),
     );
-    _noteController = TextEditingController();
-    _stayHours = widget.initialStayHours.clamp(1, 24);
-    _remEnabled = widget.initialReminderEnabled;
-    _remLeadMin = widget.initialReminderLeadMin.clamp(5, 720);
+    _noteController = TextEditingController(text: edit?.note ?? '');
+    _stayHours = (edit != null ? edit.stayHours.round() : widget.initialStayHours)
+        .clamp(1, 24);
+    _remEnabled = edit?.reminderEnabled ?? widget.initialReminderEnabled;
+    _remLeadMin = (edit?.reminderLeadMin ?? widget.initialReminderLeadMin)
+        .clamp(5, 720);
+    _showOngoing = widget.initialShowOngoing;
 
-    // Sensible initial fixed departure & exact alarm defaults aligned to ART.
+    // Sensible initial fixed departure & exact alarm defaults aligned to ART,
+    // pre-populated from editingSession when editing an active alarm.
     final defaultEnd = widget.startMs + _stayHours * 3600000;
-    _fixedEndMs = _roundToNext15Min(defaultEnd);
-    final defaultCustomAlarm = _fixedEndMs - _remLeadMin * 60000;
-    _customAlarmMs = defaultCustomAlarm > widget.liveNowMs + 60000
-        ? defaultCustomAlarm
-        : _roundToNext15Min(widget.liveNowMs + 30 * 60000);
+    if (edit?.plannedEndMs != null && edit!.plannedEndMs! > widget.startMs) {
+      _useFixedEnd = true;
+      _fixedEndMs = edit.plannedEndMs!;
+      _advancedExpanded = true;
+    } else {
+      _useFixedEnd = false;
+      _fixedEndMs = _roundToNext15Min(defaultEnd);
+    }
+
+    _alarmMode = edit?.alarmMode ?? ParkingAlarmMode.auto;
+    if (_alarmMode != ParkingAlarmMode.auto) {
+      _advancedExpanded = true;
+    }
+
+    if (edit?.customAlarmAtMs != null && edit!.customAlarmAtMs! > 0) {
+      _customAlarmMs = edit.customAlarmAtMs!;
+      if (_alarmMode == ParkingAlarmMode.customExactTime) {
+        _advancedExpanded = true;
+      }
+    } else {
+      final defaultCustomAlarm = _fixedEndMs - _remLeadMin * 60000;
+      _customAlarmMs = defaultCustomAlarm > widget.liveNowMs + 60000
+          ? defaultCustomAlarm
+          : _roundToNext15Min(widget.liveNowMs + 30 * 60000);
+    }
   }
 
   @override
@@ -237,6 +269,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
       ParkHereSource.selectedPoint => tr.s('parkSourceSelectedPoint'),
       ParkHereSource.gpsLocation => tr.s('parkSourceGps'),
       ParkHereSource.mapCenter => tr.s('parkSourceMapCenter'),
+      ParkHereSource.activeSession => tr.s('parkSourceActiveSession'),
     };
   }
 
@@ -245,13 +278,17 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
         ParkHereSource.selectedPoint => Icons.push_pin_outlined,
         ParkHereSource.gpsLocation => Icons.my_location_rounded,
         ParkHereSource.mapCenter => Icons.center_focus_strong_rounded,
+        ParkHereSource.activeSession => Icons.edit_notifications_rounded,
       };
 
   ParkingSession _buildSession(VeredaEvaluation ev) {
+    final edit = widget.editingSession;
     final isMetered = widget.draft.rule == RuleCode.meteredSimple ||
         widget.draft.rule == RuleCode.meteredProgressive;
     final blinkayAddr = isMetered
-        ? normalizeStreetForBlinkay(widget.draft.street, widget.draft.altura)
+        ? (edit != null && edit.blinkayAddress.isNotEmpty
+            ? edit.blinkayAddress
+            : normalizeStreetForBlinkay(widget.draft.street, widget.draft.altura))
         : '';
     final streetText = _streetController.text.trim();
     final useRawStreet = widget.draft.street.isNotEmpty &&
@@ -268,8 +305,8 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
         : null;
 
     return ParkingSession(
-      id: 'local_${widget.liveNowMs}',
-      ownerId: 'local',
+      id: edit?.id ?? 'local_${widget.liveNowMs}',
+      ownerId: edit?.ownerId ?? 'local',
       lat: widget.draft.lat,
       lng: widget.draft.lng,
       street: useRawStreet ? widget.draft.street : streetText,
@@ -279,7 +316,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
       rule: widget.draft.rule,
       tarifa: widget.draft.tarifa,
       blinkayAddress: blinkayAddr,
-      parkedAtMs: widget.startMs,
+      parkedAtMs: edit?.parkedAtMs ?? widget.startMs,
       stayHours: effectiveHours,
       reminderEnabled: _remEnabled,
       reminderLeadMin: _remLeadMin,
@@ -388,8 +425,12 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
               Row(
                 children: [
                   Icon(
-                    Icons.directions_car_filled_rounded,
-                    color: theme.colorScheme.primary,
+                    widget.editingSession != null
+                        ? Icons.edit_notifications_rounded
+                        : Icons.directions_car_filled_rounded,
+                    color: widget.editingSession != null
+                        ? const Color(0xFFFF0080)
+                        : theme.colorScheme.primary,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -397,7 +438,9 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          tr.s('parkHereTitle'),
+                          widget.editingSession != null
+                              ? tr.s('editParkHereTitle')
+                              : tr.s('parkHereTitle'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
@@ -462,7 +505,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                   ),
                 ],
               ),
-              if (existing != null) ...[
+              if (existing != null && widget.editingSession == null) ...[
                 const SizedBox(height: 8),
                 Container(
                   key: const ValueKey('park-overwrite-warning'),
@@ -982,9 +1025,11 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                       },
                 icon: const Icon(Icons.check_rounded),
                 label: Text(
-                  _remEnabled
-                      ? tr.s('saveCarAndAlarmBtn')
-                      : tr.s('saveCarOnlyBtn'),
+                  widget.editingSession != null
+                      ? tr.s('saveAlarmChangesBtn')
+                      : (_remEnabled
+                          ? tr.s('saveCarAndAlarmBtn')
+                          : tr.s('saveCarOnlyBtn')),
                 ),
               ),
             ],

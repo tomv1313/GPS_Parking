@@ -623,6 +623,7 @@ export function App() {
   const [submittingReport, setSubmittingReport] = useState<boolean>(false);
   const [savingParking, setSavingParking] = useState<boolean>(false);
   const [parkHereDraft, setParkHereDraft] = useState<WebParkHereDraft | null>(null);
+  const [editingSession, setEditingSession] = useState<ParkingSession | null>(null);
   const [legalDisclaimerAccepted, setLegalDisclaimerAccepted] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem('baquia_legal_disclaimer_accepted_v1') === '1';
@@ -1621,6 +1622,7 @@ export function App() {
     };
     lngLat: [number, number];
   }) => {
+    setEditingSession(null);
     setParkHereDraft({
       lat: vereda.lngLat[1],
       lng: vereda.lngLat[0],
@@ -1634,9 +1636,26 @@ export function App() {
     });
   };
 
-  // Save "Dónde estacioné" in Firestore (with deferred Google Sign-In)
+  const handleEditActiveSession = () => {
+    if (!activeSession) return;
+    setEditingSession(activeSession);
+    setParkHereDraft({
+      lat: activeSession.lat,
+      lng: activeSession.lng,
+      street: activeSession.street,
+      altura: activeSession.altura,
+      lado: activeSession.lado,
+      barrio: activeSession.barrio,
+      rule: activeSession.rule,
+      tarifa: activeSession.tarifa,
+      conv: 0,
+    });
+  };
+
+  // Save or update "Dónde estacioné" in Firestore (with deferred Google Sign-In)
   const handleConfirmParkHere = async (data: WebParkHereSubmitData) => {
     if (!parkHereDraft) return;
+    const editing = editingSession;
     setSavingParking(true);
     const curLang = langRef.current;
     try {
@@ -1649,7 +1668,7 @@ export function App() {
 
       const blinkayAddr =
         parkHereDraft.rule === 5 || parkHereDraft.rule === 6
-          ? normalizeStreetForBlinkay(parkHereDraft.street, parkHereDraft.altura)
+          ? editing?.blinkayAddress || normalizeStreetForBlinkay(parkHereDraft.street, parkHereDraft.altura)
           : '';
 
       const existingIds = sessions.map((s) => s.id);
@@ -1664,7 +1683,7 @@ export function App() {
           rule: parkHereDraft.rule,
           tarifa: parkHereDraft.tarifa,
           blinkayAddress: blinkayAddr,
-          parkedAtMs: activeStartMs,
+          parkedAtMs: editing ? editing.parkedAtMs : activeStartMs,
           stayHours: data.stayHours,
           reminderEnabled: data.reminderEnabled,
           reminderLeadMin: data.reminderLeadMin,
@@ -1681,9 +1700,10 @@ export function App() {
       setRemEnabled(data.reminderEnabled);
       setRemLeadMin(data.reminderLeadMin);
       setParkHereDraft(null);
+      setEditingSession(null);
 
       const computedTarget = computeSessionAlarmTarget(created, liveNowMs);
-      if (appSettingsRef.current.autoOfferCalendarIcs && computedTarget) {
+      if (!editing && appSettingsRef.current.autoOfferCalendarIcs && computedTarget) {
         downloadParkingReminderIcs({
           street: created.street,
           altura: created.altura,
@@ -1701,11 +1721,13 @@ export function App() {
       }
 
       pushToast(
-        tr(curLang, {
-          es: '🚗 Ubicación guardada',
-          en: '🚗 Parked location saved',
-          pt: '🚗 Local salvo',
-        }),
+        editing
+          ? t(curLang, 'editParkHereTitle')
+          : tr(curLang, {
+              es: '🚗 Ubicación guardada',
+              en: '🚗 Parked location saved',
+              pt: '🚗 Local salvo',
+            }),
         `${created.street} ${created.altura}${
           computedTarget
             ? tr(curLang, {
@@ -1713,7 +1735,9 @@ export function App() {
                 en: ` · Alarm ${fmtArtShort(computedTarget.triggerAtMs, liveNowMs)}.`,
                 pt: ` · Alarme ${fmtArtShort(computedTarget.triggerAtMs, liveNowMs)}.`,
               })
-            : '.'
+            : editing && !created.reminderEnabled
+              ? ` · ${t(curLang, 'alarmDisabledToast')}`
+              : '.'
         }`,
         'ok',
       );
@@ -3164,13 +3188,21 @@ export function App() {
                 <strong style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Car size={15} color="#ff0080" /> {t(lang, 'parkedCarFallback')}
                 </strong>
-                <div style={{ display: 'flex', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn chip"
                     onClick={() => mapHandleRef.current?.flyTo(activeSession.lng, activeSession.lat, 17)}
                   >
                     <MapPin size={12} /> {t(lang, 'goToMyCar')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn chip"
+                    onClick={handleEditActiveSession}
+                    title={t(lang, 'editAlarmBtn')}
+                  >
+                    <Clock size={12} /> {t(lang, 'editAlarmBtn')}
                   </button>
                   <button
                     type="button"
@@ -5395,17 +5427,22 @@ export function App() {
       {/* Park Here Modal with Advanced Calendar / Fixed-Time Alarm (parity with Android) */}
       {parkHereDraft && (
         <ParkHereModal
+          key={editingSession ? `edit-${editingSession.id}-${editingSession.parkedAtMs}` : 'new-park'}
           draft={parkHereDraft}
-          startMs={evalStartMs}
+          startMs={editingSession ? editingSession.parkedAtMs : evalStartMs}
           liveNowMs={liveNowMs}
           initialStayHours={stayHours}
           initialReminderEnabled={remEnabled}
           initialReminderLeadMin={remLeadMin}
           holidayMap={HOLIDAY_MAP}
           existingSession={activeSession}
+          editingSession={editingSession}
           lang={lang}
           saving={savingParking}
-          onClose={() => setParkHereDraft(null)}
+          onClose={() => {
+            setParkHereDraft(null);
+            setEditingSession(null);
+          }}
           onConfirm={handleConfirmParkHere}
         />
       )}

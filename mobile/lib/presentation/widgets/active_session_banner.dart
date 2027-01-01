@@ -17,6 +17,7 @@ class ActiveSessionBanner extends StatefulWidget {
     required this.onCenterOnCar,
     required this.onNavigateWalking,
     required this.onFinishSession,
+    this.onEditSession,
     this.onOpenBlinkay,
     this.onOpenExternalUrl,
     this.isSyncedToCloud = false,
@@ -31,6 +32,7 @@ class ActiveSessionBanner extends StatefulWidget {
   final VoidCallback onCenterOnCar;
   final VoidCallback onNavigateWalking;
   final VoidCallback onFinishSession;
+  final VoidCallback? onEditSession;
   final VoidCallback? onOpenBlinkay;
   final void Function(String url, String label)? onOpenExternalUrl;
   final bool isSyncedToCloud;
@@ -139,6 +141,16 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                 ),
               ),
               const SizedBox(width: 6),
+              if (widget.onEditSession != null)
+                IconButton(
+                  key: const ValueKey('edit-session-btn'),
+                  onPressed: widget.onEditSession,
+                  tooltip: tr.s('editAlarmBtn'),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  icon: const Icon(Icons.edit_notifications_outlined, size: 18),
+                ),
               TextButton(
                 onPressed: widget.onCenterOnCar,
                 style: TextButton.styleFrom(
@@ -258,6 +270,22 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                     icon: const Icon(Icons.my_location_rounded, size: 15),
                     label: Text(tr.s('goToCarBtn')),
                   ),
+                  if (widget.onEditSession != null) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const ValueKey('edit-session-btn'),
+                      onPressed: widget.onEditSession,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(
+                        Icons.edit_notifications_outlined,
+                        size: 15,
+                      ),
+                      label: Text(tr.s('editAlarmBtn')),
+                    ),
+                  ],
                   const SizedBox(width: 6),
                   OutlinedButton.icon(
                     onPressed: widget.onNavigateWalking,

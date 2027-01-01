@@ -168,6 +168,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   LngLat? _userLocation;
   bool _locating = false;
   ParkingSession? _activeSession;
+  bool _activeSessionShowOngoing = true;
 
   // Phase 4: Cloud Auth (1-tap deep-link), Community Reports & Votes
   ParkingAuthSession? _authSession;
@@ -1028,6 +1029,32 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     _syncKeepScreenOn();
     _armAutoDimTimer();
     unawaited(_prefsRepo?.savePatch(patch));
+
+    final alertPrefsChanged = patch.alertProfile != null ||
+        patch.alarmTone != null ||
+        patch.vibrationPattern != null ||
+        patch.vibrationOnly != null ||
+        patch.ttsAlerts != null ||
+        patch.soundAlerts != null ||
+        patch.hapticAlerts != null;
+    final active = _activeSession;
+    if (alertPrefsChanged && active != null && active.reminderEnabled) {
+      final alarmSvc = ref.read(parkingAlarmServiceProvider);
+      unawaited(
+        alarmSvc.scheduleForSession(
+          active,
+          soundEnabled: _soundAlerts,
+          hapticEnabled: _hapticAlerts,
+          nowMs: _liveNowMs,
+          showOngoing: _activeSessionShowOngoing,
+          lang: _resolvedLang(context),
+          alarmTone: _alarmTone,
+          vibrationPattern: _vibrationPattern,
+          vibrationOnly: _vibrationOnly,
+          ttsEnabled: _ttsAlerts,
+        ),
+      );
+    }
   }
 
   Future<({double lat, double lng, String label})?>
@@ -2075,6 +2102,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     if (!mounted) return;
     setState(() {
       _activeSession = session;
+      _activeSessionShowOngoing = submission.showOngoingNotification;
       _stayHours = session.stayHours.round().clamp(1, 24);
       _remEnabled = session.reminderEnabled;
       _remLeadMin = session.reminderLeadMin;
@@ -2144,6 +2172,149 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     } else {
       _showSnack(
         tr.s('carSavedOnly', {'label': label, 'cloud': cloudSuffix}),
+      );
+    }
+  }
+
+  Future<void> _openEditActiveSessionFlow() async {
+    final current = _activeSession;
+    if (current == null) return;
+    final draft = ParkHereDraft(
+      lat: current.lat,
+      lng: current.lng,
+      street: current.street,
+      altura: current.altura,
+      lado: current.lado,
+      barrio: current.barrio,
+      rule: current.rule,
+      tarifa: current.tarifa,
+      source: ParkHereSource.activeSession,
+    );
+
+    final darkMode = ref.read(darkModeProvider);
+    final submission = await showModalBottomSheet<ParkHereSubmission>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor:
+          darkMode ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => ParkHereSheet(
+        draft: draft,
+        startMs: current.parkedAtMs,
+        liveNowMs: _liveNowMs,
+        initialStayHours: current.stayHours.round().clamp(1, 24),
+        initialReminderEnabled: current.reminderEnabled,
+        initialReminderLeadMin: current.reminderLeadMin,
+        holidays: _holidays,
+        existingSession: current,
+        editingSession: current,
+        initialShowOngoing: _activeSessionShowOngoing,
+        lang: _resolvedLang(context),
+        coordinateFormat: _coordinateFormat,
+      ),
+    );
+
+    if (submission == null || !mounted) return;
+    final lang = _resolvedLang(context);
+    final tr = ParkingStrings(lang);
+    final previousSessionId = current.id;
+    var session = submission.session;
+    final alarmSvc = ref.read(parkingAlarmServiceProvider);
+
+    if (session.reminderEnabled || submission.showOngoingNotification) {
+      final hasNotif = await alarmSvc.hasNotificationPermission();
+      if (!hasNotif) {
+        await alarmSvc.requestNotificationPermission();
+      }
+    }
+
+    await _sessionRepo?.saveActiveSession(session);
+    final outcome = await alarmSvc.scheduleForSession(
+      session,
+      soundEnabled: _soundAlerts,
+      hapticEnabled: _hapticAlerts,
+      nowMs: _liveNowMs,
+      showOngoing: submission.showOngoingNotification,
+      lang: lang,
+      alarmTone: _alarmTone,
+      vibrationPattern: _vibrationPattern,
+      vibrationOnly: _vibrationOnly,
+      ttsEnabled: _ttsAlerts,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _activeSession = session;
+      _activeSessionShowOngoing = submission.showOngoingNotification;
+      _stayHours = session.stayHours.round().clamp(1, 24);
+      _remEnabled = session.reminderEnabled;
+      _remLeadMin = session.reminderLeadMin;
+    });
+    _syncKeepScreenOn();
+    unawaited(
+      _prefsRepo?.savePatch(
+        StoredPreferences(
+          stayHours: _stayHours,
+          remEnabled: _remEnabled,
+          remLeadMin: _remLeadMin,
+        ),
+      ),
+    );
+
+    if (_authSession != null &&
+        !_offlineMode &&
+        isWithinCabaFirestoreBounds(session.lat, session.lng)) {
+      try {
+        final cloud = ref.read(parkingCloudServiceProvider);
+        final synced = await cloud.saveParkingSessionToCloud(
+          session,
+          existingRemoteIds: <String>[previousSessionId],
+        );
+        session = synced;
+        await _sessionRepo?.saveActiveSession(synced);
+        await alarmSvc.scheduleForSession(
+          synced,
+          soundEnabled: _soundAlerts,
+          hapticEnabled: _hapticAlerts,
+          nowMs: _liveNowMs,
+          showOngoing: submission.showOngoingNotification,
+          lang: lang,
+          alarmTone: _alarmTone,
+          vibrationPattern: _vibrationPattern,
+          vibrationOnly: _vibrationOnly,
+          ttsEnabled: _ttsAlerts,
+        );
+        if (mounted) {
+          setState(() => _activeSession = synced);
+        }
+      } catch (_) {
+        // Keep local edited session & native alarm intact if cloud is unreachable.
+      }
+    }
+
+    if (!mounted) return;
+    if (outcome.scheduled && outcome.triggerAtMs != null) {
+      final modeTag =
+          outcome.exact ? tr.s('exactModeTag') : tr.s('approxModeTag');
+      _showSnack(
+        tr.s('alarmUpdatedToast', {
+          'mode': modeTag,
+          'time': fmtArtHM(outcome.triggerAtMs!),
+        }),
+        duration: const Duration(seconds: 4),
+      );
+    } else if (!session.reminderEnabled) {
+      _showSnack(tr.s('alarmDisabledToast'));
+    } else {
+      final addr = formatCabaAddress(session.street, session.altura);
+      _showSnack(
+        tr.s('carSavedOnly', {
+          'label': addr.isNotEmpty ? addr : session.street,
+          'cloud': '',
+        }),
       );
     }
   }
@@ -2974,6 +3145,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           final s = _activeSession!;
                           _mapHandle?.flyTo(s.lng, s.lat, zoom: 17.0);
                         },
+                        onEditSession: _openEditActiveSessionFlow,
                         onNavigateWalking: () {
                           final s = _activeSession!;
                           final nav = buildPreferredNavLink(

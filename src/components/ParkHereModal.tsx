@@ -48,6 +48,7 @@ interface ParkHereModalProps {
   initialReminderLeadMin: number;
   holidayMap: Map<string, string>;
   existingSession: ParkingSession | null;
+  editingSession?: ParkingSession | null;
   lang: AppLang;
   saving: boolean;
   onClose: () => void;
@@ -79,29 +80,41 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
   initialReminderLeadMin,
   holidayMap,
   existingSession,
+  editingSession = null,
   lang,
   saving,
   onClose,
   onConfirm,
 }) => {
+  const isEditing = Boolean(editingSession);
   const defaultAddr = formatCabaAddress(draft.street, draft.altura);
   const [streetInput, setStreetInput] = useState(defaultAddr || draft.street);
-  const [note, setNote] = useState('');
-  const [stayHours, setStayHours] = useState(Math.max(1, Math.min(24, Math.round(initialStayHours))));
-  const [remEnabled, setRemEnabled] = useState(initialReminderEnabled);
-  const [remLeadMin, setRemLeadMin] = useState(Math.max(5, Math.min(720, Math.round(initialReminderLeadMin))));
+  const [note, setNote] = useState(editingSession?.note ?? '');
+  const [stayHours, setStayHours] = useState(
+    Math.max(1, Math.min(24, Math.round(editingSession?.stayHours ?? initialStayHours))),
+  );
+  const [remEnabled, setRemEnabled] = useState(editingSession?.reminderEnabled ?? initialReminderEnabled);
+  const [remLeadMin, setRemLeadMin] = useState(
+    Math.max(5, Math.min(720, Math.round(editingSession?.reminderLeadMin ?? initialReminderLeadMin))),
+  );
 
   // Advanced schedule state (calendar departure + exact alarm time)
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [useFixedEnd, setUseFixedEnd] = useState(false);
-  const defaultFixedEnd = roundToNext15Min(startMs + stayHours * 3600_000);
+  const hasSavedFixedEnd = Boolean(editingSession?.plannedEndMs && editingSession.plannedEndMs > startMs);
+  const savedAlarmMode: ParkingAlarmMode = editingSession?.alarmMode ?? 'auto';
+  const [advancedOpen, setAdvancedOpen] = useState(hasSavedFixedEnd || savedAlarmMode !== 'auto');
+  const [useFixedEnd, setUseFixedEnd] = useState(hasSavedFixedEnd);
+  const defaultFixedEnd = hasSavedFixedEnd
+    ? editingSession!.plannedEndMs!
+    : roundToNext15Min(startMs + stayHours * 3600_000);
   const [fixedEndDate, setFixedEndDate] = useState(() => epochToArtInputs(defaultFixedEnd).date);
   const [fixedEndTime, setFixedEndTime] = useState(() => epochToArtInputs(defaultFixedEnd).time);
-  const [alarmMode, setAlarmMode] = useState<ParkingAlarmMode>('auto');
+  const [alarmMode, setAlarmMode] = useState<ParkingAlarmMode>(savedAlarmMode);
   const defaultCustomAlarm =
-    defaultFixedEnd - remLeadMin * 60_000 > liveNowMs + 60_000
-      ? defaultFixedEnd - remLeadMin * 60_000
-      : roundToNext15Min(liveNowMs + 30 * 60_000);
+    editingSession?.customAlarmAtMs && editingSession.customAlarmAtMs > 0
+      ? editingSession.customAlarmAtMs
+      : defaultFixedEnd - remLeadMin * 60_000 > liveNowMs + 60_000
+        ? defaultFixedEnd - remLeadMin * 60_000
+        : roundToNext15Min(liveNowMs + 30 * 60_000);
   const [customAlarmDate, setCustomAlarmDate] = useState(() => epochToArtInputs(defaultCustomAlarm).date);
   const [customAlarmTime, setCustomAlarmTime] = useState(() => epochToArtInputs(defaultCustomAlarm).time);
 
@@ -233,7 +246,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={t(lang, 'parkHereTitle')}
+      aria-label={t(lang, isEditing ? 'editParkHereTitle' : 'parkHereTitle')}
       onClick={onClose}
     >
       <div
@@ -244,7 +257,8 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Car size={18} color="var(--accent)" /> {t(lang, 'parkHereTitle')}
+              <Car size={18} color={isEditing ? '#ff0080' : 'var(--accent)'} />{' '}
+              {t(lang, isEditing ? 'editParkHereTitle' : 'parkHereTitle')}
             </h3>
             <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
               <span>
@@ -252,7 +266,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
                 {t(lang, 'startArtLabel', { time: fmtArtHM(startMs) })}
               </span>
               <span className="badge info" style={{ fontSize: 10, padding: '1px 6px' }}>
-                {t(lang, 'parkSourceSelectedCurb')}
+                {t(lang, isEditing ? 'parkSourceActiveSession' : 'parkSourceSelectedCurb')}
               </span>
             </div>
           </div>
@@ -261,7 +275,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
           </button>
         </div>
 
-        {existingSession && (
+        {existingSession && !isEditing && (
           <div
             style={{
               marginTop: 10,
@@ -589,9 +603,11 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
             >
               {saving
                 ? t(lang, 'loading')
-                : remEnabled
-                  ? t(lang, 'saveCarAndAlarmBtn')
-                  : t(lang, 'saveCarOnlyBtn')}
+                : isEditing
+                  ? t(lang, 'saveAlarmChangesBtn')
+                  : remEnabled
+                    ? t(lang, 'saveCarAndAlarmBtn')
+                    : t(lang, 'saveCarOnlyBtn')}
             </button>
           </div>
         </form>
