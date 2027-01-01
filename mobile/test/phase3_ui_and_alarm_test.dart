@@ -455,7 +455,9 @@ void main() {
     testWidgets(
       'search barrio, switch planned time, park here with native alarm, open Blinkay, and open Settings',
       (tester) async {
-        SharedPreferences.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({
+          'baquia_legal_disclaimer_accepted_v1': true,
+        });
         final nativeCalls = <String>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (call) async {
@@ -757,7 +759,7 @@ void main() {
     );
 
     testWidgets(
-      'ParkingHomeScreen bounds map above Android bottom nav bar and handles dismissible legal disclaimer',
+      'ParkingHomeScreen bounds map above Android bottom nav bar and enforces mandatory clickwrap legal modal (v1)',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         tester.view.physicalSize = const Size(412, 820);
@@ -806,20 +808,38 @@ void main() {
         );
         expect(mapRect.bottom, lessThanOrEqualTo(820.0 - 48.0));
 
-        // First-launch legal disclaimer banner is shown and dismissible
-        expect(find.byKey(const ValueKey('legal-disclaimer-banner')), findsOneWidget);
+        // First-launch mandatory clickwrap legal modal appears automatically
+        expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsOneWidget);
+
+        // Tapping outside barrier cannot dismiss mandatory modal
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsOneWidget);
+
+        // Explicit acceptance closes modal and persists v1 + timestamp
         await tester.tap(
-          find.byKey(const ValueKey('legal-disclaimer-accept-btn')),
+          find.byKey(const ValueKey('legal-dialog-accept-btn')),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('legal-disclaimer-banner')), findsNothing);
+        expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsNothing);
 
-        // Tapping attribution pill opens full legal disclaimer dialog
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool('baquia_legal_disclaimer_accepted_v1'), isTrue);
+        expect(prefs.getString('baquia_legal_disclaimer_version'), 'v1');
+        expect(
+          prefs.getInt('baquia_legal_disclaimer_accepted_at_ms'),
+          greaterThan(0),
+        );
+
+        // Tapping attribution pill later re-opens full legal dialog voluntarily
         await tester.tap(
           find.byKey(const ValueKey('map-attribution-legal-btn')),
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('legal-dialog-accept-btn')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('legal-dialog-accept-btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-clickwrap-dialog')), findsNothing);
       },
     );
   });

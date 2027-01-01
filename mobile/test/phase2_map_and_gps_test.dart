@@ -537,7 +537,9 @@ void main() {
     testWidgets('toggles layers, switches light/dark theme, centers GPS, and shows selected vereda card', (tester) async {
       tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        'baquia_legal_disclaimer_accepted_v1': true,
+      });
 
       bool? observedDarkMode;
       LayerVisibility? observedLayers;
@@ -852,7 +854,9 @@ void main() {
     testWidgets('hiding a selected layer clears selection/popup, chips show inline swatches, and GPS button clears Android nav bar', (tester) async {
       tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        'baquia_legal_disclaimer_accepted_v1': true,
+      });
 
       SelectedFeature? observedSelected;
       LayerVisibility? observedLayers;

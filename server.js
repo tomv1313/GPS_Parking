@@ -641,8 +641,14 @@ app.get('/terms', (_req, res) => {
   <p>Las alarmas y notificaciones locales son una ayuda complementaria y pueden verse demoradas o restringidas por modos de ahorro de batería del sistema operativo (Doze), permisos revocados, modo No Molestar, reinicios del equipo o falta de conectividad. No dependas exclusivamente de una notificación del teléfono para mover el vehículo o abonar estacionamiento medido.</p>
   <h2>4. Reportes comunitarios y uso responsable</h2>
   <p>Los reportes comunitarios reflejan observaciones de otros usuarios y no constituyen información oficial verificada. No operes la aplicación mientras el vehículo se encuentre en movimiento.</p>
-  <h2>5. Privacidad y contacto</h2>
+  <h2>5. Ley aplicable, usuarios internacionales y divisibilidad</h2>
+  <p>Estos términos se rigen por las leyes de la República Argentina, <strong>sin perjuicio de las normas imperativas de protección al consumidor del país o jurisdicción de residencia del usuario cuando resulten legalmente aplicables</strong>. Todas las limitaciones de responsabilidad rigen en la máxima medida permitida por la legislación aplicable. Si alguna cláusula fuera declarada nula o inaplicable en una jurisdicción específica, las restantes conservarán plena vigencia.</p>
+  <h2>6. Privacidad y contacto</h2>
   <p>Consultá el tratamiento de datos en la <a href="/privacy">Política de Privacidad</a>. Para consultas o reclamos de datos, escribí a <a href="mailto:tomasvullo@gmail.com">tomasvullo@gmail.com</a>.</p>
+  <h2>English summary · International users</h2>
+  <p>Baquía Parking provides strictly informational maps, curb rules, metered estimates, and community reports (not 100% guaranteed). Local on-site road signs and traffic/parking laws of your jurisdiction always prevail. To the fullest extent permitted by applicable law, HQ Solutions SRL is not liable for fines, towing, billing differences, or missed alerts, without limiting non-waivable statutory consumer rights in your country of residence.</p>
+  <h2>Resumo em Português · Usuários internacionais</h2>
+  <p>O Baquía Estacionar fornece mapas, regras de calçada, estimativas e relatos estritamente orientativos (não 100% garantidos). Placas viárias e leis locais de trânsito sempre prevalecem. Na máxima extensão permitida pela lei aplicável, a HQ Solutions SRL não se responsabiliza por multas, guincho, diferenças de tarifa ou alertas atrasados, sem prejuízo dos direitos irrenunciáveis do consumidor em sua jurisdição.</p>
   <p><a href="/privacy">Política de Privacidad</a> · <a href="/">← Volver al mapa</a></p>
 </body>
 </html>`);

@@ -663,7 +663,9 @@ void main() {
     });
 
     testWidgets('ParkingHomeScreen allows full anonymous use and prompts 1-tap login only on Account/Reportar', (tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        'baquia_legal_disclaimer_accepted_v1': true,
+      });
       String? launchedUrl;
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

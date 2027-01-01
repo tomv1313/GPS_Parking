@@ -636,6 +636,8 @@ export function App() {
     setLegalDisclaimerAccepted(true);
     try {
       window.localStorage.setItem('baquia_legal_disclaimer_accepted_v1', '1');
+      window.localStorage.setItem('baquia_legal_disclaimer_version', 'v1');
+      window.localStorage.setItem('baquia_legal_disclaimer_accepted_at_ms', String(Date.now()));
     } catch {
       // ignore
     }
@@ -5447,84 +5449,61 @@ export function App() {
         />
       )}
 
-      {/* One-time non-blocking Legal Disclaimer banner */}
-      {!legalDisclaimerAccepted && !isFullscreen && (
-        <div
-          role="region"
-          aria-label={t(lang, 'legalNoticeTitle')}
-          style={{
-            position: 'fixed',
-            left: 12,
-            bottom: 12,
-            maxWidth: 460,
-            zIndex: 800,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 10px',
-            borderRadius: 12,
-            background: darkMode ? 'rgba(15,23,42,0.94)' : 'rgba(255,251,235,0.97)',
-            border: '1px solid rgba(245,158,11,0.55)',
-            boxShadow: '0 6px 20px rgba(0,0,0,0.18)',
-            fontSize: 11,
-            lineHeight: 1.35,
-          }}
-        >
-          <AlertTriangle size={15} color="#d97706" style={{ flexShrink: 0 }} />
-          <span
-            style={{ flex: 1, cursor: 'pointer' }}
-            onClick={() => setLegalDialogOpen(true)}
-          >
-            {t(lang, 'legalNoticeBanner')}{' '}
-            <strong style={{ textDecoration: 'underline' }}>{t(lang, 'legalNoticeLinkShort')}</strong>
-          </span>
-          <button
-            type="button"
-            className="btn chip primary"
-            onClick={acceptLegalDisclaimer}
-            style={{ flexShrink: 0 }}
-          >
-            {t(lang, 'legalNoticeAcceptBtn')}
-          </button>
-        </div>
-      )}
-
-      {/* Legal Disclaimer & Terms Dialog */}
-      {legalDialogOpen && (
+      {/* Mandatory first-use clickwrap Terms & Legal Disclaimer modal (non-dismissible until accepted) */}
+      {(!legalDisclaimerAccepted || legalDialogOpen) && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label={t(lang, 'legalNoticeTitle')}
+          style={{ zIndex: 1400 }}
           onClick={(e) => {
-            if (e.target === e.currentTarget) setLegalDialogOpen(false);
+            if (legalDisclaimerAccepted && e.target === e.currentTarget) {
+              setLegalDialogOpen(false);
+            }
           }}
         >
-          <div className="modal-card" style={{ maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <strong style={{ fontSize: 15 }}>{t(lang, 'legalNoticeTitle')}</strong>
-              <button
-                type="button"
-                className="btn chip"
-                onClick={() => setLegalDialogOpen(false)}
-                aria-label={t(lang, 'close')}
-              >
-                <X size={14} />
-              </button>
+          <div className="modal-card" style={{ maxWidth: 490 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
+              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <AlertTriangle size={16} color="#d97706" />
+                {t(lang, 'legalNoticeTitle')}
+              </strong>
+              {legalDisclaimerAccepted && (
+                <button
+                  type="button"
+                  className="btn chip"
+                  onClick={() => setLegalDialogOpen(false)}
+                  aria-label={t(lang, 'close')}
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-line', color: 'var(--fg)' }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-line', color: 'var(--fg)', maxHeight: '55vh', overflowY: 'auto' }}>
               {t(lang, 'legalNoticeBody')}
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
-              <a
-                href="/terms"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn chip"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                {t(lang, 'termsBtn')} <ExternalLink size={11} />
-              </a>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  {t(lang, 'termsBtn')} <ExternalLink size={11} />
+                </a>
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  {t(lang, 'privacyPolicyBtn')} <ExternalLink size={11} />
+                </a>
+              </div>
               <button
                 type="button"
                 className="btn primary"

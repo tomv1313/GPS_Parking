@@ -451,7 +451,9 @@ void main() {
       (tester) async {
         tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
         addTearDown(tester.platformDispatcher.clearLocaleTestValue);
-        SharedPreferences.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({
+          'baquia_legal_disclaimer_accepted_v1': true,
+        });
 
         await tester.pumpWidget(
           ProviderScope(

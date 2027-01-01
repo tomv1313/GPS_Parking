@@ -1284,8 +1284,13 @@ class PreferencesRepository {
     await _prefs.remove(searchHistoryStorageKey);
   }
 
+  static const String legalDisclaimerVersion = 'v1';
   static const String legalDisclaimerAcceptedKey =
       'baquia_legal_disclaimer_accepted_v1';
+  static const String legalDisclaimerVersionKey =
+      'baquia_legal_disclaimer_version';
+  static const String legalDisclaimerAcceptedAtKey =
+      'baquia_legal_disclaimer_accepted_at_ms';
 
   bool loadLegalDisclaimerAccepted() {
     try {
@@ -1295,9 +1300,38 @@ class PreferencesRepository {
     }
   }
 
+  String? loadLegalDisclaimerVersion() {
+    try {
+      return _prefs.getString(legalDisclaimerVersionKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? loadLegalDisclaimerAcceptedAtMs() {
+    try {
+      return _prefs.getInt(legalDisclaimerAcceptedAtKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> setLegalDisclaimerAccepted(bool accepted) async {
     try {
       await _prefs.setBool(legalDisclaimerAcceptedKey, accepted);
+      if (accepted) {
+        await _prefs.setString(
+          legalDisclaimerVersionKey,
+          legalDisclaimerVersion,
+        );
+        await _prefs.setInt(
+          legalDisclaimerAcceptedAtKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      } else {
+        await _prefs.remove(legalDisclaimerVersionKey);
+        await _prefs.remove(legalDisclaimerAcceptedAtKey);
+      }
     } catch (_) {
       // ignore
     }

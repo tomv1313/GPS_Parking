@@ -627,6 +627,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _legalDisclaimerAccepted =
             prefsRepo?.loadLegalDisclaimerAccepted() ?? false;
       });
+      if (!_legalDisclaimerAccepted && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_legalDisclaimerAccepted) {
+            unawaited(_showLegalDisclaimerDialog(mandatory: true));
+          }
+        });
+      }
       _syncKeepScreenOn();
       _armAutoDimTimer();
 
@@ -1808,40 +1815,56 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     unawaited(_prefsRepo?.setLegalDisclaimerAccepted(true));
   }
 
-  Future<void> _showLegalDisclaimerDialog() async {
+  bool _legalDialogOpen = false;
+
+  Future<void> _showLegalDisclaimerDialog({bool mandatory = false}) async {
+    if (_legalDialogOpen || !mounted) return;
+    _legalDialogOpen = true;
     final tr = ParkingStrings(_resolvedLang(context));
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.gavel_rounded, size: 20),
-            const SizedBox(width: 8),
-            Expanded(child: Text(tr.s('legalNoticeTitle'))),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Text(tr.s('legalNoticeBody')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _handleOpenTerms();
-            },
-            child: Text(tr.s('termsBtn')),
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !mandatory,
+        builder: (ctx) => PopScope(
+          canPop: !mandatory,
+          child: AlertDialog(
+            key: const ValueKey('legal-clickwrap-dialog'),
+            title: Row(
+              children: [
+                const Icon(Icons.gavel_rounded, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text(tr.s('legalNoticeTitle'))),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Text(tr.s('legalNoticeBody')),
+            ),
+            actions: [
+              TextButton(
+                key: const ValueKey('legal-dialog-privacy-btn'),
+                onPressed: _handleOpenPrivacyPolicy,
+                child: Text(tr.s('privacyPolicyBtn')),
+              ),
+              TextButton(
+                key: const ValueKey('legal-dialog-terms-btn'),
+                onPressed: _handleOpenTerms,
+                child: Text(tr.s('termsBtn')),
+              ),
+              FilledButton(
+                key: const ValueKey('legal-dialog-accept-btn'),
+                onPressed: () {
+                  _acceptLegalDisclaimer();
+                  Navigator.of(ctx).pop();
+                },
+                child: Text(tr.s('legalNoticeAcceptBtn')),
+              ),
+            ],
           ),
-          FilledButton(
-            key: const ValueKey('legal-dialog-accept-btn'),
-            onPressed: () {
-              _acceptLegalDisclaimer();
-              Navigator.of(ctx).pop();
-            },
-            child: Text(tr.s('legalNoticeAcceptBtn')),
-          ),
-        ],
-      ),
-    );
+        ),
+      );
+    } finally {
+      _legalDialogOpen = false;
+    }
   }
 
   void _toggleFullscreen() {
@@ -3214,75 +3237,6 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                             _handleValidateReportMapillary,
                         onAdminDeleteReport: _handleAdminDeleteReport,
                         onClose: () => _handleSelectFeatures(const []),
-                      ),
-                    if (!_legalDisclaimerAccepted &&
-                        selectedFeat == null &&
-                        _activeSession == null &&
-                        !_isFullscreen)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
-                        child: Material(
-                          key: const ValueKey('legal-disclaimer-banner'),
-                          elevation: 3,
-                          color: darkMode
-                              ? const Color(0xEB0F172A)
-                              : const Color(0xF5FFFBEB),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(
-                              color: const Color(0xFFF59E0B)
-                                  .withValues(alpha: 0.55),
-                            ),
-                          ),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: _showLegalDisclaimerDialog,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.info_outline_rounded,
-                                    size: 16,
-                                    color: Color(0xFFD97706),
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Expanded(
-                                    child: Text(
-                                      tr.s('legalNoticeBanner'),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelSmall?.copyWith(
-                                        fontSize: 10.5,
-                                        height: 1.25,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  TextButton(
-                                    key: const ValueKey(
-                                      'legal-disclaimer-accept-btn',
-                                    ),
-                                    onPressed: _acceptLegalDisclaimer,
-                                    style: TextButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      tr.s('legalNoticeAcceptBtn'),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
                       ),
                     Align(
                       alignment: Alignment.centerLeft,
