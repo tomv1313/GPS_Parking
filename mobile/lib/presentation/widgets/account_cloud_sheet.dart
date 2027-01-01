@@ -18,6 +18,7 @@ class AccountCloudSheet extends StatefulWidget {
     required this.onSignOut,
     this.reasonMessage,
     this.onOpenPrivacyPolicy,
+    this.onOpenTerms,
     this.lang = AppLang.es,
   });
 
@@ -30,6 +31,7 @@ class AccountCloudSheet extends StatefulWidget {
   final Future<void> Function() onRefreshCommunity;
   final Future<void> Function() onSignOut;
   final VoidCallback? onOpenPrivacyPolicy;
+  final VoidCallback? onOpenTerms;
   final AppLang lang;
 
   @override
@@ -343,20 +345,36 @@ class _AccountCloudSheetState extends State<AccountCloudSheet> {
                   ],
                 ),
               ],
-              if (widget.onOpenPrivacyPolicy != null) ...[
+              if (widget.onOpenPrivacyPolicy != null ||
+                  widget.onOpenTerms != null) ...[
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: const ValueKey('account-privacy-btn'),
-                    onPressed: widget.onOpenPrivacyPolicy,
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                    ),
-                    icon: const Icon(Icons.privacy_tip_outlined, size: 15),
-                    label: Text(tr.s('privacyPolicyBtn')),
-                  ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (widget.onOpenPrivacyPolicy != null)
+                      TextButton.icon(
+                        key: const ValueKey('account-privacy-btn'),
+                        onPressed: widget.onOpenPrivacyPolicy,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        icon: const Icon(Icons.privacy_tip_outlined, size: 15),
+                        label: Text(tr.s('privacyPolicyBtn')),
+                      ),
+                    if (widget.onOpenTerms != null)
+                      TextButton.icon(
+                        key: const ValueKey('account-terms-btn'),
+                        onPressed: widget.onOpenTerms,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        icon: const Icon(Icons.gavel_rounded, size: 15),
+                        label: Text(tr.s('termsBtn')),
+                      ),
+                  ],
                 ),
               ],
             ],

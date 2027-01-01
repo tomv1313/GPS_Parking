@@ -9,6 +9,7 @@ import 'package:gps_parking/domain/parking_rules.dart';
 import 'package:gps_parking/main.dart';
 import 'package:gps_parking/presentation/map/parking_map_style.dart';
 import 'package:gps_parking/presentation/providers/parking_providers.dart';
+import 'package:gps_parking/presentation/widgets/park_here_sheet.dart';
 import 'package:gps_parking/presentation/widgets/parking_map_widget.dart';
 import 'package:gps_parking/presentation/widgets/time_control_sheet.dart';
 import 'package:gps_parking/services/geocode_service.dart';
@@ -223,9 +224,9 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    test('computeSessionAlarmTarget prioritizes nextChangeMs and falls back to stay end', () {
+    test('computeSessionAlarmTarget handles auto earliest, ruleChangeOnly, fixed departure, and customExactTime', () {
       const now = 1798500000000;
-      final withRuleChange = ParkingSession(
+      final base = ParkingSession(
         id: 's1',
         ownerId: 'local',
         lat: -34.59,
@@ -245,20 +246,62 @@ void main() {
         note: '',
         active: true,
       );
-      final target1 = computeSessionAlarmTarget(withRuleChange, nowMs: now);
-      expect(target1, isNotNull);
-      expect(target1!.isRuleChange, isTrue);
-      expect(target1.triggerAtMs, now + 60 * 60000);
 
-      final free24h = withRuleChange.copyWith(
+      // 1. Auto: rule changes BEFORE stay ends (90m < 180m) -> alerts before rule change
+      final targetRuleFirst = computeSessionAlarmTarget(base, nowMs: now);
+      expect(targetRuleFirst, isNotNull);
+      expect(targetRuleFirst!.isRuleChange, isTrue);
+      expect(targetRuleFirst.isCustomTime, isFalse);
+      expect(targetRuleFirst.eventAtMs, now + 90 * 60000);
+      expect(targetRuleFirst.triggerAtMs, now + 60 * 60000);
+      expect(targetRuleFirst.ruleChangeEarlierMs, isNull);
+
+      // 2. Auto: stay ends BEFORE rule changes (1h stay vs rule change in 18h) -> alerts before stay end!
+      final stayBeforeRule = base.copyWith(
+        stayHours: 1,
+        nextChangeMs: now + 18 * 3600000,
+      );
+      final targetStayFirst =
+          computeSessionAlarmTarget(stayBeforeRule, nowMs: now);
+      expect(targetStayFirst, isNotNull);
+      expect(targetStayFirst!.isRuleChange, isFalse);
+      expect(targetStayFirst.eventAtMs, now + 60 * 60000);
+      expect(targetStayFirst.triggerAtMs, now + 30 * 60000);
+      expect(targetStayFirst.ruleChangeEarlierMs, isNull);
+
+      // 3. ruleChangeOnly: explicitly prioritizes tomorrow's rule change even for a 1h stay
+      final ruleOnly = stayBeforeRule.copyWith(
+        alarmMode: ParkingAlarmMode.ruleChangeOnly,
+      );
+      final targetRuleOnly = computeSessionAlarmTarget(ruleOnly, nowMs: now);
+      expect(targetRuleOnly, isNotNull);
+      expect(targetRuleOnly!.isRuleChange, isTrue);
+      expect(targetRuleOnly.eventAtMs, now + 18 * 3600000);
+
+      // 4. Fixed calendar departure (plannedEndMs) without rule change
+      final fixedEnd = base.copyWith(
         rule: RuleCode.permitted24h,
         nextChangeMs: 0,
+        plannedEndMs: now + 140 * 60000,
       );
-      final target2 = computeSessionAlarmTarget(free24h, nowMs: now);
-      expect(target2, isNotNull);
-      expect(target2!.isRuleChange, isFalse);
-      expect(target2.eventAtMs, now + 3 * 3600000);
-      expect(target2.triggerAtMs, now + 150 * 60000);
+      final targetFixed = computeSessionAlarmTarget(fixedEnd, nowMs: now);
+      expect(targetFixed, isNotNull);
+      expect(targetFixed!.isRuleChange, isFalse);
+      expect(targetFixed.eventAtMs, now + 140 * 60000);
+      expect(targetFixed.triggerAtMs, now + 110 * 60000);
+
+      // 5. customExactTime: fires at exact chosen time and warns if rule changes earlier
+      final customLate = base.copyWith(
+        alarmMode: ParkingAlarmMode.customExactTime,
+        customAlarmAtMs: now + 120 * 60000, // after rule change at +90m
+        plannedEndMs: now + 150 * 60000,
+      );
+      final targetCustom = computeSessionAlarmTarget(customLate, nowMs: now);
+      expect(targetCustom, isNotNull);
+      expect(targetCustom!.isCustomTime, isTrue);
+      expect(targetCustom.triggerAtMs, now + 120 * 60000);
+      expect(targetCustom.eventAtMs, now + 150 * 60000);
+      expect(targetCustom.ruleChangeEarlierMs, now + 90 * 60000);
     });
 
     test('ParkingAlarmService bridges AlarmManager, Blinkay intent, and external URLs', () async {
@@ -615,6 +658,168 @@ void main() {
           ),
         );
         expect(legalHeading, findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ParkHereSheet shows overwrite warning, source chip, and advanced calendar schedule controls',
+      (tester) async {
+        // Holiday (2026-12-25 12:17 ART): 1h stay ends 13:17 today while Blinkay starts tomorrow 08:00
+        final startMs = artDateTimeToEpochMs('2026-12-25', '12:17');
+        final existing = ParkingSession(
+          id: 'prev_1',
+          ownerId: 'local',
+          lat: -34.59,
+          lng: -58.40,
+          street: 'FRENCH',
+          altura: '2801 - 2899',
+          lado: 'D',
+          barrio: 'Recoleta',
+          rule: RuleCode.permitted24h,
+          tarifa: TarifaType.none,
+          blinkayAddress: '',
+          parkedAtMs: startMs - 600000,
+          stayHours: 1,
+          reminderEnabled: true,
+          reminderLeadMin: 30,
+          nextChangeMs: 0,
+          note: '',
+          active: true,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ParkHereSheet(
+                draft: const ParkHereDraft(
+                  lat: -34.59,
+                  lng: -58.40,
+                  street: 'JUNCAL',
+                  altura: '2602 - 2700',
+                  lado: 'D',
+                  barrio: 'Recoleta',
+                  rule: RuleCode.meteredSimple,
+                  tarifa: TarifaType.simple,
+                  source: ParkHereSource.selectedCurb,
+                ),
+                startMs: startMs,
+                liveNowMs: startMs,
+                initialStayHours: 1,
+                initialReminderEnabled: true,
+                initialReminderLeadMin: 30,
+                holidays: const {'2026-12-25': 'Navidad'},
+                existingSession: existing,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Source badge & overwrite warning visible
+        expect(find.text('Vereda seleccionada'), findsOneWidget);
+        expect(find.byKey(const ValueKey('park-overwrite-warning')), findsOneWidget);
+        // Auto mode picks 1h stay end (13:17 -> alert 12:47), NOT tomorrow 07:30!
+        expect(find.textContaining('12:47'), findsOneWidget);
+        expect(find.textContaining('fin de estadía · 13:17'), findsOneWidget);
+
+        // Expand advanced calendar schedule section
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('park-advanced-schedule-toggle')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('park-advanced-schedule-toggle')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('fixed-stay-end-switch')), findsOneWidget);
+        expect(find.byKey(const ValueKey('alarm-mode-auto-chip')), findsOneWidget);
+        expect(find.byKey(const ValueKey('alarm-mode-rule-chip')), findsOneWidget);
+        expect(find.byKey(const ValueKey('alarm-mode-custom-chip')), findsOneWidget);
+
+        // Switch to "Antes de la regla" -> switches preview to tomorrow 07:30 (08:00 change)
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('alarm-mode-rule-chip')),
+        );
+        await tester.tap(find.byKey(const ValueKey('alarm-mode-rule-chip')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('07:30'), findsOneWidget);
+        expect(find.textContaining('cambio de regla · 08:00'), findsOneWidget);
+
+        // Switch to "Hora exacta" -> shows date & time pickers for custom alarm
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('alarm-mode-custom-chip')),
+        );
+        await tester.tap(find.byKey(const ValueKey('alarm-mode-custom-chip')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('custom-alarm-date-btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('custom-alarm-time-btn')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ParkingHomeScreen bounds map above Android bottom nav bar and handles dismissible legal disclaimer',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(412, 820);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.padding = const FakeViewPadding(top: 24, bottom: 48);
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              localPmtilesProvider.overrideWithValue(_FakePmtilesProvider()),
+              offlineDataLoaderProvider
+                  .overrideWithValue(_FakeOfflineDataLoader()),
+              locationServiceProvider.overrideWith(
+                (ref) => _FakeLocationService(
+                  clockService: ref.watch(officialClockServiceProvider),
+                ),
+              ),
+            ],
+            child: BaquiaParkingApp(
+              mapBuilder: (
+                context, {
+                required pmtilesSourceUrl,
+                required darkMode,
+                required initialView,
+                required layers,
+                required regimeSnapshot,
+                required selectedFeature,
+                required userLocation,
+                required onSelectFeature,
+                required onSelectFeatures,
+                required onViewportChanged,
+                required onMapReady,
+                required onOfflineFallbackChanged,
+              }) {
+                return const SizedBox.expand(key: ValueKey('mock-map'));
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Map viewport stops cleanly ABOVE the 48dp Android bottom navigation bar
+        final mapRect = tester.getRect(
+          find.byKey(const ValueKey('map-viewport-container')),
+        );
+        expect(mapRect.bottom, lessThanOrEqualTo(820.0 - 48.0));
+
+        // First-launch legal disclaimer banner is shown and dismissible
+        expect(find.byKey(const ValueKey('legal-disclaimer-banner')), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('legal-disclaimer-accept-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-disclaimer-banner')), findsNothing);
+
+        // Tapping attribution pill opens full legal disclaimer dialog
+        await tester.tap(
+          find.byKey(const ValueKey('map-attribution-legal-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('legal-dialog-accept-btn')), findsOneWidget);
       },
     );
   });

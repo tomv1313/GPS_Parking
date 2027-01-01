@@ -5,6 +5,7 @@ import {
   buildHolidayMap,
   calcBlinkayCost,
   computeFeriaDowStates,
+  computeSessionAlarmTarget,
   evalFeriaWindow,
   evalRegimeWindow,
   evaluateVeredaWindow,
@@ -469,6 +470,74 @@ test('isSelectedFeatureVisibleInLayers hides selected feature when its layer is 
   assert.equal(isSelectedFeatureVisibleInLayers(normalVereda, { ...baseLayers, onlyMapillaryAlerts: true }), false);
   assert.equal(isSelectedFeatureVisibleInLayers(alertVereda, { ...baseLayers, onlyMapillaryAlerts: true }), true);
 });
+
+test('computeSessionAlarmTarget matches Dart parity across auto, rule_change, fixed departure, and custom_time', () => {
+  const now = 1798500000000;
+  const base = {
+    active: true,
+    reminderEnabled: true,
+    parkedAtMs: now,
+    stayHours: 3,
+    nextChangeMs: now + 90 * 60_000,
+    reminderLeadMin: 30,
+  };
+
+  // Auto: rule changes before stay ends -> alerts before rule change
+  const tRuleFirst = computeSessionAlarmTarget(base, now);
+  assert.ok(tRuleFirst);
+  assert.equal(tRuleFirst.isRuleChange, true);
+  assert.equal(tRuleFirst.isCustomTime, false);
+  assert.equal(tRuleFirst.triggerAtMs, now + 60 * 60_000);
+  assert.equal(tRuleFirst.ruleChangeEarlierMs, null);
+
+  // Auto: 1h stay ends before tomorrow's rule change -> alerts before stay end
+  const tStayFirst = computeSessionAlarmTarget(
+    { ...base, stayHours: 1, nextChangeMs: now + 18 * 3600_000 },
+    now,
+  );
+  assert.ok(tStayFirst);
+  assert.equal(tStayFirst.isRuleChange, false);
+  assert.equal(tStayFirst.eventAtMs, now + 60 * 60_000);
+  assert.equal(tStayFirst.triggerAtMs, now + 30 * 60_000);
+
+  // rule_change: prioritizes tomorrow's rule change even for a 1h stay
+  const tRuleOnly = computeSessionAlarmTarget(
+    { ...base, stayHours: 1, nextChangeMs: now + 18 * 3600_000, alarmMode: 'rule_change' },
+    now,
+  );
+  assert.ok(tRuleOnly);
+  assert.equal(tRuleOnly.isRuleChange, true);
+  assert.equal(tRuleOnly.eventAtMs, now + 18 * 3600_000);
+
+  // custom_time: exact alarm after rule change flags ruleChangeEarlierMs
+  const tCustom = computeSessionAlarmTarget(
+    {
+      ...base,
+      alarmMode: 'custom_time',
+      customAlarmAtMs: now + 120 * 60_000,
+      plannedEndMs: now + 150 * 60_000,
+    },
+    now,
+  );
+  assert.ok(tCustom);
+  assert.equal(tCustom.isCustomTime, true);
+  assert.equal(tCustom.triggerAtMs, now + 120 * 60_000);
+  assert.equal(tCustom.ruleChangeEarlierMs, now + 90 * 60_000);
+
+  // buildParkingReminderIcs supports custom_time (TRIGGER:-PT0M) and stay_end
+  const icsCustom = buildParkingReminderIcs({
+    street: 'Juncal',
+    altura: '2650',
+    barrio: 'Recoleta',
+    targetMs: now + 120 * 60_000,
+    leadMin: 30,
+    isMetered: false,
+    eventKind: 'custom_time',
+  });
+  assert.match(icsCustom, /TRIGGER:-PT0M/);
+  assert.match(icsCustom, /Alarma estacionamiento/);
+});
+
 
 
 

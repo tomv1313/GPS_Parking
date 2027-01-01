@@ -1818,15 +1818,26 @@ export function SettingsModal({
               <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'pre-line', marginTop: 4 }}>
                 {t(lang, 'privacyBullets')}
               </div>
-              <a
-                href="/privacy"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn chip"
-                style={{ marginTop: 6, display: 'inline-flex' }}
-              >
-                {t(lang, 'privacyPolicyBtn')} <ExternalLink size={10} />
-              </a>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                  style={{ display: 'inline-flex' }}
+                >
+                  {t(lang, 'privacyPolicyBtn')} <ExternalLink size={10} />
+                </a>
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn chip"
+                  style={{ display: 'inline-flex' }}
+                >
+                  {t(lang, 'termsBtn')} <ExternalLink size={10} />
+                </a>
+              </div>
             </div>
 
             <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>

@@ -366,6 +366,9 @@ export async function saveParkingSession(
     nextChangeMs: cleanNextChange,
     note: cleanNote,
     active: true,
+    ...(input.plannedEndMs ? { plannedEndMs: input.plannedEndMs } : {}),
+    ...(input.alarmMode ? { alarmMode: input.alarmMode } : {}),
+    ...(input.customAlarmAtMs ? { customAlarmAtMs: input.customAlarmAtMs } : {}),
   };
   updateSessionsCache(u.uid, [created]);
   return created;

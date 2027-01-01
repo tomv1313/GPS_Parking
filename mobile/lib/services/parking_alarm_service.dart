@@ -37,37 +37,89 @@ class ComputedAlarmTarget {
     required this.eventAtMs,
     required this.triggerAtMs,
     required this.isRuleChange,
+    this.isCustomTime = false,
+    this.ruleChangeEarlierMs,
   });
 
   final int eventAtMs;
   final int triggerAtMs;
   final bool isRuleChange;
+  final bool isCustomTime;
+
+  /// Populated when a rule change occurs earlier than [triggerAtMs] so UI can warn the user.
+  final int? ruleChangeEarlierMs;
 }
 
 /// Computes the next actionable reminder timestamp for a [ParkingSession].
 ///
-/// Priority:
-/// 1. Upcoming rule/tariff change (`session.nextChangeMs`) if in the future.
-/// 2. End of planned stay (`parkedAtMs + stayHours * 3600_000`) if in the future.
+/// Modes:
+/// - [ParkingAlarmMode.customExactTime]: fires at the exact user-picked
+///   `customAlarmAtMs` (if in the future), flagging [ruleChangeEarlierMs] if
+///   the curb's rule changes beforehand.
+/// - [ParkingAlarmMode.ruleChangeOnly]: fires before `nextChangeMs` when in
+///   the future, falling back to `effectiveStayEndMs` when there is no rule change.
+/// - [ParkingAlarmMode.auto] (default): picks the **earliest** future deadline
+///   between `nextChangeMs` (upcoming rule/tariff change) and `effectiveStayEndMs`
+///   (planned departure time / duration), so a 1h stay does not defer its alert
+///   to a rule change tomorrow morning, while a stay crossing into a restriction
+///   still alerts before the rule change.
 ComputedAlarmTarget? computeSessionAlarmTarget(
   ParkingSession session, {
   required int nowMs,
 }) {
   if (!session.active || !session.reminderEnabled) return null;
 
-  final stayEndMs = session.stayHours > 0
-      ? session.parkedAtMs + (session.stayHours * 3600000).round()
-      : 0;
+  final stayEndMs = session.effectiveStayEndMs;
+  final hasRuleChange = session.nextChangeMs > nowMs;
+  final hasStayEnd = stayEndMs > nowMs;
+
+  if (session.alarmMode == ParkingAlarmMode.customExactTime) {
+    final customMs = session.customAlarmAtMs ?? 0;
+    if (customMs > nowMs) {
+      final eventAtMs =
+          hasStayEnd && stayEndMs >= customMs ? stayEndMs : customMs;
+      final ruleEarlier =
+          hasRuleChange && session.nextChangeMs <= customMs
+              ? session.nextChangeMs
+              : null;
+      return ComputedAlarmTarget(
+        eventAtMs: eventAtMs,
+        triggerAtMs: customMs,
+        isRuleChange: false,
+        isCustomTime: true,
+        ruleChangeEarlierMs: ruleEarlier,
+      );
+    }
+  }
 
   int? eventAtMs;
   var isRuleChange = false;
 
-  if (session.nextChangeMs > nowMs) {
-    eventAtMs = session.nextChangeMs;
-    isRuleChange = true;
-  } else if (stayEndMs > nowMs) {
-    eventAtMs = stayEndMs;
-    isRuleChange = false;
+  if (session.alarmMode == ParkingAlarmMode.ruleChangeOnly) {
+    if (hasRuleChange) {
+      eventAtMs = session.nextChangeMs;
+      isRuleChange = true;
+    } else if (hasStayEnd) {
+      eventAtMs = stayEndMs;
+      isRuleChange = false;
+    }
+  } else {
+    // Auto: choose whichever upcoming deadline occurs first.
+    if (hasRuleChange && hasStayEnd) {
+      if (session.nextChangeMs <= stayEndMs) {
+        eventAtMs = session.nextChangeMs;
+        isRuleChange = true;
+      } else {
+        eventAtMs = stayEndMs;
+        isRuleChange = false;
+      }
+    } else if (hasRuleChange) {
+      eventAtMs = session.nextChangeMs;
+      isRuleChange = true;
+    } else if (hasStayEnd) {
+      eventAtMs = stayEndMs;
+      isRuleChange = false;
+    }
   }
 
   if (eventAtMs == null) return null;
@@ -79,10 +131,16 @@ ComputedAlarmTarget? computeSessionAlarmTarget(
       ? rawTrigger
       : (eventAtMs > nowMs + 15000 ? nowMs + 10000 : eventAtMs);
 
+  final ruleEarlier =
+      !isRuleChange && hasRuleChange && session.nextChangeMs <= triggerAtMs
+          ? session.nextChangeMs
+          : null;
+
   return ComputedAlarmTarget(
     eventAtMs: eventAtMs,
     triggerAtMs: triggerAtMs,
     isRuleChange: isRuleChange,
+    ruleChangeEarlierMs: ruleEarlier,
   );
 }
 
@@ -177,7 +235,24 @@ class ParkingAlarmService {
         math.max(1, ((target.eventAtMs - triggerAtMs) / 60000).round()),
       );
       final eventTime = fmtArtHM(target.eventAtMs);
-      if (target.isRuleChange) {
+      if (target.isCustomTime) {
+        final triggerTime = fmtArtHM(triggerAtMs);
+        title = switch (lang) {
+          AppLang.es => '🔔 Alarma de estacionamiento ($triggerTime)',
+          AppLang.en => '🔔 Parking alarm ($triggerTime)',
+          AppLang.pt => '🔔 Alarme de estacionamento ($triggerTime)',
+        };
+        body = target.eventAtMs > triggerAtMs
+            ? switch (lang) {
+                AppLang.es =>
+                  '$locationLabel · Salida prevista $eventTime ART$noteSuffix.',
+                AppLang.en =>
+                  '$locationLabel · Planned departure $eventTime ART$noteSuffix.',
+                AppLang.pt =>
+                  '$locationLabel · Saída prevista $eventTime ART$noteSuffix.',
+              }
+            : '$locationLabel$noteSuffix.';
+      } else if (target.isRuleChange) {
         title = isMetered
             ? switch (lang) {
                 AppLang.es => '🔔 En $leadLabel arranca Blinkay',
@@ -240,23 +315,29 @@ class ParkingAlarmService {
         AppLang.pt => 'Desde ${fmtArtHM(session.parkedAtMs)}',
       },
       if (target != null)
-        target.isRuleChange
+        target.isCustomTime
             ? switch (lang) {
-                AppLang.es =>
-                  'Aviso ${fmtArtHM(target.triggerAtMs)} (cambio ${fmtArtHM(target.eventAtMs)})',
-                AppLang.en =>
-                  'Alert ${fmtArtHM(target.triggerAtMs)} (change ${fmtArtHM(target.eventAtMs)})',
-                AppLang.pt =>
-                  'Aviso ${fmtArtHM(target.triggerAtMs)} (mudança ${fmtArtHM(target.eventAtMs)})',
+                AppLang.es => 'Alarma fija ${fmtArtHM(target.triggerAtMs)}',
+                AppLang.en => 'Fixed alarm ${fmtArtHM(target.triggerAtMs)}',
+                AppLang.pt => 'Alarme fixo ${fmtArtHM(target.triggerAtMs)}',
               }
-            : switch (lang) {
-                AppLang.es =>
-                  'Aviso ${fmtArtHM(target.triggerAtMs)} (fin ${fmtArtHM(target.eventAtMs)})',
-                AppLang.en =>
-                  'Alert ${fmtArtHM(target.triggerAtMs)} (end ${fmtArtHM(target.eventAtMs)})',
-                AppLang.pt =>
-                  'Aviso ${fmtArtHM(target.triggerAtMs)} (fim ${fmtArtHM(target.eventAtMs)})',
-              },
+            : target.isRuleChange
+                ? switch (lang) {
+                    AppLang.es =>
+                      'Aviso ${fmtArtHM(target.triggerAtMs)} (cambio ${fmtArtHM(target.eventAtMs)})',
+                    AppLang.en =>
+                      'Alert ${fmtArtHM(target.triggerAtMs)} (change ${fmtArtHM(target.eventAtMs)})',
+                    AppLang.pt =>
+                      'Aviso ${fmtArtHM(target.triggerAtMs)} (mudança ${fmtArtHM(target.eventAtMs)})',
+                  }
+                : switch (lang) {
+                    AppLang.es =>
+                      'Aviso ${fmtArtHM(target.triggerAtMs)} (fin ${fmtArtHM(target.eventAtMs)})',
+                    AppLang.en =>
+                      'Alert ${fmtArtHM(target.triggerAtMs)} (end ${fmtArtHM(target.eventAtMs)})',
+                    AppLang.pt =>
+                      'Aviso ${fmtArtHM(target.triggerAtMs)} (fim ${fmtArtHM(target.eventAtMs)})',
+                  },
       if (session.note.isNotEmpty) session.note,
     ];
 

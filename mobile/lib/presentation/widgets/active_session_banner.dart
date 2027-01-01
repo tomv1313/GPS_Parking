@@ -21,6 +21,7 @@ class ActiveSessionBanner extends StatefulWidget {
     this.onOpenExternalUrl,
     this.isSyncedToCloud = false,
     this.onSyncToCloud,
+    this.compact = false,
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
   });
@@ -34,6 +35,7 @@ class ActiveSessionBanner extends StatefulWidget {
   final void Function(String url, String label)? onOpenExternalUrl;
   final bool isSyncedToCloud;
   final VoidCallback? onSyncToCloud;
+  final bool compact;
   final AppLang lang;
   final CoordinateFormat coordinateFormat;
 
@@ -64,7 +66,12 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
         session.rule == RuleCode.meteredProgressive;
 
     final String timingSummary;
-    if (target != null) {
+    if (target != null && target.isCustomTime) {
+      final triggerText = fmtArtShort(target.triggerAtMs, referenceMs: nowMs);
+      timingSummary = target.eventAtMs > target.triggerAtMs
+          ? '${tr.s('customAlarmPreview', {'trigger': triggerText})} · ${tr.s('stayEndsAtSuffix', {'when': fmtArtHM(target.eventAtMs)})}'
+          : tr.s('customAlarmPreview', {'trigger': triggerText});
+    } else if (target != null) {
       final minsToEvent = ((target.eventAtMs - nowMs) / 60000).round();
       final eventText = target.isRuleChange
           ? (isMetered ? tr.s('blinkayStarts') : tr.s('ruleChange'))
@@ -86,9 +93,79 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
       });
     }
 
+    if (widget.compact) {
+      return Card(
+        key: const ValueKey('active-session-banner'),
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+        elevation: 4,
+        color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: Color(0xFF2563EB), width: 1.2),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.directions_car_filled_rounded,
+                size: 16,
+                color: Color(0xFF2563EB),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr.s('parkedCompactBanner', {'addr': titleAddr}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      timingSummary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: widget.onCenterOnCar,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(tr.s('viewAction')),
+              ),
+              TextButton(
+                key: const ValueKey('finish-session-btn'),
+                onPressed: widget.onFinishSession,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: theme.colorScheme.error,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(tr.s('iLeftBtn')),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Card(
       key: const ValueKey('active-session-banner'),
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
       elevation: 6,
       color: isDark ? const Color(0xF50F172A) : const Color(0xFAFFFFFF),
       shape: RoundedRectangleBorder(
@@ -96,7 +173,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
         side: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -167,86 +244,99 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: widget.onCenterOnCar,
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: widget.onCenterOnCar,
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: const Icon(Icons.my_location_rounded, size: 15),
+                    label: Text(tr.s('goToCarBtn')),
                   ),
-                  icon: const Icon(Icons.my_location_rounded, size: 15),
-                  label: Text(tr.s('goToCarBtn')),
-                ),
-                OutlinedButton.icon(
-                  onPressed: widget.onNavigateWalking,
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  icon: const Icon(Icons.directions_walk_rounded, size: 15),
-                  label: Text(tr.s('walkBtn')),
-                ),
-                if (isMetered && widget.onOpenBlinkay != null)
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
-                    onPressed: widget.onOpenBlinkay,
+                    onPressed: widget.onNavigateWalking,
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    icon: const Icon(Icons.payments_outlined, size: 15),
-                    label: const Text('Blinkay'),
+                    icon: const Icon(Icons.directions_walk_rounded, size: 15),
+                    label: Text(tr.s('walkBtn')),
                   ),
-                if (widget.onOpenExternalUrl != null)
+                  if (isMetered && widget.onOpenBlinkay != null) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      onPressed: widget.onOpenBlinkay,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.payments_outlined, size: 15),
+                      label: const Text('Blinkay'),
+                    ),
+                  ],
+                  if (widget.onOpenExternalUrl != null) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const ValueKey('session-inspect-toggle-btn'),
+                      onPressed: () =>
+                          setState(() => _showInspect = !_showInspect),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: Icon(
+                        _showInspect
+                            ? Icons.visibility_off_outlined
+                            : Icons.streetview_rounded,
+                        size: 15,
+                      ),
+                      label: Text(
+                        _showInspect
+                            ? tr.s('hideStreetBtn')
+                            : tr.s('seeStreetBtn'),
+                      ),
+                    ),
+                  ],
+                  if (!widget.isSyncedToCloud &&
+                      widget.onSyncToCloud != null) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-session-cloud-btn'),
+                      onPressed: widget.onSyncToCloud,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 15),
+                      label: Text(tr.s('saveToCloudBtn')),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
-                    key: const ValueKey('session-inspect-toggle-btn'),
-                    onPressed: () =>
-                        setState(() => _showInspect = !_showInspect),
+                    key: const ValueKey('finish-session-btn'),
+                    onPressed: widget.onFinishSession,
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
+                      foregroundColor: theme.colorScheme.error,
+                      side: BorderSide(
+                        color: theme.colorScheme.error.withValues(alpha: 0.6),
+                      ),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    icon: Icon(
-                      _showInspect
-                          ? Icons.visibility_off_outlined
-                          : Icons.streetview_rounded,
+                    icon: const Icon(
+                      Icons.check_circle_outline_rounded,
                       size: 15,
                     ),
-                    label: Text(
-                      _showInspect
-                          ? tr.s('hideStreetBtn')
-                          : tr.s('seeStreetBtn'),
-                    ),
+                    label: Text(tr.s('iLeftBtn')),
                   ),
-                if (!widget.isSyncedToCloud && widget.onSyncToCloud != null)
-                  OutlinedButton.icon(
-                    key: const ValueKey('sync-session-cloud-btn'),
-                    onPressed: widget.onSyncToCloud,
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    icon: const Icon(Icons.cloud_upload_outlined, size: 15),
-                    label: Text(tr.s('saveToCloudBtn')),
-                  ),
-                OutlinedButton.icon(
-                  key: const ValueKey('finish-session-btn'),
-                  onPressed: widget.onFinishSession,
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    foregroundColor: theme.colorScheme.error,
-                    side: BorderSide(
-                      color: theme.colorScheme.error.withValues(alpha: 0.6),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  icon: const Icon(Icons.check_circle_outline_rounded, size: 15),
-                  label: Text(tr.s('iLeftBtn')),
-                ),
-              ],
+                ],
+              ),
             ),
             if (_showInspect && widget.onOpenExternalUrl != null)
               StreetInspectBar(

@@ -33,6 +33,7 @@ class ParkingSettingsScreen extends StatefulWidget {
     this.isFullscreen = false,
     this.onToggleFullscreen,
     this.onOpenPrivacyPolicy,
+    this.onOpenTerms,
     this.onClearResidentMiba,
     this.onSetResidentMibaHere,
     this.onBackupPreferencesToCloud,
@@ -61,6 +62,7 @@ class ParkingSettingsScreen extends StatefulWidget {
   final bool isFullscreen;
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onOpenPrivacyPolicy;
+  final VoidCallback? onOpenTerms;
   final VoidCallback? onClearResidentMiba;
   final Future<({double lat, double lng, String label})?> Function()?
       onSetResidentMibaHere;
@@ -2947,13 +2949,31 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                         height: 1.4,
                       ),
                     ),
-                    if (widget.onOpenPrivacyPolicy != null) ...[
+                    if (widget.onOpenPrivacyPolicy != null ||
+                        widget.onOpenTerms != null) ...[
                       const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const ValueKey('settings-privacy-policy-btn'),
-                        onPressed: widget.onOpenPrivacyPolicy,
-                        icon: const Icon(Icons.privacy_tip_outlined, size: 16),
-                        label: Text(tr.s('privacyPolicyBtn')),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (widget.onOpenPrivacyPolicy != null)
+                            OutlinedButton.icon(
+                              key: const ValueKey('settings-privacy-policy-btn'),
+                              onPressed: widget.onOpenPrivacyPolicy,
+                              icon: const Icon(
+                                Icons.privacy_tip_outlined,
+                                size: 16,
+                              ),
+                              label: Text(tr.s('privacyPolicyBtn')),
+                            ),
+                          if (widget.onOpenTerms != null)
+                            OutlinedButton.icon(
+                              key: const ValueKey('settings-terms-btn'),
+                              onPressed: widget.onOpenTerms,
+                              icon: const Icon(Icons.gavel_rounded, size: 16),
+                              label: Text(tr.s('termsBtn')),
+                            ),
+                        ],
                       ),
                     ],
                   ],

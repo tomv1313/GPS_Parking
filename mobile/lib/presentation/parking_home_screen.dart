@@ -179,6 +179,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   // Phase 5: Fullscreen map mode & optional runtime admin key
   bool _isFullscreen = false;
   String? _runtimeAdminKey;
+  bool _legalDisclaimerAccepted = true;
 
   int get _activeStartMs => _isCustomTime ? _customStartMs : _liveNowMs;
 
@@ -618,6 +619,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _reports = cachedReports?.items ?? const [];
         _liveNowMs = now;
         _customStartMs = now;
+        _legalDisclaimerAccepted =
+            prefsRepo?.loadLegalDisclaimerAccepted() ?? false;
       });
       _syncKeepScreenOn();
       _armAutoDimTimer();
@@ -1278,6 +1281,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           },
           onSignOut: _handleSignOut,
           onOpenPrivacyPolicy: _handleOpenPrivacyPolicy,
+          onOpenTerms: _handleOpenTerms,
         ),
       );
     } finally {
@@ -1757,6 +1761,54 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     unawaited(_handleOpenExternalUrl(url, 'Política de Privacidad'));
   }
 
+  void _handleOpenTerms() {
+    final url = ref.read(parkingCloudServiceProvider).buildTermsUrl();
+    unawaited(_handleOpenExternalUrl(url, 'Términos y Exención Legal'));
+  }
+
+  void _acceptLegalDisclaimer() {
+    if (!_legalDisclaimerAccepted) {
+      setState(() => _legalDisclaimerAccepted = true);
+    }
+    unawaited(_prefsRepo?.setLegalDisclaimerAccepted(true));
+  }
+
+  Future<void> _showLegalDisclaimerDialog() async {
+    final tr = ParkingStrings(_resolvedLang(context));
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.gavel_rounded, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(tr.s('legalNoticeTitle'))),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Text(tr.s('legalNoticeBody')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _handleOpenTerms();
+            },
+            child: Text(tr.s('termsBtn')),
+          ),
+          FilledButton(
+            key: const ValueKey('legal-dialog-accept-btn'),
+            onPressed: () {
+              _acceptLegalDisclaimer();
+              Navigator.of(ctx).pop();
+            },
+            child: Text(tr.s('legalNoticeAcceptBtn')),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _toggleFullscreen() {
     final next = !_isFullscreen;
     setState(() => _isFullscreen = next);
@@ -1927,6 +1979,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         rule: vereda.props.rule,
         tarifa: vereda.props.tar,
         conv: vereda.props.conv,
+        source: ParkHereSource.selectedCurb,
       );
     } else if (point != null) {
       draft = ParkHereDraft(
@@ -1940,18 +1993,21 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         barrio: 'CABA',
         rule: RuleCode.permitted24h,
         tarifa: TarifaType.none,
+        source: ParkHereSource.selectedPoint,
       );
     } else {
+      final hasGps = _userLocation != null;
       final pos = _userLocation ?? _mapCenter;
       draft = ParkHereDraft(
         lat: pos.lat,
         lng: pos.lng,
-        street: _userLocation != null ? 'Mi ubicación GPS' : 'Punto del mapa',
+        street: hasGps ? 'Mi ubicación GPS' : 'Punto del mapa',
         altura: '',
         lado: '',
         barrio: 'CABA',
         rule: RuleCode.permitted24h,
         tarifa: TarifaType.none,
+        source: hasGps ? ParkHereSource.gpsLocation : ParkHereSource.mapCenter,
       );
     }
 
@@ -1973,6 +2029,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         initialReminderEnabled: _remEnabled,
         initialReminderLeadMin: _remLeadMin,
         holidays: _holidays,
+        existingSession: _activeSession,
         lang: _resolvedLang(context),
         coordinateFormat: _coordinateFormat,
       ),
@@ -2186,6 +2243,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           isFullscreen: _isFullscreen,
           onToggleFullscreen: _toggleFullscreen,
           onOpenPrivacyPolicy: _handleOpenPrivacyPolicy,
+          onOpenTerms: _handleOpenTerms,
           onSetResidentMibaHere: _handleSetResidentMibaHere,
           onClearResidentMiba: _handleClearResidentMiba,
           onBackupPreferencesToCloud: (json) =>
@@ -2251,7 +2309,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     );
   }
 
-  Widget _buildMap(bool darkMode, ParkingRegimeSnapshot regime) {
+  Widget _buildMap(
+    bool darkMode,
+    ParkingRegimeSnapshot regime,
+    EdgeInsets mapPadding,
+  ) {
     final url = _pmtilesUrl!;
     if (widget.mapBuilder != null) {
       return widget.mapBuilder!(
@@ -2283,6 +2345,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       highlightSelectedElement: _highlightSelected,
       colorblindFriendly: _colorblindFriendly,
       reducedMotion: _reducedMotion,
+      mapPadding: mapPadding,
       userLocation: _userLocation,
       searchAnchor: _searchAnchor?.lngLat,
       nearbyCenter: _effectiveNearbyCenter,
@@ -2407,35 +2470,77 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         ? _residentMibaDistanceTo(selectedFeat.lngLat)
         : null;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          unawaited(_handleBackPressed(tr));
-        }
-      },
-      child: Scaffold(
-        body: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _armAutoDimTimer(),
-          child: Stack(
-            children: [
-            if (_pmtilesUrl == null)
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 12),
-                    Text(
-                      tr.s('preparingOfflineMap'),
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ],
+    final mqPadding = MediaQuery.paddingOf(context);
+    final bottomNavInset = _isFullscreen ? 0.0 : mqPadding.bottom;
+    final double bottomOverlayPad;
+    if (_selectionCardExpanded) {
+      bottomOverlayPad = 320;
+    } else if (selectedFeat != null && _activeSession != null) {
+      bottomOverlayPad = 240;
+    } else if (selectedFeat != null) {
+      bottomOverlayPad = 190;
+    } else if (_activeSession != null && !_isFullscreen) {
+      bottomOverlayPad = 115;
+    } else {
+      bottomOverlayPad = 28;
+    }
+    final mapPadding = EdgeInsets.only(
+      top: _isFullscreen ? 0 : (mqPadding.top + 148),
+      bottom: bottomOverlayPad,
+    );
+    final navBarBg = darkMode
+        ? (_amoledBlack ? Colors.black : const Color(0xFF0F172A))
+        : const Color(0xFFF8FAFC);
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness:
+            darkMode ? Brightness.light : Brightness.dark,
+        statusBarBrightness: darkMode ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: navBarBg,
+        systemNavigationBarIconBrightness:
+            darkMode ? Brightness.light : Brightness.dark,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            unawaited(_handleBackPressed(tr));
+          }
+        },
+        child: Scaffold(
+          backgroundColor: navBarBg,
+          body: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _armAutoDimTimer(),
+            child: Stack(
+              children: [
+              if (_pmtilesUrl == null)
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(),
+                      const SizedBox(height: 12),
+                      Text(
+                        tr.s('preparingOfflineMap'),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Positioned(
+                  key: const ValueKey('map-viewport-container'),
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: bottomNavInset,
+                  child: _buildMap(darkMode, regime, mapPadding),
                 ),
-              )
-            else
-              Positioned.fill(child: _buildMap(darkMode, regime)),
 
             // Top header bar + search bar + horizontal layer chips strip
             // (hidden in fullscreen map mode, replaced by a floating exit pill)
@@ -2854,6 +2959,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         isSyncedToCloud: _isActiveSessionSyncedToCloud,
                         onSyncToCloud: _handleSyncActiveSessionToCloud,
                         onOpenExternalUrl: _handleOpenExternalUrl,
+                        compact: selectedFeat != null,
                         lang: lang,
                         coordinateFormat: _coordinateFormat,
                         onCenterOnCar: () {
@@ -2929,26 +3035,116 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         onAdminDeleteReport: _handleAdminDeleteReport,
                         onClose: () => _handleSelectFeatures(const []),
                       ),
+                    if (!_legalDisclaimerAccepted &&
+                        selectedFeat == null &&
+                        _activeSession == null &&
+                        !_isFullscreen)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+                        child: Material(
+                          key: const ValueKey('legal-disclaimer-banner'),
+                          elevation: 3,
+                          color: darkMode
+                              ? const Color(0xEB0F172A)
+                              : const Color(0xF5FFFBEB),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: const Color(0xFFF59E0B)
+                                  .withValues(alpha: 0.55),
+                            ),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: _showLegalDisclaimerDialog,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 16,
+                                    color: Color(0xFFD97706),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      tr.s('legalNoticeBanner'),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        fontSize: 10.5,
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  TextButton(
+                                    key: const ValueKey(
+                                      'legal-disclaimer-accept-btn',
+                                    ),
+                                    onPressed: _acceptLegalDisclaimer,
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      tr.s('legalNoticeAcceptBtn'),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: darkMode
-                                ? const Color(0xCC0F172A)
-                                : const Color(0xCCFFFFFF),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            tr.s('mapAttribution'),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 10,
-                              color: theme.colorScheme.onSurfaceVariant,
+                        child: InkWell(
+                          key: const ValueKey('map-attribution-legal-btn'),
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: _showLegalDisclaimerDialog,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: darkMode
+                                  ? const Color(0xCC0F172A)
+                                  : const Color(0xCCFFFFFF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    tr.s('mapAttribution'),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontSize: 10,
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  ' · ${tr.s('legalNoticeLinkShort')}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -2964,10 +3160,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                   child: ColoredBox(color: Color(0x88000000)),
                 ),
               ),
-          ],
-        ),
+            ],
+          ),
         ),
       ),
+    ),
     );
   }
 }

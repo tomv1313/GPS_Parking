@@ -603,8 +603,47 @@ app.get('/privacy', (_req, res) => {
   <h2>3. Cuenta Google, reportes comunitarios y eliminación de datos</h2>
   <p>El inicio de sesión con Google (Firebase Auth) es 100 % opcional y solo se solicita si querés sincronizar tu estacionamiento en la nube, consultar/publicar reportes comunitarios de carteles o votar reportes de otros conductores. En los reportes públicos únicamente se muestra tu primer nombre o alias visible (nunca tu correo electrónico). Podés eliminar tus reportes propios y tu sesión activa directamente desde la app en cualquier momento, o solicitar la eliminación completa de tu cuenta escribiendo a <a href="mailto:tomasvullo@gmail.com">tomasvullo@gmail.com</a>.</p>
   <h2>4. Datos oficiales, atribuciones y exención</h2>
-  <p>La normativa y las capas de CABA se construyen a partir de datos abiertos del Gobierno de la Ciudad Autónoma de Buenos Aires (GCBA · Ley 2.148), cartografía de OpenStreetMap (ODbL) / OpenFreeMap y señales callejeras de Mapillary (<a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary · CC BY-SA 4.0</a>). Verificá siempre la señalización vigente en la calle y confirmá la cuadra antes de abonar en Blinkay.</p>
-  <p><a href="/">← Volver al mapa</a></p>
+  <p>La normativa y las capas de CABA se construyen a partir de datos abiertos del Gobierno de la Ciudad Autónoma de Buenos Aires (GCBA · Ley 2.148), cartografía de OpenStreetMap (ODbL) / OpenFreeMap y señales callejeras de Mapillary (<a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary · CC BY-SA 4.0</a>). La información tiene carácter estrictamente orientativo y no garantiza exactitud del 100 %: verificá siempre la señalización vigente en la calle y consultá los <a href="/terms">Términos de Uso y Exención de Responsabilidad</a>.</p>
+  <p><a href="/terms">Ver Términos y Exención Legal</a> · <a href="/">← Volver al mapa</a></p>
+</body>
+</html>`);
+});
+
+// Terms of Use & Legal Disclaimer page (Web PWA + Android app ar.com.hqsolutions.estacionar)
+app.get('/terms', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('html').send(`<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Términos de Uso y Exención de Responsabilidad · Baquía Estacionar</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 740px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #0f172a; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+    .meta { color: #475569; font-size: 0.9rem; margin-top: 0; }
+    .box { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 10px; padding: 0.85rem 1rem; margin: 1rem 0; }
+    a { color: #2563eb; }
+  </style>
+</head>
+<body>
+  <h1>Términos de Uso y Exención de Responsabilidad · Baquía Estacionar</h1>
+  <p class="meta">Aplica a la Web PWA y a la app Android <code>ar.com.hqsolutions.estacionar</code> (HQ Solutions SRL) · Última actualización: enero 2027.</p>
+  <div class="box">
+    <strong>Aviso importante:</strong> el mapa, las reglas horarias, los cálculos estimados de Blinkay, las capas urbanas y los reportes comunitarios tienen <strong>carácter estrictamente orientativo y no son 100 % certeros</strong>. Verificá siempre la cartelería vial y las condiciones físicas en el lugar antes de estacionar.
+  </div>
+  <h2>1. Prevalencia de la señalización física y normativa oficial</h2>
+  <p>La información se elabora combinando datos públicos abiertos del GCBA (Ley 2.148), OpenStreetMap, Mapillary y aportes comunitarios, los cuales pueden contener errores, desactualizaciones, cambios recientes de sentido o señalización, obras viales, operativos policiales/eventos, cordones amarillos recién pintados, reservas domiciliarias o entradas de garaje no relevadas. <strong>En todos los casos prevalecen la cartelería vial física en la cuadra, las indicaciones de agentes de tránsito y la normativa oficial vigente.</strong></p>
+  <h2>2. Limitación de responsabilidad</h2>
+  <p>El uso de Baquía Estacionar es bajo exclusiva responsabilidad de la persona conductora. <strong>Baquía Estacionar y HQ Solutions SRL no se hacen responsables</strong>, en la máxima medida permitida por la legislación aplicable, por actas de infracción, multas, acarreos o remociones de vehículos, daños o siniestros, diferencias de tarifación o cobro en Blinkay, ni por decisiones tomadas confiando únicamente en la información mostrada en la aplicación.</p>
+  <h2>3. Recordatorios, alarmas y conectividad</h2>
+  <p>Las alarmas y notificaciones locales son una ayuda complementaria y pueden verse demoradas o restringidas por modos de ahorro de batería del sistema operativo (Doze), permisos revocados, modo No Molestar, reinicios del equipo o falta de conectividad. No dependas exclusivamente de una notificación del teléfono para mover el vehículo o abonar estacionamiento medido.</p>
+  <h2>4. Reportes comunitarios y uso responsable</h2>
+  <p>Los reportes comunitarios reflejan observaciones de otros usuarios y no constituyen información oficial verificada. No operes la aplicación mientras el vehículo se encuentre en movimiento.</p>
+  <h2>5. Privacidad y contacto</h2>
+  <p>Consultá el tratamiento de datos en la <a href="/privacy">Política de Privacidad</a>. Para consultas o reclamos de datos, escribí a <a href="mailto:tomasvullo@gmail.com">tomasvullo@gmail.com</a>.</p>
+  <p><a href="/privacy">Política de Privacidad</a> · <a href="/">← Volver al mapa</a></p>
 </body>
 </html>`);
 });

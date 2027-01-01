@@ -267,6 +267,8 @@ export interface SignReportVote {
   createdAtMs: number;
 }
 
+export type ParkingAlarmMode = 'auto' | 'rule_change' | 'custom_time';
+
 export interface ParkingSession {
   id: string;
   ownerId: string;
@@ -286,6 +288,12 @@ export interface ParkingSession {
   nextChangeMs: number;
   note: string;
   active: boolean;
+  /** Optional exact planned departure timestamp (fixed schedule / calendar mode, client-side). */
+  plannedEndMs?: number;
+  /** How the alarm trigger is calculated (defaults to 'auto' = earliest of rule change vs stay end). */
+  alarmMode?: ParkingAlarmMode;
+  /** Optional exact alarm trigger timestamp when alarmMode === 'custom_time' (client-side). */
+  customAlarmAtMs?: number;
 }
 
 export type EntornoKind =

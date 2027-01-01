@@ -1139,4 +1139,23 @@ class PreferencesRepository {
   Future<void> clearSearchHistory() async {
     await _prefs.remove(searchHistoryStorageKey);
   }
+
+  static const String legalDisclaimerAcceptedKey =
+      'baquia_legal_disclaimer_accepted_v1';
+
+  bool loadLegalDisclaimerAccepted() {
+    try {
+      return _prefs.getBool(legalDisclaimerAcceptedKey) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setLegalDisclaimerAccepted(bool accepted) async {
+    try {
+      await _prefs.setBool(legalDisclaimerAcceptedKey, accepted);
+    } catch (_) {
+      // ignore
+    }
+  }
 }

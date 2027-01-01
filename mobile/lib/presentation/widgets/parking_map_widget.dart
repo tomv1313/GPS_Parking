@@ -51,6 +51,7 @@ class ParkingMapWidget extends StatefulWidget {
     this.colorblindFriendly = false,
     this.highlightSelectedElement = true,
     this.reducedMotion = false,
+    this.mapPadding = EdgeInsets.zero,
     this.onViewportChanged,
     this.onMapReady,
     this.onOfflineFallbackChanged,
@@ -76,6 +77,7 @@ class ParkingMapWidget extends StatefulWidget {
   final bool colorblindFriendly;
   final bool highlightSelectedElement;
   final bool reducedMotion;
+  final EdgeInsets mapPadding;
   final ValueChanged<SelectedFeature?> onSelectFeature;
   final ValueChanged<List<SelectedFeature>>? onSelectFeatures;
   final ValueChanged<MapViewport>? onViewportChanged;
@@ -553,6 +555,8 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
         minPitch: 0,
         maxPitch: const PitchLimit.fixed(0),
         maxBounds: cabaMaxBounds,
+        padding: widget.mapPadding,
+        paddingKeep: PaddingKeep.picture,
         movements: MapMovements(
           rotate: widget.mapOrientation == MapOrientation.headingUp,
           pitch: false,

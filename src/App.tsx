@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
 import { StreetInspectBar } from './components/StreetInspectBar';
+import { ParkHereModal, type WebParkHereDraft, type WebParkHereSubmitData } from './components/ParkHereModal';
 import type { ParkingSettingsState } from './components/SettingsModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
 import {
@@ -45,6 +46,7 @@ import {
   buildHolidayMap,
   calcBlinkayCost,
   computeFeriaDowStates,
+  computeSessionAlarmTarget,
   evalFeriaWindow,
   evalRegimeWindow,
   evaluateVeredaWindow,
@@ -618,6 +620,23 @@ export function App() {
   } | null>(null);
   const [submittingReport, setSubmittingReport] = useState<boolean>(false);
   const [savingParking, setSavingParking] = useState<boolean>(false);
+  const [parkHereDraft, setParkHereDraft] = useState<WebParkHereDraft | null>(null);
+  const [legalDisclaimerAccepted, setLegalDisclaimerAccepted] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('baquia_legal_disclaimer_accepted_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [legalDialogOpen, setLegalDialogOpen] = useState<boolean>(false);
+  const acceptLegalDisclaimer = useCallback(() => {
+    setLegalDisclaimerAccepted(true);
+    try {
+      window.localStorage.setItem('baquia_legal_disclaimer_accepted_v1', '1');
+    } catch {
+      // ignore
+    }
+  }, []);
   const [drawerCollapsed, setDrawerCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 920 : false,
   );
@@ -1323,14 +1342,18 @@ export function App() {
       window.clearTimeout(secondaryReminderTimerRef.current);
       secondaryReminderTimerRef.current = null;
     }
-    if (!activeSession || !activeSession.reminderEnabled || !activeSession.nextChangeMs) return;
+    if (!activeSession || !activeSession.reminderEnabled) return;
 
-    const triggerMs = activeSession.nextChangeMs - activeSession.reminderLeadMin * 60_000;
-    const alertKey = `${activeSession.id}:${activeSession.nextChangeMs}:${activeSession.reminderLeadMin}`;
+    const initialTarget = computeSessionAlarmTarget(activeSession, getOfficialNowMs());
+    if (!initialTarget) return;
+
+    const targetEventMs = initialTarget.eventAtMs;
+    const triggerMs = initialTarget.triggerAtMs;
+    const alertKey = `${activeSession.id}:${targetEventMs}:${triggerMs}:${activeSession.alarmMode || 'auto'}`;
 
     const fireAlert = (isSecondary = false) => {
       const key = isSecondary
-        ? `${activeSession.id}:${activeSession.nextChangeMs}:sec:${appSettingsRef.current.secondaryLeadMin}`
+        ? `${activeSession.id}:${targetEventMs}:sec:${appSettingsRef.current.secondaryLeadMin}`
         : alertKey;
       if (isSecondary) {
         if (firedSecondaryKeyRef.current === key) return;
@@ -1341,33 +1364,55 @@ export function App() {
       }
       const isMed = activeSession.rule === 5 || activeSession.rule === 6;
       const nowMs = getOfficialNowMs();
-      const minsLeft = Math.max(0, Math.round((activeSession.nextChangeMs - nowMs) / 60_000));
+      const minsLeft = Math.max(0, Math.round((targetEventMs - nowMs) / 60_000));
       const curLang = langRef.current;
-      const title =
-        minsLeft <= 1
-          ? isMed
+      let title: string;
+      if (initialTarget.isCustomTime) {
+        title = tr(curLang, {
+          es: `🔔 Alarma de estacionamiento (${fmtArtHM(triggerMs)})`,
+          en: `🔔 Parking alarm (${fmtArtHM(triggerMs)})`,
+          pt: `🔔 Alarme de estacionamento (${fmtArtHM(triggerMs)})`,
+        });
+      } else if (!initialTarget.isRuleChange) {
+        title =
+          minsLeft <= 1
             ? tr(curLang, {
-                es: '🔔 ¡Arrancó el horario Blinkay!',
-                en: '🔔 Blinkay metered hours started!',
-                pt: '🔔 Começou o horário Blinkay!',
+                es: '🔔 ¡Finalizó tu estadía estimada!',
+                en: '🔔 Your estimated stay has ended!',
+                pt: '🔔 Sua estadia estimada terminou!',
               })
             : tr(curLang, {
-                es: '🔔 ¡Pasó a PROHIBIDO ESTACIONAR!',
-                en: '🔔 NO PARKING is now active!',
-                pt: '🔔 Agora é PROIBIDO ESTACIONAR!',
-              })
-          : isMed
-            ? tr(curLang, {
-                es: `🔔 En ${minsLeft} min arranca Blinkay`,
-                en: `🔔 Blinkay starts in ${minsLeft} min`,
-                pt: `🔔 Blinkay começa em ${minsLeft} min`,
-              })
-            : tr(curLang, {
-                es: `🔔 En ${minsLeft} min pasa a PROHIBIDO`,
-                en: `🔔 No Parking starts in ${minsLeft} min`,
-                pt: `🔔 Proibido estacionar em ${minsLeft} min`,
+                es: `🔔 Tu estadía finaliza en ${minsLeft} min`,
+                en: `🔔 Your stay ends in ${minsLeft} min`,
+                pt: `🔔 Sua estadia termina em ${minsLeft} min`,
               });
-      const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(activeSession.nextChangeMs, nowMs)}).`;
+      } else {
+        title =
+          minsLeft <= 1
+            ? isMed
+              ? tr(curLang, {
+                  es: '🔔 ¡Arrancó el horario Blinkay!',
+                  en: '🔔 Blinkay metered hours started!',
+                  pt: '🔔 Começou o horário Blinkay!',
+                })
+              : tr(curLang, {
+                  es: '🔔 ¡Pasó a PROHIBIDO ESTACIONAR!',
+                  en: '🔔 NO PARKING is now active!',
+                  pt: '🔔 Agora é PROIBIDO ESTACIONAR!',
+                })
+            : isMed
+              ? tr(curLang, {
+                  es: `🔔 En ${minsLeft} min arranca Blinkay`,
+                  en: `🔔 Blinkay starts in ${minsLeft} min`,
+                  pt: `🔔 Blinkay começa em ${minsLeft} min`,
+                })
+              : tr(curLang, {
+                  es: `🔔 En ${minsLeft} min pasa a PROHIBIDO`,
+                  en: `🔔 No Parking starts in ${minsLeft} min`,
+                  pt: `🔔 Proibido estacionar em ${minsLeft} min`,
+                });
+      }
+      const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(targetEventMs, nowMs)}).`;
       const s = appSettingsRef.current;
       playReminderFeedback({
         soundEnabled: s.soundAlerts,
@@ -1384,7 +1429,7 @@ export function App() {
       pushToast(
         title,
         body,
-        isMed ? 'warn' : 'danger',
+        initialTarget.isRuleChange && !isMed ? 'danger' : 'warn',
         isMed ? 'https://webapp.blinkay.app/' : undefined,
         isMed ? t(curLang, 'openBlinkay') : undefined,
       );
@@ -1397,7 +1442,7 @@ export function App() {
       const nowOfficial = getOfficialNowMs();
       const delayMs = triggerMs - nowOfficial;
       if (delayMs <= 0) {
-        if (nowOfficial <= activeSession.nextChangeMs + 20 * 60_000) {
+        if (nowOfficial <= targetEventMs + 20 * 60_000) {
           fireAlert(false);
         }
       } else if (delayMs <= 24 * 3600_000) {
@@ -1406,8 +1451,13 @@ export function App() {
       }
 
       const s = appSettingsRef.current;
-      if (s.escalatedReminders && s.secondaryLeadMin > 0 && s.secondaryLeadMin < activeSession.reminderLeadMin) {
-        const secTriggerMs = activeSession.nextChangeMs - s.secondaryLeadMin * 60_000;
+      if (
+        !initialTarget.isCustomTime &&
+        s.escalatedReminders &&
+        s.secondaryLeadMin > 0 &&
+        s.secondaryLeadMin < activeSession.reminderLeadMin
+      ) {
+        const secTriggerMs = targetEventMs - s.secondaryLeadMin * 60_000;
         const secDelayMs = secTriggerMs - nowOfficial;
         if (secDelayMs > 0 && secDelayMs <= 24 * 3600_000) {
           if (secondaryReminderTimerRef.current !== null) window.clearTimeout(secondaryReminderTimerRef.current);
@@ -1556,8 +1606,8 @@ export function App() {
     [pushToast],
   );
 
-  // Save "Dónde estacioné" in Firestore (with deferred Google Sign-In)
-  const handleParkHere = async (vereda: {
+  // Open "Guardar dónde estacioné" modal (parity with Android ParkHereSheet)
+  const handleParkHere = (vereda: {
     props: {
       calle: string;
       alt: string;
@@ -1569,60 +1619,82 @@ export function App() {
     };
     lngLat: [number, number];
   }) => {
+    setParkHereDraft({
+      lat: vereda.lngLat[1],
+      lng: vereda.lngLat[0],
+      street: vereda.props.calle,
+      altura: vereda.props.alt,
+      lado: vereda.props.lado,
+      barrio: vereda.props.barrio,
+      rule: vereda.props.rule,
+      tarifa: vereda.props.tar,
+      conv: vereda.props.conv,
+    });
+  };
+
+  // Save "Dónde estacioné" in Firestore (with deferred Google Sign-In)
+  const handleConfirmParkHere = async (data: WebParkHereSubmitData) => {
+    if (!parkHereDraft) return;
     setSavingParking(true);
     const curLang = langRef.current;
     try {
       const authCtx = await ensureSignedIn();
       if (!authCtx) return;
 
-      if (remEnabled && 'Notification' in window && Notification.permission === 'default') {
+      if (data.reminderEnabled && 'Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {});
       }
 
-      const ev = evaluateVeredaWindow(
-        vereda.props.rule,
-        evalStartMs,
-        stayHours,
-        HOLIDAY_MAP,
-        liveNowMs,
-        Number(vereda.props.conv || 0),
-      );
       const blinkayAddr =
-        vereda.props.rule === 5 || vereda.props.rule === 6
-          ? normalizeStreetForBlinkay(vereda.props.calle, vereda.props.alt)
+        parkHereDraft.rule === 5 || parkHereDraft.rule === 6
+          ? normalizeStreetForBlinkay(parkHereDraft.street, parkHereDraft.altura)
           : '';
 
       const existingIds = sessions.map((s) => s.id);
       const created = await authCtx.fb.saveParkingSession(
         {
-          lat: vereda.lngLat[1],
-          lng: vereda.lngLat[0],
-          street: vereda.props.calle,
-          altura: vereda.props.alt,
-          lado: vereda.props.lado,
-          barrio: vereda.props.barrio,
-          rule: vereda.props.rule,
-          tarifa: vereda.props.tar,
+          lat: parkHereDraft.lat,
+          lng: parkHereDraft.lng,
+          street: data.street,
+          altura: data.altura,
+          lado: parkHereDraft.lado,
+          barrio: parkHereDraft.barrio,
+          rule: parkHereDraft.rule,
+          tarifa: parkHereDraft.tarifa,
           blinkayAddress: blinkayAddr,
           parkedAtMs: activeStartMs,
-          stayHours,
-          reminderEnabled: remEnabled,
-          reminderLeadMin: remLeadMin,
-          nextChangeMs: ev.nextChangeMs || 0,
-          note: '',
+          stayHours: data.stayHours,
+          reminderEnabled: data.reminderEnabled,
+          reminderLeadMin: data.reminderLeadMin,
+          nextChangeMs: data.nextChangeMs,
+          note: data.note,
+          plannedEndMs: data.plannedEndMs,
+          alarmMode: data.alarmMode,
+          customAlarmAtMs: data.customAlarmAtMs,
         },
         existingIds,
       );
       setSessions([created]);
-      if (appSettingsRef.current.autoOfferCalendarIcs && ev.nextChangeMs && ev.nextChangeMs > 0) {
+      setStayHours(Math.max(1, Math.min(24, Math.round(data.stayHours))));
+      setRemEnabled(data.reminderEnabled);
+      setRemLeadMin(data.reminderLeadMin);
+      setParkHereDraft(null);
+
+      const computedTarget = computeSessionAlarmTarget(created, liveNowMs);
+      if (appSettingsRef.current.autoOfferCalendarIcs && computedTarget) {
         downloadParkingReminderIcs({
-          street: vereda.props.calle,
-          altura: vereda.props.alt,
-          barrio: vereda.props.barrio,
-          targetMs: ev.nextChangeMs,
-          leadMin: remLeadMin,
-          isMetered: vereda.props.rule === 5 || vereda.props.rule === 6,
+          street: created.street,
+          altura: created.altura,
+          barrio: created.barrio,
+          targetMs: computedTarget.isCustomTime ? computedTarget.triggerAtMs : computedTarget.eventAtMs,
+          leadMin: created.reminderLeadMin,
+          isMetered: created.rule === 5 || created.rule === 6,
           blinkayAddress: blinkayAddr,
+          eventKind: computedTarget.isCustomTime
+            ? 'custom_time'
+            : computedTarget.isRuleChange
+              ? 'rule_change'
+              : 'stay_end',
         });
       }
 
@@ -1632,12 +1704,12 @@ export function App() {
           en: '🚗 Parked location saved',
           pt: '🚗 Local salvo',
         }),
-        `${vereda.props.calle} ${vereda.props.alt}${
-          remEnabled && ev.nextChangeMs
+        `${created.street} ${created.altura}${
+          computedTarget
             ? tr(curLang, {
-                es: ` · Recordatorio ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
-                en: ` · Reminder ${remLeadMin} min before (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
-                pt: ` · Lembrete ${remLeadMin} min antes (${fmtArtShort(ev.nextChangeMs - remLeadMin * 60_000, liveNowMs)}).`,
+                es: ` · Alarma ${fmtArtShort(computedTarget.triggerAtMs, liveNowMs)}.`,
+                en: ` · Alarm ${fmtArtShort(computedTarget.triggerAtMs, liveNowMs)}.`,
+                pt: ` · Alarme ${fmtArtShort(computedTarget.triggerAtMs, liveNowMs)}.`,
               })
             : '.'
         }`,
@@ -3128,48 +3200,87 @@ export function App() {
                 {activeSession.barrio ? ` · ${activeSession.barrio}` : ''}
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                {t(lang, 'parkedSince', {
-                  time: fmtArtShort(activeSession.parkedAtMs, liveNowMs),
-                  elapsed: `${activeSession.stayHours} h`,
-                })}
-                {activeSession.nextChangeMs > 0
-                  ? ` · ${t(lang, 'ruleChange')}: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
-                  : tr(lang, { es: ' · Sin vencimiento 24 h', en: ' · No 24h expiry', pt: ' · Sem vencimento 24h' })}
+                {(() => {
+                  const activeTarget = computeSessionAlarmTarget(activeSession, liveNowMs);
+                  const stayDur = activeSession.plannedEndMs
+                    ? fmtDuration(Math.max(15, Math.round((activeSession.plannedEndMs - activeSession.parkedAtMs) / 60_000)))
+                    : `${Math.round(activeSession.stayHours * 10) / 10} h`;
+                  return (
+                    <>
+                      {t(lang, 'parkedSince', {
+                        time: fmtArtShort(activeSession.parkedAtMs, liveNowMs),
+                        elapsed: stayDur,
+                      })}
+                      {activeTarget?.isCustomTime
+                        ? ` · ${t(lang, 'customAlarmPreview', { trigger: fmtArtShort(activeTarget.triggerAtMs, liveNowMs) })}`
+                        : activeTarget
+                          ? ` · ${t(lang, 'alarmPreviewSub', {
+                              trigger: fmtArtShort(activeTarget.triggerAtMs, liveNowMs),
+                              kind: activeTarget.isRuleChange ? t(lang, 'ruleChangeKind') : t(lang, 'stayEndKind'),
+                              eventTime: fmtArtHM(activeTarget.eventAtMs),
+                            })}`
+                          : activeSession.nextChangeMs > 0
+                            ? ` · ${t(lang, 'ruleChange')}: ${fmtArtShort(activeSession.nextChangeMs, liveNowMs)}`
+                            : tr(lang, { es: ' · Sin vencimiento 24 h', en: ' · No 24h expiry', pt: ' · Sem vencimento 24h' })}
+                    </>
+                  );
+                })()}
               </div>
+              {activeSession.note && (
+                <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>
+                  {t(lang, 'noteLabel')}: {activeSession.note}
+                </div>
+              )}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
-                {activeSession.nextChangeMs > 0 && (
-                  <button
-                    type="button"
-                    className="btn chip"
-                    onClick={() => {
-                      downloadParkingReminderIcs({
-                        street: activeSession.street,
-                        altura: activeSession.altura,
-                        barrio: activeSession.barrio,
-                        targetMs: activeSession.nextChangeMs,
-                        leadMin: activeSession.reminderLeadMin,
-                        isMetered: activeSession.rule === 5 || activeSession.rule === 6,
-                        blinkayAddress: activeSession.blinkayAddress,
-                      });
-                      pushToast(
-                        tr(lang, {
-                          es: '📅 Alarma .ics descargada',
-                          en: '📅 .ics calendar alarm downloaded',
-                          pt: '📅 Alarme .ics baixado',
-                        }),
-                        tr(lang, {
-                          es: `Abrí el archivo para agendar el aviso ${activeSession.reminderLeadMin} min antes en tu calendario nativo (funciona aun con el navegador cerrado).`,
-                          en: `Open the file to schedule the ${activeSession.reminderLeadMin}-min reminder in your calendar (works even when the browser is closed).`,
-                          pt: `Abra o arquivo para agendar o lembrete ${activeSession.reminderLeadMin} min antes no seu calendário (funciona mesmo com o navegador fechado).`,
-                        }),
-                        'ok',
-                      );
-                    }}
-                  >
-                    <CalendarPlus size={12} />{' '}
-                    {tr(lang, { es: 'Agendar alarma (.ics)', en: 'Add calendar alarm (.ics)', pt: 'Agendar alarme (.ics)' })}
-                  </button>
-                )}
+                {(() => {
+                  const activeTarget = computeSessionAlarmTarget(activeSession, liveNowMs);
+                  const icsTargetMs = activeTarget
+                    ? activeTarget.isCustomTime
+                      ? activeTarget.triggerAtMs
+                      : activeTarget.eventAtMs
+                    : activeSession.nextChangeMs;
+                  if (!icsTargetMs || icsTargetMs <= 0) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="btn chip"
+                      onClick={() => {
+                        downloadParkingReminderIcs({
+                          street: activeSession.street,
+                          altura: activeSession.altura,
+                          barrio: activeSession.barrio,
+                          targetMs: icsTargetMs,
+                          leadMin: activeSession.reminderLeadMin,
+                          isMetered: activeSession.rule === 5 || activeSession.rule === 6,
+                          blinkayAddress: activeSession.blinkayAddress,
+                          eventKind: activeTarget?.isCustomTime
+                            ? 'custom_time'
+                            : activeTarget?.isRuleChange
+                              ? 'rule_change'
+                              : activeTarget
+                                ? 'stay_end'
+                                : 'rule_change',
+                        });
+                        pushToast(
+                          tr(lang, {
+                            es: '📅 Alarma .ics descargada',
+                            en: '📅 .ics calendar alarm downloaded',
+                            pt: '📅 Alarme .ics baixado',
+                          }),
+                          tr(lang, {
+                            es: `Abrí el archivo para agendar el aviso en tu calendario nativo (funciona aun con el navegador cerrado).`,
+                            en: `Open the file to schedule the reminder in your calendar (works even when the browser is closed).`,
+                            pt: `Abra o arquivo para agendar o lembrete no seu calendário (funciona mesmo com o navegador fechado).`,
+                          }),
+                          'ok',
+                        );
+                      }}
+                    >
+                      <CalendarPlus size={12} />{' '}
+                      {tr(lang, { es: 'Agendar alarma (.ics)', en: 'Add calendar alarm (.ics)', pt: 'Agendar alarme (.ics)' })}
+                    </button>
+                  );
+                })()}
                 {activeSession.blinkayAddress && (
                   <button
                     type="button"
@@ -5277,6 +5388,117 @@ export function App() {
             onClose={() => setSettingsOpen(false)}
           />
         </Suspense>
+      )}
+
+      {/* Park Here Modal with Advanced Calendar / Fixed-Time Alarm (parity with Android) */}
+      {parkHereDraft && (
+        <ParkHereModal
+          draft={parkHereDraft}
+          startMs={evalStartMs}
+          liveNowMs={liveNowMs}
+          initialStayHours={stayHours}
+          initialReminderEnabled={remEnabled}
+          initialReminderLeadMin={remLeadMin}
+          holidayMap={HOLIDAY_MAP}
+          existingSession={activeSession}
+          lang={lang}
+          saving={savingParking}
+          onClose={() => setParkHereDraft(null)}
+          onConfirm={handleConfirmParkHere}
+        />
+      )}
+
+      {/* One-time non-blocking Legal Disclaimer banner */}
+      {!legalDisclaimerAccepted && !isFullscreen && (
+        <div
+          role="region"
+          aria-label={t(lang, 'legalNoticeTitle')}
+          style={{
+            position: 'fixed',
+            left: 12,
+            bottom: 12,
+            maxWidth: 460,
+            zIndex: 800,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 10px',
+            borderRadius: 12,
+            background: darkMode ? 'rgba(15,23,42,0.94)' : 'rgba(255,251,235,0.97)',
+            border: '1px solid rgba(245,158,11,0.55)',
+            boxShadow: '0 6px 20px rgba(0,0,0,0.18)',
+            fontSize: 11,
+            lineHeight: 1.35,
+          }}
+        >
+          <AlertTriangle size={15} color="#d97706" style={{ flexShrink: 0 }} />
+          <span
+            style={{ flex: 1, cursor: 'pointer' }}
+            onClick={() => setLegalDialogOpen(true)}
+          >
+            {t(lang, 'legalNoticeBanner')}{' '}
+            <strong style={{ textDecoration: 'underline' }}>{t(lang, 'legalNoticeLinkShort')}</strong>
+          </span>
+          <button
+            type="button"
+            className="btn chip primary"
+            onClick={acceptLegalDisclaimer}
+            style={{ flexShrink: 0 }}
+          >
+            {t(lang, 'legalNoticeAcceptBtn')}
+          </button>
+        </div>
+      )}
+
+      {/* Legal Disclaimer & Terms Dialog */}
+      {legalDialogOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t(lang, 'legalNoticeTitle')}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLegalDialogOpen(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 480 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <strong style={{ fontSize: 15 }}>{t(lang, 'legalNoticeTitle')}</strong>
+              <button
+                type="button"
+                className="btn chip"
+                onClick={() => setLegalDialogOpen(false)}
+                aria-label={t(lang, 'close')}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-line', color: 'var(--fg)' }}>
+              {t(lang, 'legalNoticeBody')}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+              <a
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn chip"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                {t(lang, 'termsBtn')} <ExternalLink size={11} />
+              </a>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  acceptLegalDisclaimer();
+                  setLegalDialogOpen(false);
+                }}
+              >
+                {t(lang, 'legalNoticeAcceptBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Voluntary Quick Guide Modal (accessible anytime via Settings) */}

@@ -1123,3 +1123,117 @@ export function isSelectedFeatureVisibleInLayers(
       return layers.reservas5m;
   }
 }
+
+export interface ComputedAlarmTarget {
+  eventAtMs: number;
+  triggerAtMs: number;
+  isRuleChange: boolean;
+  isCustomTime: boolean;
+  ruleChangeEarlierMs: number | null;
+}
+
+/**
+ * Computes the next actionable reminder timestamp for a parking session.
+ * Matches Dart `computeSessionAlarmTarget` 1:1:
+ * - `'custom_time'`: exact user-chosen timestamp (with warning if rule changes earlier)
+ * - `'rule_change'`: prioritizes nextChangeMs, falling back to planned stay end
+ * - `'auto'` (default): picks the earliest future deadline between rule change and planned stay end
+ */
+export function computeSessionAlarmTarget(
+  session: Pick<
+    import('../types/parking').ParkingSession,
+    | 'active'
+    | 'reminderEnabled'
+    | 'parkedAtMs'
+    | 'stayHours'
+    | 'nextChangeMs'
+    | 'reminderLeadMin'
+    | 'plannedEndMs'
+    | 'alarmMode'
+    | 'customAlarmAtMs'
+  >,
+  nowMs: number,
+): ComputedAlarmTarget | null {
+  if (!session.active || !session.reminderEnabled) return null;
+
+  const stayEndMs =
+    session.plannedEndMs && session.plannedEndMs > session.parkedAtMs
+      ? session.plannedEndMs
+      : session.stayHours > 0
+        ? session.parkedAtMs + Math.round(session.stayHours * 3600_000)
+        : 0;
+
+  const hasRuleChange = session.nextChangeMs > nowMs;
+  const hasStayEnd = stayEndMs > nowMs;
+  const mode = session.alarmMode || 'auto';
+
+  if (mode === 'custom_time') {
+    const customMs = session.customAlarmAtMs || 0;
+    if (customMs > nowMs) {
+      const eventAtMs = hasStayEnd && stayEndMs >= customMs ? stayEndMs : customMs;
+      const ruleEarlier =
+        hasRuleChange && session.nextChangeMs <= customMs ? session.nextChangeMs : null;
+      return {
+        eventAtMs,
+        triggerAtMs: customMs,
+        isRuleChange: false,
+        isCustomTime: true,
+        ruleChangeEarlierMs: ruleEarlier,
+      };
+    }
+  }
+
+  let eventAtMs: number | null = null;
+  let isRuleChange = false;
+
+  if (mode === 'rule_change') {
+    if (hasRuleChange) {
+      eventAtMs = session.nextChangeMs;
+      isRuleChange = true;
+    } else if (hasStayEnd) {
+      eventAtMs = stayEndMs;
+      isRuleChange = false;
+    }
+  } else {
+    if (hasRuleChange && hasStayEnd) {
+      if (session.nextChangeMs <= stayEndMs) {
+        eventAtMs = session.nextChangeMs;
+        isRuleChange = true;
+      } else {
+        eventAtMs = stayEndMs;
+        isRuleChange = false;
+      }
+    } else if (hasRuleChange) {
+      eventAtMs = session.nextChangeMs;
+      isRuleChange = true;
+    } else if (hasStayEnd) {
+      eventAtMs = stayEndMs;
+      isRuleChange = false;
+    }
+  }
+
+  if (eventAtMs === null) return null;
+
+  const leadMs = Math.max(1, session.reminderLeadMin || 30) * 60_000;
+  const rawTrigger = eventAtMs - leadMs;
+  const triggerAtMs =
+    rawTrigger > nowMs + 5000
+      ? rawTrigger
+      : eventAtMs > nowMs + 15000
+        ? nowMs + 10000
+        : eventAtMs;
+
+  const ruleEarlier =
+    !isRuleChange && hasRuleChange && session.nextChangeMs <= triggerAtMs
+      ? session.nextChangeMs
+      : null;
+
+  return {
+    eventAtMs,
+    triggerAtMs,
+    isRuleChange,
+    isCustomTime: false,
+    ruleChangeEarlierMs: ruleEarlier,
+  };
+}
+

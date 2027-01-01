@@ -923,6 +923,27 @@ class SignReportVote {
       };
 }
 
+enum ParkingAlarmMode {
+  auto('auto'),
+  ruleChangeOnly('rule_change'),
+  customExactTime('custom_time');
+
+  const ParkingAlarmMode(this.value);
+
+  final String value;
+
+  static ParkingAlarmMode fromString(String? raw) {
+    switch (raw) {
+      case 'rule_change':
+        return ParkingAlarmMode.ruleChangeOnly;
+      case 'custom_time':
+        return ParkingAlarmMode.customExactTime;
+      default:
+        return ParkingAlarmMode.auto;
+    }
+  }
+}
+
 class ParkingSession {
   const ParkingSession({
     required this.id,
@@ -943,6 +964,9 @@ class ParkingSession {
     required this.nextChangeMs,
     required this.note,
     required this.active,
+    this.plannedEndMs,
+    this.alarmMode = ParkingAlarmMode.auto,
+    this.customAlarmAtMs,
   });
 
   final String id;
@@ -964,7 +988,26 @@ class ParkingSession {
   final String note;
   final bool active;
 
+  /// Optional exact planned departure epoch ms (fixed schedule / calendar mode).
+  final int? plannedEndMs;
+
+  /// How the reminder trigger is chosen (auto earliest, rule change only, or exact time).
+  final ParkingAlarmMode alarmMode;
+
+  /// Optional exact alarm trigger epoch ms when [alarmMode] == [ParkingAlarmMode.customExactTime].
+  final int? customAlarmAtMs;
+
+  /// Effective end-of-stay epoch ms, preferring [plannedEndMs] when explicitly set.
+  int get effectiveStayEndMs {
+    if (plannedEndMs != null && plannedEndMs! > parkedAtMs) {
+      return plannedEndMs!;
+    }
+    return stayHours > 0 ? parkedAtMs + (stayHours * 3600000).round() : 0;
+  }
+
   factory ParkingSession.fromJson(Map<String, dynamic> json) {
+    final rawPlannedEnd = json['plannedEndMs'];
+    final rawCustomAlarm = json['customAlarmAtMs'];
     return ParkingSession(
       id: (json['id'] ?? '').toString(),
       ownerId: (json['ownerId'] ?? '').toString(),
@@ -984,6 +1027,10 @@ class ParkingSession {
       nextChangeMs: _asInt(json['nextChangeMs']),
       note: (json['note'] ?? '').toString(),
       active: json['active'] == true,
+      plannedEndMs: rawPlannedEnd != null ? _asInt(rawPlannedEnd) : null,
+      alarmMode: ParkingAlarmMode.fromString(json['alarmMode']?.toString()),
+      customAlarmAtMs:
+          rawCustomAlarm != null ? _asInt(rawCustomAlarm) : null,
     );
   }
 
@@ -1006,6 +1053,9 @@ class ParkingSession {
         'nextChangeMs': nextChangeMs,
         'note': note,
         'active': active,
+        if (plannedEndMs != null) 'plannedEndMs': plannedEndMs,
+        if (alarmMode != ParkingAlarmMode.auto) 'alarmMode': alarmMode.value,
+        if (customAlarmAtMs != null) 'customAlarmAtMs': customAlarmAtMs,
       };
 
   ParkingSession copyWith({
@@ -1027,6 +1077,11 @@ class ParkingSession {
     int? nextChangeMs,
     String? note,
     bool? active,
+    int? plannedEndMs,
+    bool clearPlannedEndMs = false,
+    ParkingAlarmMode? alarmMode,
+    int? customAlarmAtMs,
+    bool clearCustomAlarmAtMs = false,
   }) {
     return ParkingSession(
       id: id ?? this.id,
@@ -1047,6 +1102,12 @@ class ParkingSession {
       nextChangeMs: nextChangeMs ?? this.nextChangeMs,
       note: note ?? this.note,
       active: active ?? this.active,
+      plannedEndMs:
+          clearPlannedEndMs ? null : (plannedEndMs ?? this.plannedEndMs),
+      alarmMode: alarmMode ?? this.alarmMode,
+      customAlarmAtMs: clearCustomAlarmAtMs
+          ? null
+          : (customAlarmAtMs ?? this.customAlarmAtMs),
     );
   }
 }

@@ -11,6 +11,7 @@ export interface ParkingReminderIcsInput {
   leadMin: number;
   isMetered: boolean;
   blinkayAddress?: string;
+  eventKind?: 'rule_change' | 'stay_end' | 'custom_time';
 }
 
 function formatIcsUtc(epochMs: number): string {
@@ -46,7 +47,11 @@ function formatArtLabel(epochMs: number): string {
 }
 
 export function buildParkingReminderIcs(input: ParkingReminderIcsInput): string {
-  const safeLead = Math.max(5, Math.min(720, Math.round(input.leadMin || 30)));
+  const kind = input.eventKind || 'rule_change';
+  const safeLead =
+    kind === 'custom_time'
+      ? 0
+      : Math.max(5, Math.min(720, Math.round(input.leadMin || 30)));
   const startUtc = formatIcsUtc(input.targetMs);
   const endUtc = formatIcsUtc(input.targetMs + 15 * 60_000);
   const stampUtc = formatIcsUtc(Date.now());
@@ -55,15 +60,26 @@ export function buildParkingReminderIcs(input: ParkingReminderIcsInput): string 
   const place = `${input.street} ${input.altura}`.trim();
   const location = input.barrio ? `${place}, ${input.barrio}, CABA` : `${place}, CABA`;
 
-  const summary = input.isMetered
-    ? `Activar Blinkay (${targetArt}): ${place}`
-    : `Mover auto (${targetArt}): ${place}`;
+  const summary =
+    kind === 'custom_time'
+      ? `Alarma estacionamiento (${targetArt}): ${place}`
+      : kind === 'stay_end'
+        ? `Retirar auto (${targetArt}): ${place}`
+        : input.isMetered
+          ? `Activar Blinkay (${targetArt}): ${place}`
+          : `Mover auto (${targetArt}): ${place}`;
 
   const descLines = [
-    input.isMetered
-      ? `Arranca el horario medido (Blinkay) el ${targetArt} ART en ${location}.`
-      : `Finaliza la ventana libre y pasa a PROHIBIDO ESTACIONAR el ${targetArt} ART en ${location}.`,
-    `Aviso configurado: ${safeLead} min antes (${alarmArt} ART).`,
+    kind === 'custom_time'
+      ? `Alarma fija de estacionamiento programada para el ${targetArt} ART en ${location}.`
+      : kind === 'stay_end'
+        ? `Fin de estadía prevista el ${targetArt} ART en ${location}.`
+        : input.isMetered
+          ? `Arranca el horario medido (Blinkay) el ${targetArt} ART en ${location}.`
+          : `Finaliza la ventana libre y pasa a PROHIBIDO ESTACIONAR el ${targetArt} ART en ${location}.`,
+    safeLead > 0
+      ? `Aviso configurado: ${safeLead} min antes (${alarmArt} ART).`
+      : `Aviso a la hora exacta (${targetArt} ART).`,
   ];
   if (input.isMetered && input.blinkayAddress) {
     descLines.push(`Dirección sugerida para Blinkay: ${input.blinkayAddress}`);

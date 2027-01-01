@@ -407,6 +407,9 @@ class ParkingCloudService {
   /// Public Privacy Policy URL hosted by `server.js` (`/privacy`).
   String buildPrivacyPolicyUrl() => '$baseUrl/privacy';
 
+  /// Public Terms & Legal Disclaimer URL hosted by `server.js` (`/terms`).
+  String buildTermsUrl() => '$baseUrl/terms';
+
   Future<SharedPreferences?> _getPrefs() async {
     if (_prefsCache != null) return _prefsCache;
     if (_prefsLookupFailed) return null;
@@ -1498,6 +1501,9 @@ class ParkingCloudService {
       nextChangeMs: cleanNextChangeMs,
       note: cleanNote,
       active: true,
+      plannedEndMs: input.plannedEndMs,
+      alarmMode: input.alarmMode,
+      customAlarmAtMs: input.customAlarmAtMs,
     );
 
     await _saveSessionsCache(authSession.uid, [synced]);
