@@ -11,7 +11,10 @@ let modulePromise: Promise<FirebaseClientModule> | null = null;
 
 export function loadFirebaseClient(): Promise<FirebaseClientModule> {
   if (!modulePromise) {
-    modulePromise = import('./client');
+    modulePromise = import('./client').catch((err) => {
+      modulePromise = null;
+      throw err;
+    });
   }
   return modulePromise;
 }

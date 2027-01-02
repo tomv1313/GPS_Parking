@@ -1604,7 +1604,7 @@ export function App() {
       }
       const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(targetEventMs, nowMs)}).`;
       const s = appSettingsRef.current;
-      const nowHour = new Date(nowMs).getHours();
+      const nowHour = toArtParts(nowMs).hour;
       const nightQuietActive =
         s.nightQuietModeEnabled &&
         isHourInQuietWindow(nowHour, s.nightQuietStartHour, s.nightQuietEndHour);

@@ -383,6 +383,19 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     unawaited(_alarmService?.setKeepScreenOn(shouldKeepOn));
   }
 
+  void _syncBtCarDisconnectNative() {
+    final sysTag =
+        WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag();
+    final lang = resolveAppLang(_languagePref, sysTag);
+    unawaited(
+      _alarmService?.syncBtCarDisconnectConfig(
+        enabled: _btCarDisconnectReminder,
+        deviceName: _btCarDeviceName,
+        lang: lang,
+      ),
+    );
+  }
+
   void _armAutoDimTimer() {
     // Managed declaratively by BaquiaOledAutoDimOverlay.
   }
@@ -736,6 +749,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         });
       }
       _syncKeepScreenOn();
+      _syncBtCarDisconnectNative();
       _armAutoDimTimer();
       unawaited(_refreshCabaEnvAlerts());
 
@@ -1243,6 +1257,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.offlineMode != null) _offlineMode = patch.offlineMode!;
     });
     _syncKeepScreenOn();
+    if (patch.btCarDisconnectReminder != null ||
+        patch.btCarDeviceName != null ||
+        patch.language != null) {
+      _syncBtCarDisconnectNative();
+    }
     _armAutoDimTimer();
     unawaited(
       _prefsRepo?.savePatch(
@@ -2559,9 +2578,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         'time': fmtArtHM(outcome.triggerAtMs!),
       });
       if (_autoOfferCalendarIcs) {
-        final targetMs = session.nextChangeMs > 0
-            ? session.nextChangeMs
-            : outcome.triggerAtMs!;
+        final targetMs = outcome.eventAtMs ??
+            (session.nextChangeMs > 0
+                ? session.nextChangeMs
+                : (session.effectiveStayEndMs > 0
+                    ? session.effectiveStayEndMs
+                    : outcome.triggerAtMs!));
         final icsContent = buildParkingReminderIcs(
           street: session.street,
           altura: session.altura,
@@ -2597,6 +2619,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                     BaquiaAndroidEngine().saveJsonDocument(
                       fileName: icsFileName,
                       content: icsContent,
+                      mimeType: 'text/calendar',
                     ),
                   );
                 },

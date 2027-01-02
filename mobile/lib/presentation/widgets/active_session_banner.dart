@@ -91,7 +91,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
     } else if (elapsedMin >= 0) {
       timingSummary = tr.s('parkedSince', {
         'time': fmtArtHM(session.parkedAtMs),
-        'dur': fmtDuration(elapsedMin),
+        'elapsed': fmtDuration(elapsedMin),
       });
     } else {
       timingSummary = tr.s('plannedAt', {

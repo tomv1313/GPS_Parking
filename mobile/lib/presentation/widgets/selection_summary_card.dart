@@ -934,7 +934,10 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      '${tr.s('yourReportBadge')} · 👍 $confirmLbl · 👎 $goneLbl',
+                      tr.s('yourReportBadge', {
+                        'confirm': confirmLbl,
+                        'gone': goneLbl,
+                      }),
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -970,7 +973,9 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_up_rounded, size: 14),
-                      label: Text('${tr.s('voteConfirmBtn')} ($confirmLbl)'),
+                      label: Text(
+                        tr.s('voteConfirmBtn', {'count': confirmLbl}),
+                      ),
                     )
                   else
                     OutlinedButton.icon(
@@ -986,7 +991,9 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_up_outlined, size: 14),
-                      label: Text('${tr.s('voteConfirmBtn')} ($confirmLbl)'),
+                      label: Text(
+                        tr.s('voteConfirmBtn', {'count': confirmLbl}),
+                      ),
                     ),
                   if (votes?.mine == SignReportVoteKind.gone)
                     FilledButton.icon(
@@ -1004,7 +1011,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_down_rounded, size: 14),
-                      label: Text('${tr.s('voteGoneBtn')} ($goneLbl)'),
+                      label: Text(tr.s('voteGoneBtn', {'count': goneLbl})),
                     )
                   else
                     OutlinedButton.icon(
@@ -1024,7 +1031,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
                       icon: const Icon(Icons.thumb_down_outlined, size: 14),
-                      label: Text('${tr.s('voteGoneBtn')} ($goneLbl)'),
+                      label: Text(tr.s('voteGoneBtn', {'count': goneLbl})),
                     ),
                 ],
               ],

@@ -33,6 +33,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object ParkingAlarmScheduler {
     const val ACTION_PARKING_ALARM = "ar.com.hqsolutions.estacionar.ACTION_PARKING_ALARM"
+    const val ACTION_PARKING_ALARM_SECONDARY = "ar.com.hqsolutions.estacionar.ACTION_PARKING_ALARM_SECONDARY"
     const val ACTION_MARK_LEFT = "ar.com.hqsolutions.estacionar.ACTION_MARK_LEFT"
     const val ACTION_SNOOZE = "ar.com.hqsolutions.estacionar.ACTION_SNOOZE"
 
@@ -55,6 +57,11 @@ object ParkingAlarmScheduler {
     private const val KEY_TRIGGER_AT_MS = "triggerAtMs"
     private const val KEY_TITLE = "title"
     private const val KEY_BODY = "body"
+    private const val KEY_SECONDARY_TRIGGER_AT_MS = "secondaryTriggerAtMs"
+    private const val KEY_SECONDARY_TITLE = "secondaryTitle"
+    private const val KEY_SECONDARY_BODY = "secondaryBody"
+    private const val KEY_SECONDARY_TTS_TEXT = "secondaryTtsText"
+    private const val KEY_SECONDARY_FIRED = "secondaryFired"
     private const val KEY_ONGOING_TITLE = "ongoingTitle"
     private const val KEY_ONGOING_BODY = "ongoingBody"
     private const val KEY_SOUND = "soundEnabled"
@@ -99,6 +106,7 @@ object ParkingAlarmScheduler {
     private const val REQ_CODE_MARK_LEFT = 7103
     private const val REQ_CODE_OPEN_BLINKAY = 7104
     private const val REQ_CODE_SNOOZE = 7105
+    private const val REQ_CODE_ALARM_SECONDARY = 7106
 
     const val NOTIFICATION_ID_ALARM = 9101
     const val NOTIFICATION_ID_ONGOING = 9102
@@ -152,6 +160,10 @@ object ParkingAlarmScheduler {
         val markLeftLabel: String = "Ya salí",
         val openMapLabel: String = "Abrir mapa",
         val openBlinkayLabel: String = "Abrir Blinkay",
+        val secondaryTriggerAtMs: Long = 0L,
+        val secondaryTitle: String = "",
+        val secondaryBody: String = "",
+        val secondaryTtsText: String = "",
     )
 
     data class AlarmFeedbackPlan(
@@ -753,6 +765,10 @@ object ParkingAlarmScheduler {
             .putLong(KEY_TRIGGER_AT_MS, payload.triggerAtMs)
             .putString(KEY_TITLE, payload.title)
             .putString(KEY_BODY, payload.body)
+            .putLong(KEY_SECONDARY_TRIGGER_AT_MS, payload.secondaryTriggerAtMs)
+            .putString(KEY_SECONDARY_TITLE, payload.secondaryTitle)
+            .putString(KEY_SECONDARY_BODY, payload.secondaryBody)
+            .putString(KEY_SECONDARY_TTS_TEXT, payload.secondaryTtsText)
             .putString(KEY_ONGOING_TITLE, payload.ongoingTitle)
             .putString(KEY_ONGOING_BODY, payload.ongoingBody)
             .putBoolean(KEY_SOUND, payload.soundEnabled)
@@ -784,34 +800,43 @@ object ParkingAlarmScheduler {
             .putString(KEY_BLINKAY_ADDR, payload.blinkayAddress)
             .putBoolean(KEY_SHOW_ONGOING, payload.showOngoing)
             .putBoolean(KEY_FIRED, false)
+            .putBoolean(KEY_SECONDARY_FIRED, false)
             .remove(KEY_DISMISSED_SESSION_ID)
             .apply()
 
         var scheduled = false
         var exact = false
         val now = System.currentTimeMillis()
-        if (payload.triggerAtMs > now + 1_000L) {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = buildAlarmPendingIntent(context, payload.sessionId)
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val useExact = canScheduleExactAlarms(context)
+
+        fun armSlot(triggerAtMs: Long, pi: PendingIntent): Pair<Boolean, Boolean> {
             am.cancel(pi)
-            val useExact = canScheduleExactAlarms(context)
-            try {
+            if (triggerAtMs <= now + 1_000L) return false to false
+            return try {
                 if (useExact) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, payload.triggerAtMs, pi)
-                    exact = true
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                    true to true
                 } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, payload.triggerAtMs, pi)
-                    exact = false
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                    true to false
                 }
-                scheduled = true
             } catch (_: SecurityException) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, payload.triggerAtMs, pi)
-                scheduled = true
-                exact = false
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                true to false
             }
-        } else {
-            cancelAlarmManagerOnly(context)
         }
+
+        val (primaryScheduled, primaryExact) = armSlot(
+            payload.triggerAtMs,
+            buildAlarmPendingIntent(context, payload.sessionId),
+        )
+        val (secondaryScheduled, secondaryExact) = armSlot(
+            payload.secondaryTriggerAtMs,
+            buildSecondaryAlarmPendingIntent(context, payload.sessionId),
+        )
+        scheduled = primaryScheduled || secondaryScheduled
+        exact = (primaryScheduled && primaryExact) || (secondaryScheduled && secondaryExact)
 
         val notifGranted = hasNotificationPermission(context)
         if (payload.showOngoing && notifGranted) {
@@ -832,12 +857,17 @@ object ParkingAlarmScheduler {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_ALARM)
         val payload = loadSavedPayload(context) ?: return
         val clampedMins = snoozeMinutes.coerceIn(5, 30)
-        val nextTriggerAtMs = System.currentTimeMillis() + clampedMins * 60_000L
+        val now = System.currentTimeMillis()
+        val nextTriggerAtMs = now + clampedMins * 60_000L
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val keepSecondary = !prefs.getBoolean(KEY_SECONDARY_FIRED, false) &&
+            payload.secondaryTriggerAtMs > now + 1_000L
         scheduleAlarm(
             context,
             payload.copy(
                 triggerAtMs = nextTriggerAtMs,
                 snoozeMinutes = clampedMins,
+                secondaryTriggerAtMs = if (keepSecondary) payload.secondaryTriggerAtMs else 0L,
             ),
         )
     }
@@ -966,7 +996,12 @@ object ParkingAlarmScheduler {
             .putBoolean(KEY_ACTIVE, false)
             .remove(KEY_SESSION_ID)
             .remove(KEY_TRIGGER_AT_MS)
+            .remove(KEY_SECONDARY_TRIGGER_AT_MS)
+            .remove(KEY_SECONDARY_TITLE)
+            .remove(KEY_SECONDARY_BODY)
+            .remove(KEY_SECONDARY_TTS_TEXT)
             .putBoolean(KEY_FIRED, false)
+            .putBoolean(KEY_SECONDARY_FIRED, false)
         if (!markDismissedSessionId.isNullOrBlank()) {
             editor.putString(KEY_DISMISSED_SESSION_ID, markDismissedSessionId)
         } else {
@@ -1025,21 +1060,40 @@ object ParkingAlarmScheduler {
             isMetered = prefs.getBoolean(KEY_IS_METERED, false),
             blinkayAddress = prefs.getString(KEY_BLINKAY_ADDR, "") ?: "",
             showOngoing = prefs.getBoolean(KEY_SHOW_ONGOING, true),
+            secondaryTriggerAtMs = prefs.getLong(KEY_SECONDARY_TRIGGER_AT_MS, 0L),
+            secondaryTitle = prefs.getString(KEY_SECONDARY_TITLE, "") ?: "",
+            secondaryBody = prefs.getString(KEY_SECONDARY_BODY, "") ?: "",
+            secondaryTtsText = prefs.getString(KEY_SECONDARY_TTS_TEXT, "") ?: "",
         )
     }
 
     fun rescheduleIfPending(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_FIRED, false)) return
         val payload = loadSavedPayload(context) ?: return
-        if (payload.triggerAtMs > System.currentTimeMillis() + 1_000L) {
-            scheduleAlarm(context, payload)
-        }
+        val now = System.currentTimeMillis()
+        val primaryFired = prefs.getBoolean(KEY_FIRED, false)
+        val secondaryFired = prefs.getBoolean(KEY_SECONDARY_FIRED, false)
+        val pendingPrimary = if (!primaryFired && payload.triggerAtMs > now + 1_000L) payload.triggerAtMs else 0L
+        val pendingSecondary = if (!secondaryFired && payload.secondaryTriggerAtMs > now + 1_000L) payload.secondaryTriggerAtMs else 0L
+        if (pendingPrimary == 0L && pendingSecondary == 0L) return
+        scheduleAlarm(
+            context,
+            payload.copy(
+                triggerAtMs = pendingPrimary,
+                secondaryTriggerAtMs = pendingSecondary,
+            ),
+        )
+        // Preserve already-fired flags accurately after rescheduling.
+        prefs.edit()
+            .putBoolean(KEY_FIRED, primaryFired)
+            .putBoolean(KEY_SECONDARY_FIRED, secondaryFired)
+            .apply()
     }
 
     @SuppressLint("MissingPermission")
     fun handleAlarmFired(
         context: Context,
+        isSecondary: Boolean = false,
         onFeedbackFinished: (() -> Unit)? = null,
     ) {
         ensureNotificationChannels(context)
@@ -1049,14 +1103,34 @@ object ParkingAlarmScheduler {
             return
         }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KEY_FIRED, true).apply()
+        prefs.edit()
+            .putBoolean(if (isSecondary) KEY_SECONDARY_FIRED else KEY_FIRED, true)
+            .apply()
 
-        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val effectiveTitle = if (isSecondary && payload.secondaryTitle.isNotBlank()) {
+            payload.secondaryTitle
+        } else {
+            payload.title
+        }
+        val effectiveBody = if (isSecondary && payload.secondaryBody.isNotBlank()) {
+            payload.secondaryBody
+        } else {
+            payload.body
+        }
+        val effectiveTtsText = if (isSecondary && payload.secondaryTtsText.isNotBlank()) {
+            payload.secondaryTtsText
+        } else if (isSecondary) {
+            "$effectiveTitle. $effectiveBody"
+        } else {
+            payload.ttsText
+        }
+
+        val currentHour = Calendar.getInstance(TimeZone.getTimeZone("GMT-03:00")).get(Calendar.HOUR_OF_DAY)
         val nightQuietActive = payload.nightQuietModeEnabled &&
             isHourInQuietWindow(currentHour, payload.nightQuietStartHour, payload.nightQuietEndHour)
         val inCall = isPhoneCallActive(context)
 
-        val speech = payload.ttsText.ifBlank { "${payload.title}. ${payload.body}" }
+        val speech = effectiveTtsText.ifBlank { "$effectiveTitle. $effectiveBody" }
         val initialPlan = resolveAlarmFeedbackPlan(
             soundEnabled = payload.soundEnabled,
             hapticEnabled = payload.hapticEnabled,
@@ -1123,9 +1197,9 @@ object ParkingAlarmScheduler {
 
             val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(payload.title)
-                .setContentText(payload.body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
+                .setContentTitle(effectiveTitle)
+                .setContentText(effectiveBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(effectiveBody))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -1198,8 +1272,8 @@ object ParkingAlarmScheduler {
 
     private fun cancelAlarmManagerOnly(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = buildAlarmPendingIntent(context, "")
-        am.cancel(pi)
+        am.cancel(buildAlarmPendingIntent(context, ""))
+        am.cancel(buildSecondaryAlarmPendingIntent(context, ""))
     }
 
     private fun buildAlarmPendingIntent(context: Context, sessionId: String): PendingIntent {
@@ -1210,6 +1284,19 @@ object ParkingAlarmScheduler {
         return PendingIntent.getBroadcast(
             context,
             REQ_CODE_ALARM,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildSecondaryAlarmPendingIntent(context: Context, sessionId: String): PendingIntent {
+        val intent = Intent(context, ParkingAlarmReceiver::class.java).apply {
+            action = ACTION_PARKING_ALARM_SECONDARY
+            putExtra(KEY_SESSION_ID, sessionId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQ_CODE_ALARM_SECONDARY,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

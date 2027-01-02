@@ -1117,7 +1117,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     final rem = _remEnabled ? '${_remLeadMin}m' : 'OFF';
     final mode =
         _vibrationOnly ? tr.s('vibrationOnlyTitle').split(' ').first : prof;
-    return '$mode · ${tr.s('defaultStayTitle').split(' ').first} ${_stayHours}h · $rem';
+    return '$mode · ${tr.s('defaultStayTitle', {'hours': _stayHours}).split(' ').first} ${_stayHours}h · $rem';
   }
 
   String _vehicleMapSummary(ParkingStrings tr) {
@@ -1740,7 +1740,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         ? (_alarmToneLabel?.trim().isNotEmpty == true
             ? _alarmToneLabel!.trim()
             : _alarmToneUri!.trim())
-        : '${tr.s('alarmToneSystemDefault')} · ${_presetToneLabel(tr, _alarmTone)}';
+        : tr.s('alarmToneSystemDefault', {
+            'preset': _presetToneLabel(tr, _alarmTone),
+          });
 
     return [
       BaquiaAlertProfilesCard<AlertProfile>(
@@ -2209,7 +2211,29 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             title: tr.s('btCarReminderTitle'),
             subtitle: tr.s('btCarReminderSub'),
             value: _btCarDisconnectReminder,
-            onChanged: (v) {
+            onChanged: (v) async {
+              if (v) {
+                final granted = await widget.alarmService
+                    .requestBluetoothConnectPermission();
+                if (!context.mounted) return;
+                if (!granted) {
+                  final deniedMsg = switch (_effectiveLang) {
+                    AppLang.en =>
+                      'Bluetooth permission is required to detect car disconnect.',
+                    AppLang.pt =>
+                      'É necessária permissão de Bluetooth para detectar a desconexão do carro.',
+                    AppLang.es =>
+                      'Necesitamos permiso de Bluetooth para detectar cuando desconectás el auto.',
+                  };
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(deniedMsg),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                  return;
+                }
+              }
               setState(() => _btCarDisconnectReminder = v);
               _patch(StoredPreferences(btCarDisconnectReminder: v));
             },
@@ -2242,6 +2266,26 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     child: OutlinedButton.icon(
                       key: const ValueKey('settings-bt-pick-paired-btn'),
                       onPressed: () async {
+                        final granted = await widget.alarmService
+                            .requestBluetoothConnectPermission();
+                        if (!context.mounted) return;
+                        if (!granted) {
+                          final deniedMsg = switch (_effectiveLang) {
+                            AppLang.en =>
+                              'Grant Nearby Devices / Bluetooth permission in Android to list paired cars.',
+                            AppLang.pt =>
+                              'Conceda permissão de Dispositivos Próximos / Bluetooth no Android para listar carros pareados.',
+                            AppLang.es =>
+                              'Habilitá el permiso de Dispositivos cercanos / Bluetooth en Android para listar autos vinculados.',
+                          };
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(deniedMsg),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          return;
+                        }
                         final devices = await BaquiaAndroidEngine()
                             .listBondedBluetoothDevices();
                         if (!context.mounted) return;

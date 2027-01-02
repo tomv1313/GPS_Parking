@@ -54,6 +54,7 @@ class ParkingNativeBridge(
         const val REQ_NOTIFICATION_PERMISSION = 4104
         const val REQ_RINGTONE_PICKER = 4105
         const val REQ_AUDIO_FILE_PICKER = 4106
+        const val REQ_BLUETOOTH_PERMISSION = 4107
         private const val FRESH_FIX_MAX_AGE_MS = 20_000L
         private const val SINGLE_FIX_TIMEOUT_MS = 10_000L
         private const val STREAM_MIN_TIME_MS = 3_000L
@@ -69,6 +70,7 @@ class ParkingNativeBridge(
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingEnableLocationResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingBluetoothPermissionResult: MethodChannel.Result? = null
     private var pendingRingtoneResult: MethodChannel.Result? = null
     private var pendingAudioFileResult: MethodChannel.Result? = null
     private var pendingAuthCode: String? = null
@@ -128,6 +130,20 @@ class ParkingNativeBridge(
             "hasNotificationPermission" ->
                 result.success(ParkingAlarmScheduler.hasNotificationPermission(activity))
             "requestNotificationPermission" -> requestNotificationPermission(result)
+            "hasBluetoothConnectPermission" ->
+                result.success(ParkingBluetoothDisconnectReceiver.hasBluetoothConnectPermission(activity))
+            "requestBluetoothConnectPermission" -> requestBluetoothConnectPermission(result)
+            "syncBtCarDisconnectConfig" -> {
+                val args = call.arguments as? Map<*, *>
+                ParkingBluetoothDisconnectReceiver.saveConfig(
+                    context = activity,
+                    enabled = args?.get("enabled") as? Boolean ?: false,
+                    deviceName = (args?.get("deviceName") as? String).orEmpty(),
+                    notifTitle = (args?.get("notifTitle") as? String).orEmpty(),
+                    notifBody = (args?.get("notifBody") as? String).orEmpty(),
+                )
+                result.success(true)
+            }
             "canScheduleExactAlarms" ->
                 result.success(ParkingAlarmScheduler.canScheduleExactAlarms(activity))
             "openExactAlarmSettings" -> openExactAlarmSettings(result)
@@ -229,6 +245,24 @@ class ParkingNativeBridge(
         )
     }
 
+    private fun requestBluetoothConnectPermission(result: MethodChannel.Result) {
+        if (ParkingBluetoothDisconnectReceiver.hasBluetoothConnectPermission(activity)) {
+            result.success(true)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            result.success(true)
+            return
+        }
+        pendingBluetoothPermissionResult?.success(false)
+        pendingBluetoothPermissionResult = result
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
+            REQ_BLUETOOTH_PERMISSION,
+        )
+    }
+
     private fun openExactAlarmSettings(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             result.success(true)
@@ -286,6 +320,10 @@ class ParkingNativeBridge(
         val markLeftLabel = (args["markLeftLabel"] as? String).orEmpty().ifBlank { "Ya salí" }
         val openMapLabel = (args["openMapLabel"] as? String).orEmpty().ifBlank { "Abrir mapa" }
         val openBlinkayLabel = (args["openBlinkayLabel"] as? String).orEmpty().ifBlank { "Abrir Blinkay" }
+        val secondaryTriggerAtMs = (args["secondaryTriggerAtMs"] as? Number)?.toLong() ?: 0L
+        val secondaryTitle = (args["secondaryTitle"] as? String).orEmpty()
+        val secondaryBody = (args["secondaryBody"] as? String).orEmpty()
+        val secondaryTtsText = (args["secondaryTtsText"] as? String).orEmpty()
 
         val res = ParkingAlarmScheduler.scheduleAlarm(
             activity,
@@ -324,6 +362,10 @@ class ParkingNativeBridge(
                 markLeftLabel = markLeftLabel,
                 openMapLabel = openMapLabel,
                 openBlinkayLabel = openBlinkayLabel,
+                secondaryTriggerAtMs = secondaryTriggerAtMs,
+                secondaryTitle = secondaryTitle,
+                secondaryBody = secondaryBody,
+                secondaryTtsText = secondaryTtsText,
             ),
         )
         result.success(
@@ -459,12 +501,25 @@ class ParkingNativeBridge(
         val url = (call.argument<String>("url") ?: "").trim()
         val parsed = runCatching { Uri.parse(url) }.getOrNull()
         val scheme = parsed?.scheme?.lowercase()
-        if (parsed == null || scheme !in setOf("https", "http", "geo", "google.navigation", "waze")) {
+        val allowedSchemes = setOf(
+            "https",
+            "http",
+            "geo",
+            "google.navigation",
+            "waze",
+            "osmand.navigation",
+            "osmand.api",
+            "om",
+        )
+        if (parsed == null || scheme !in allowedSchemes) {
             result.success(false)
             return
         }
         val ok = runCatching {
             val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                if (scheme == "http" || scheme == "https") {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)
@@ -513,6 +568,7 @@ class ParkingNativeBridge(
 
         val openedWeb = runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)
@@ -526,6 +582,7 @@ class ParkingNativeBridge(
         if (playStoreUrl.isNotEmpty()) {
             val openedStore = runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(playStoreUrl)).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 activity.startActivity(intent)
@@ -553,6 +610,12 @@ class ParkingNativeBridge(
             val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
             pendingNotificationPermissionResult?.success(granted)
             pendingNotificationPermissionResult = null
+            return true
+        }
+        if (requestCode == REQ_BLUETOOTH_PERMISSION) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            pendingBluetoothPermissionResult?.success(granted)
+            pendingBluetoothPermissionResult = null
             return true
         }
         return false
@@ -859,6 +922,7 @@ class ParkingNativeBridge(
         pendingPermissionResult = null
         pendingEnableLocationResult = null
         pendingNotificationPermissionResult = null
+        pendingBluetoothPermissionResult = null
         pendingRingtoneResult = null
         pendingAudioFileResult = null
         methodChannel.setMethodCallHandler(null)

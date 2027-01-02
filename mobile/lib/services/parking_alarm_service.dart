@@ -20,6 +20,7 @@ class AlarmScheduleOutcome {
     required this.exact,
     required this.notificationPermissionGranted,
     this.triggerAtMs,
+    this.secondaryTriggerAtMs,
     this.eventAtMs,
     this.eventIsRuleChange = false,
   });
@@ -28,6 +29,7 @@ class AlarmScheduleOutcome {
   final bool exact;
   final bool notificationPermissionGranted;
   final int? triggerAtMs;
+  final int? secondaryTriggerAtMs;
   final int? eventAtMs;
   final bool eventIsRuleChange;
 }
@@ -241,6 +243,66 @@ class ParkingAlarmService {
     }
   }
 
+  Future<bool> hasBluetoothConnectPermission() async {
+    try {
+      return await _methodChannel
+              .invokeMethod<bool>('hasBluetoothConnectPermission') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> requestBluetoothConnectPermission() async {
+    try {
+      return await _methodChannel
+              .invokeMethod<bool>('requestBluetoothConnectPermission') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> syncBtCarDisconnectConfig({
+    required bool enabled,
+    String? deviceName,
+    required AppLang lang,
+  }) async {
+    final notifTitle = switch (lang) {
+      AppLang.en => 'Did you just park?',
+      AppLang.pt => 'Estacionou agora?',
+      AppLang.es => '¿Estacionaste recién?',
+    };
+    final notifBody = switch (lang) {
+      AppLang.en =>
+        'Car Bluetooth disconnected. Tap to save your parking spot and rules.',
+      AppLang.pt =>
+        'Bluetooth do carro desconectado. Toque para salvar onde estacionou.',
+      AppLang.es =>
+        'Se desconectó el Bluetooth del auto. Tocá para guardar tu ubicación.',
+    };
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'syncBtCarDisconnectConfig',
+            <String, Object?>{
+              'enabled': enabled,
+              'deviceName': (deviceName ?? '').trim(),
+              'notifTitle': notifTitle,
+              'notifBody': notifBody,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<bool> canScheduleExactAlarms() async {
     try {
       return await _methodChannel
@@ -312,16 +374,71 @@ class ParkingAlarmService {
         ? addr
         : (session.barrio.isNotEmpty ? formatCabaBarrio(session.barrio) : 'CABA');
 
+    final noteSuffix = session.note.isNotEmpty ? ' · ${session.note}' : '';
+
+    (String, String) buildDeadlineCopy(
+      int atTriggerMs,
+      int eventAtMs,
+      bool isRuleChange,
+    ) {
+      final leadLabel = fmtDuration(
+        math.max(1, ((eventAtMs - atTriggerMs) / 60000).round()),
+      );
+      final eventTime = fmtArtHM(eventAtMs);
+      if (isRuleChange) {
+        final t = isMetered
+            ? switch (lang) {
+                AppLang.es => '🔔 En $leadLabel arranca Blinkay',
+                AppLang.en => '🔔 Blinkay starts in $leadLabel',
+                AppLang.pt => '🔔 Blinkay começa em $leadLabel',
+              }
+            : switch (lang) {
+                AppLang.es => '🔔 En $leadLabel pasa a PROHIBIDO',
+                AppLang.en => '🔔 Changes to NO PARKING in $leadLabel',
+                AppLang.pt => '🔔 Passa a PROIBIDO em $leadLabel',
+              };
+        final b = switch (lang) {
+          AppLang.es =>
+            '$locationLabel · Cambio de regla a las $eventTime ART$noteSuffix.',
+          AppLang.en =>
+            '$locationLabel · Rule changes at $eventTime ART$noteSuffix.',
+          AppLang.pt =>
+            '$locationLabel · Regra muda às $eventTime ART$noteSuffix.',
+        };
+        return (t, b);
+      }
+      final t = isMetered
+          ? switch (lang) {
+              AppLang.es => '🔔 Tu estadía Blinkay vence en $leadLabel',
+              AppLang.en => '🔔 Your Blinkay stay ends in $leadLabel',
+              AppLang.pt => '🔔 Seu período Blinkay vence em $leadLabel',
+            }
+          : switch (lang) {
+              AppLang.es => '🔔 Tu estadía finaliza en $leadLabel',
+              AppLang.en => '🔔 Your stay ends in $leadLabel',
+              AppLang.pt => '🔔 Sua permanência termina em $leadLabel',
+            };
+      final b = switch (lang) {
+        AppLang.es =>
+          '$locationLabel · Fin estimado $eventTime ART$noteSuffix.',
+        AppLang.en =>
+          '$locationLabel · Estimated end $eventTime ART$noteSuffix.',
+        AppLang.pt =>
+          '$locationLabel · Fim estimado $eventTime ART$noteSuffix.',
+      };
+      return (t, b);
+    }
+
     final String title;
     final String body;
     final int triggerAtMs;
-    final noteSuffix = session.note.isNotEmpty ? ' · ${session.note}' : '';
+    final int secondaryTriggerAtMs;
+    var secondaryTitle = '';
+    var secondaryBody = '';
 
     if (target != null) {
       triggerAtMs = target.triggerAtMs;
-      final leadLabel = fmtDuration(
-        math.max(1, ((target.eventAtMs - triggerAtMs) / 60000).round()),
-      );
+      secondaryTriggerAtMs = target.secondaryTriggerAtMs ?? 0;
       final eventTime = fmtArtHM(target.eventAtMs);
       if (target.isCustomTime) {
         final triggerTime = fmtArtHM(triggerAtMs);
@@ -340,49 +457,67 @@ class ParkingAlarmService {
                   '$locationLabel · Saída prevista $eventTime ART$noteSuffix.',
               }
             : '$locationLabel$noteSuffix.';
-      } else if (target.isRuleChange) {
-        title = isMetered
-            ? switch (lang) {
-                AppLang.es => '🔔 En $leadLabel arranca Blinkay',
-                AppLang.en => '🔔 Blinkay starts in $leadLabel',
-                AppLang.pt => '🔔 Blinkay começa em $leadLabel',
-              }
+      } else if (target.isNightBefore) {
+        title = switch (lang) {
+          AppLang.es => '🌙 Recordatorio nocturno · mañana $eventTime',
+          AppLang.en => '🌙 Night-before reminder · tomorrow $eventTime',
+          AppLang.pt => '🌙 Lembrete noturno · amanhã $eventTime',
+        };
+        final reason = target.isRuleChange
+            ? (isMetered
+                ? switch (lang) {
+                    AppLang.es => 'arranca Blinkay',
+                    AppLang.en => 'Blinkay starts',
+                    AppLang.pt => 'Blinkay começa',
+                  }
+                : switch (lang) {
+                    AppLang.es => 'pasa a PROHIBIDO',
+                    AppLang.en => 'changes to NO PARKING',
+                    AppLang.pt => 'passa a PROIBIDO',
+                  })
             : switch (lang) {
-                AppLang.es => '🔔 En $leadLabel pasa a PROHIBIDO',
-                AppLang.en => '🔔 Changes to NO PARKING in $leadLabel',
-                AppLang.pt => '🔔 Passa a PROIBIDO em $leadLabel',
+                AppLang.es => 'finaliza tu estadía',
+                AppLang.en => 'your stay ends',
+                AppLang.pt => 'sua permanência termina',
               };
         body = switch (lang) {
           AppLang.es =>
-            '$locationLabel · Cambio de regla a las $eventTime ART$noteSuffix.',
+            '$locationLabel · Mañana a las $eventTime ART ($reason)$noteSuffix.',
           AppLang.en =>
-            '$locationLabel · Rule changes at $eventTime ART$noteSuffix.',
+            '$locationLabel · Tomorrow at $eventTime ART ($reason)$noteSuffix.',
           AppLang.pt =>
-            '$locationLabel · Regra muda às $eventTime ART$noteSuffix.',
+            '$locationLabel · Amanhã às $eventTime ART ($reason)$noteSuffix.',
         };
+        if (secondaryTriggerAtMs > 0) {
+          final (secT, secB) = buildDeadlineCopy(
+            secondaryTriggerAtMs,
+            target.eventAtMs,
+            target.isRuleChange,
+          );
+          secondaryTitle = secT;
+          secondaryBody = secB;
+        }
       } else {
-        title = isMetered
-            ? switch (lang) {
-                AppLang.es => '🔔 Tu estadía Blinkay vence en $leadLabel',
-                AppLang.en => '🔔 Your Blinkay stay ends in $leadLabel',
-                AppLang.pt => '🔔 Seu período Blinkay vence em $leadLabel',
-              }
-            : switch (lang) {
-                AppLang.es => '🔔 Tu estadía finaliza en $leadLabel',
-                AppLang.en => '🔔 Your stay ends in $leadLabel',
-                AppLang.pt => '🔔 Sua permanência termina em $leadLabel',
-              };
-        body = switch (lang) {
-          AppLang.es =>
-            '$locationLabel · Fin estimado $eventTime ART$noteSuffix.',
-          AppLang.en =>
-            '$locationLabel · Estimated end $eventTime ART$noteSuffix.',
-          AppLang.pt =>
-            '$locationLabel · Fim estimado $eventTime ART$noteSuffix.',
-        };
+        final (priT, priB) = buildDeadlineCopy(
+          triggerAtMs,
+          target.eventAtMs,
+          target.isRuleChange,
+        );
+        title = priT;
+        body = priB;
+        if (secondaryTriggerAtMs > 0) {
+          final (secT, secB) = buildDeadlineCopy(
+            secondaryTriggerAtMs,
+            target.eventAtMs,
+            target.isRuleChange,
+          );
+          secondaryTitle = secT;
+          secondaryBody = secB;
+        }
       }
     } else {
       triggerAtMs = 0;
+      secondaryTriggerAtMs = 0;
       title = switch (lang) {
         AppLang.es => 'Recordatorio de estacionamiento',
         AppLang.en => 'Parking reminder',
@@ -429,7 +564,10 @@ class ParkingAlarmService {
       if (session.note.isNotEmpty) session.note,
     ];
 
-    final ttsText = '$title. $body'.replaceAll('🔔', '').trim();
+    final ttsText = '$title. $body'.replaceAll('🔔', '').replaceAll('🌙', '').trim();
+    final secondaryTtsText = secondaryTitle.isNotEmpty
+        ? '$secondaryTitle. $secondaryBody'.replaceAll('🔔', '').trim()
+        : '';
     final markLeftLabel = tr.s('iLeftBtn');
     final openMapLabel = switch (lang) {
       AppLang.es => 'Abrir mapa',
@@ -441,6 +579,9 @@ class ParkingAlarmService {
 
     final deviceTriggerAtMs =
         triggerAtMs > 0 ? math.max(1, triggerAtMs - clockSkewMs) : 0;
+    final deviceSecondaryTriggerAtMs = secondaryTriggerAtMs > 0
+        ? math.max(1, secondaryTriggerAtMs - clockSkewMs)
+        : 0;
 
     try {
       final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
@@ -450,6 +591,10 @@ class ParkingAlarmService {
           'triggerAtMs': deviceTriggerAtMs,
           'title': title,
           'body': body,
+          'secondaryTriggerAtMs': deviceSecondaryTriggerAtMs,
+          'secondaryTitle': secondaryTitle,
+          'secondaryBody': secondaryBody,
+          'secondaryTtsText': secondaryTtsText,
           'ongoingTitle': ongoingTitle,
           'ongoingBody': ongoingParts.join(' · '),
           'soundEnabled': soundEnabled,
@@ -488,6 +633,7 @@ class ParkingAlarmService {
           exact: false,
           notificationPermissionGranted: false,
           triggerAtMs: target?.triggerAtMs,
+          secondaryTriggerAtMs: target?.secondaryTriggerAtMs,
           eventAtMs: target?.eventAtMs,
           eventIsRuleChange: target?.isRuleChange ?? false,
         );
@@ -498,6 +644,7 @@ class ParkingAlarmService {
         notificationPermissionGranted:
             raw['notificationPermissionGranted'] == true,
         triggerAtMs: target?.triggerAtMs,
+        secondaryTriggerAtMs: target?.secondaryTriggerAtMs,
         eventAtMs: target?.eventAtMs,
         eventIsRuleChange: target?.isRuleChange ?? false,
       );
@@ -507,6 +654,7 @@ class ParkingAlarmService {
         exact: false,
         notificationPermissionGranted: false,
         triggerAtMs: target?.triggerAtMs,
+        secondaryTriggerAtMs: target?.secondaryTriggerAtMs,
         eventAtMs: target?.eventAtMs,
         eventIsRuleChange: target?.isRuleChange ?? false,
       );
@@ -516,6 +664,7 @@ class ParkingAlarmService {
         exact: false,
         notificationPermissionGranted: false,
         triggerAtMs: target?.triggerAtMs,
+        secondaryTriggerAtMs: target?.secondaryTriggerAtMs,
         eventAtMs: target?.eventAtMs,
         eventIsRuleChange: target?.isRuleChange ?? false,
       );

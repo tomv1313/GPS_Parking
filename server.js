@@ -137,12 +137,23 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use('/api', express.json({ limit: '64kb' }));
+app.use('/api', (err, _req, res, next) => {
+  if (!err) return next();
+  if (err.type === 'entity.too.large' || err.status === 413) {
+    return res.status(413).json({ error: 'PAYLOAD_TOO_LARGE', message: 'El cuerpo de la solicitud supera el límite permitido.' });
+  }
+  if (err instanceof SyntaxError && (err.status === 400 || 'body' in err)) {
+    return res.status(400).json({ error: 'INVALID_JSON', message: 'JSON inválido en la solicitud.' });
+  }
+  return next(err);
+});
 
 const CSP_HEADER = [
   "default-src 'self'",
   "script-src 'self' https://apis.google.com https://www.gstatic.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://tiles.openfreemap.org https://*.googleusercontent.com https://*.fbcdn.net",
+  "media-src 'self' blob:",
   "font-src 'self' data: https://tiles.openfreemap.org",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",

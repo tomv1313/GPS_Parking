@@ -383,6 +383,7 @@ export const ParkingMap = memo(function ParkingMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
+  const fallbackAppliedRef = useRef(false);
   const hoverCountRef = useRef(0);
   const prevLayerVisRef = useRef<Record<string, boolean>>({});
 
@@ -2280,9 +2281,17 @@ export const ParkingMap = memo(function ParkingMap({
     const archiveHttpUrl = `${window.location.origin}/data/caba_estacionamiento.pmtiles`;
     ensurePmtilesProtocol(archiveHttpUrl);
 
+    const initialStyle =
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? buildOfflineFallbackStyle(darkMode)
+        : darkMode
+          ? STYLE_DARK
+          : STYLE_LIGHT;
+
+    fallbackAppliedRef.current = false;
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: darkMode ? STYLE_DARK : STYLE_LIGHT,
+      style: initialStyle,
       center: [initialView.lng, initialView.lat],
       zoom: initialView.zoom,
       minZoom: 10.5,
@@ -2589,10 +2598,9 @@ export const ParkingMap = memo(function ParkingMap({
     });
 
     // Switch basemap style cleanly on light/dark toggle without blanking offline
-    let fallbackApplied = false;
     map.on('error', () => {
-      if (!styleReadyRef.current && !fallbackApplied) {
-        fallbackApplied = true;
+      if (!styleReadyRef.current && !fallbackAppliedRef.current) {
+        fallbackAppliedRef.current = true;
         map.setStyle(buildOfflineFallbackStyle(propsRef.current.darkMode));
       }
     });
@@ -2617,6 +2625,7 @@ export const ParkingMap = memo(function ParkingMap({
       if (moveTimer !== null) window.clearTimeout(moveTimer);
       mapHandleRef.current = null;
       styleReadyRef.current = false;
+      fallbackAppliedRef.current = false;
       map.remove();
       mapRef.current = null;
     };
@@ -2632,6 +2641,7 @@ export const ParkingMap = memo(function ParkingMap({
     if (!map) return;
     let cancelled = false;
     styleReadyRef.current = false;
+    fallbackAppliedRef.current = false;
     void resolveBasemapStyle(darkMode).then((nextStyle) => {
       if (cancelled || mapRef.current !== map) return;
       map.setStyle(nextStyle);

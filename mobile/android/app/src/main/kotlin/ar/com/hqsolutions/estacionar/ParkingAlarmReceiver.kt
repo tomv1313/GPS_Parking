@@ -16,7 +16,9 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         when (action) {
-            ParkingAlarmScheduler.ACTION_PARKING_ALARM -> {
+            ParkingAlarmScheduler.ACTION_PARKING_ALARM,
+            ParkingAlarmScheduler.ACTION_PARKING_ALARM_SECONDARY -> {
+                val isSecondary = action == ParkingAlarmScheduler.ACTION_PARKING_ALARM_SECONDARY
                 val pendingResult = goAsync()
                 val finished = AtomicBoolean(false)
                 val mainHandler = Handler(Looper.getMainLooper())
@@ -29,6 +31,7 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
                 mainHandler.postDelayed({ finishOnce() }, 8_500L)
                 ParkingAlarmScheduler.handleAlarmFired(
                     context = context,
+                    isSecondary = isSecondary,
                     onFeedbackFinished = { finishOnce() },
                 )
             }

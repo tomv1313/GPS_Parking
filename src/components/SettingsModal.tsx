@@ -1186,7 +1186,16 @@ export function SettingsModal({
                 <span style={{ fontSize: 11, color: 'var(--muted)' }}>
                   {settings.alarmToneLabel
                     ? settings.alarmToneLabel
-                    : t(lang, 'alarmToneSystemDefault')}
+                    : t(lang, 'alarmToneSystemDefault', {
+                        preset:
+                          settings.alarmTone === 'chime'
+                            ? t(lang, 'alarmToneChime')
+                            : settings.alarmTone === 'bell'
+                              ? t(lang, 'alarmToneBell')
+                              : settings.alarmTone === 'urgent'
+                                ? t(lang, 'alarmToneUrgent')
+                                : t(lang, 'alarmToneDefault'),
+                      })}
                 </span>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -1246,7 +1255,11 @@ export function SettingsModal({
                   </button>
                 )}
               </div>
-              <small style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'webCustomAudioNote')}</small>
+              {settings.alarmToneLabel && (
+                <small style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {t(lang, 'webCustomAudioNote', { label: settings.alarmToneLabel })}
+                </small>
+              )}
             </div>
 
             {!settings.vibrationOnly && (
