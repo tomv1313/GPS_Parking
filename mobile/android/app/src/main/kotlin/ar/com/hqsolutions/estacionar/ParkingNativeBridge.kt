@@ -89,17 +89,19 @@ class ParkingNativeBridge(
         val uri = intent?.data ?: return
         if (uri.scheme == "baquiaparking" && uri.host == "auth") {
             val code = uri.getQueryParameter("code")?.trim()?.takeIf { it.isNotEmpty() } ?: return
-            pendingAuthCode = code
+            val state = uri.getQueryParameter("state")?.trim()?.takeIf { it.isNotEmpty() }
+            val payload = if (state != null) "$code|$state" else code
+            pendingAuthCode = payload
             // Clear intent data so activity recreation does not re-dispatch a consumed link code.
             intent.data = null
             mainHandler.post {
                 runCatching {
                     methodChannel.invokeMethod(
                         "onNativeAuthCode",
-                        code,
+                        payload,
                         object : MethodChannel.Result {
                             override fun success(result: Any?) {
-                                if (pendingAuthCode == code) pendingAuthCode = null
+                                if (pendingAuthCode == payload) pendingAuthCode = null
                             }
 
                             override fun error(
@@ -452,20 +454,20 @@ class ParkingNativeBridge(
     private fun handleListTtsVoices(result: MethodChannel.Result) {
         val appCtx = activity.applicationContext
         val finished = AtomicBoolean(false)
-        var ttsRef: TextToSpeech? = null
+        val ttsRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>(null)
         fun reply(voices: List<String>) {
             if (!finished.compareAndSet(false, true)) return
-            runCatching { ttsRef?.shutdown() }
+            runCatching { ttsRef.getAndSet(null)?.shutdown() }
             mainHandler.post { result.success(voices) }
         }
         mainHandler.postDelayed({ reply(emptyList()) }, 2_500L)
-        ttsRef = TextToSpeech(appCtx) { status ->
+        val engine = TextToSpeech(appCtx) { status ->
             if (status != TextToSpeech.SUCCESS) {
                 reply(emptyList())
                 return@TextToSpeech
             }
             val names = runCatching {
-                ttsRef?.voices
+                ttsRef.get()?.voices
                     ?.filter { !it.isNetworkConnectionRequired }
                     ?.sortedWith(compareBy({ it.locale?.language ?: "" }, { it.name }))
                     ?.map { it.name }
@@ -474,6 +476,7 @@ class ParkingNativeBridge(
             }.getOrDefault(emptyList())
             reply(names)
         }
+        ttsRef.set(engine)
     }
 
     private fun queryDisplayName(uri: Uri): String {
@@ -510,17 +513,27 @@ class ParkingNativeBridge(
             "osmand.navigation",
             "osmand.api",
             "om",
+            "market",
+            "tel",
         )
         if (parsed == null || scheme !in allowedSchemes) {
             result.success(false)
             return
         }
         val ok = runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
-                if (scheme == "http" || scheme == "https") {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
+            val intent = if (scheme == "tel") {
+                val sanitized = (parsed.schemeSpecificPart ?: "").replace(Regex("[^0-9+#*]"), "")
+                if (sanitized.isEmpty()) return@runCatching false
+                Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", sanitized, null)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                Intent(Intent.ACTION_VIEW, parsed).apply {
+                    if (scheme == "http" || scheme == "https") {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             activity.startActivity(intent)
             true

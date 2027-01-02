@@ -754,10 +754,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AccountCloudSheet), findsOneWidget);
 
-      // Tapping 1-tap button launches browser to ?mobileLogin=1
+      // Tapping 1-tap button launches browser to ?mobileLogin=1 with Login CSRF state nonce
       await tester.tap(find.byKey(const ValueKey('google-1tap-login-btn')));
       await tester.pumpAndSettle();
-      expect(launchedUrl, 'https://parking.example.com/?mobileLogin=1');
+      expect(launchedUrl, isNotNull);
+      final parsedLaunch = Uri.parse(launchedUrl!);
+      expect('${parsedLaunch.scheme}://${parsedLaunch.host}${parsedLaunch.path}',
+          'https://parking.example.com/');
+      expect(parsedLaunch.queryParameters['mobileLogin'], '1');
+      expect(parsedLaunch.queryParameters['state'], isNotNull);
+      expect(parsedLaunch.queryParameters['state']!.length, greaterThanOrEqualTo(16));
 
       // Submitting fallback 6-char code signs in and activates report pick mode!
       await tester.enterText(

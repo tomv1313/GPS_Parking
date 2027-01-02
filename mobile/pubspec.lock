@@ -29,65 +29,65 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_android_engine"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_cloud:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_cloud"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_core:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_core"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_geo_services:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_geo_services"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_i18n_common:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_i18n_common"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_settings_ui:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_settings_ui"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   baquia_ui_kit:
     dependency: "direct main"
     description:
       path: "packages/dart/baquia_ui_kit"
-      ref: "v1.4.0"
-      resolved-ref: de1b94dbf5d89c6867d72dfc790d16416f0f787e
+      ref: "v1.4.1"
+      resolved-ref: ba0846f0d6605f9270100e18606f709f2631c670
       url: "https://github.com/tomv1313/baquia-kit.git"
     source: git
-    version: "1.4.0"
+    version: "1.4.1"
   boolean_selector:
     dependency: transitive
     description:

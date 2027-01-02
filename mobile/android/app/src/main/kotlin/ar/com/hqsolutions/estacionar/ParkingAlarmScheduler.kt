@@ -262,7 +262,7 @@ object ParkingAlarmScheduler {
         val hasCustomUri = !alarmToneUri.isNullOrBlank()
         val useMediaPlayer = effectiveSound && hasCustomUri
         val shouldPlayCustomTone = effectiveSound && (hasCustomUri || alarmTone != "default")
-        val useAlarmStream = !useVoiceCallUsage && (alarmTone == "urgent" || hasCustomUri)
+        val useAlarmStream = !useVoiceCallUsage
 
         val timings = when {
             hapticEnabled -> vibrationTimingsFor(vibrationPattern)
@@ -701,20 +701,26 @@ object ParkingAlarmScheduler {
                 am.requestAudioFocus(built)
             }
         }
-        var ttsRef: TextToSpeech? = null
+        val ttsRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>(null)
         val utteranceId = "baquia_parking_tts_${System.currentTimeMillis()}"
         val cleanedUp = AtomicBoolean(false)
+        var timeoutRunnable: Runnable? = null
         fun cleanup() {
             if (!cleanedUp.compareAndSet(false, true)) return
+            timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            timeoutRunnable = null
             val req = focusReq
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null && am != null) {
                 runCatching { am.abandonAudioFocusRequest(req) }
             }
-            runCatching { ttsRef?.shutdown() }
+            runCatching { ttsRef.getAndSet(null)?.shutdown() }
             onComplete?.invoke()
         }
-        ttsRef = TextToSpeech(appCtx) { status ->
-            val engine = ttsRef ?: run {
+        val timeout = Runnable { cleanup() }
+        timeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, 6_000L)
+        val created = TextToSpeech(appCtx) { status ->
+            val engine = ttsRef.get() ?: run {
                 cleanup()
                 return@TextToSpeech
             }
@@ -741,12 +747,12 @@ object ParkingAlarmScheduler {
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
                     override fun onDone(id: String?) {
-                        cleanup()
+                        if (id == utteranceId) cleanup()
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(id: String?) {
-                        cleanup()
+                        if (id == null || id == utteranceId) cleanup()
                     }
                 })
                 engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -754,6 +760,7 @@ object ParkingAlarmScheduler {
                 cleanup()
             }
         }
+        ttsRef.set(created)
     }
 
     fun scheduleAlarm(context: Context, payload: AlarmPayload): ScheduleResult {
@@ -1067,15 +1074,73 @@ object ParkingAlarmScheduler {
         )
     }
 
+    @SuppressLint("MissingPermission")
     fun rescheduleIfPending(context: Context) {
+        ensureNotificationChannels(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val payload = loadSavedPayload(context) ?: return
         val now = System.currentTimeMillis()
-        val primaryFired = prefs.getBoolean(KEY_FIRED, false)
-        val secondaryFired = prefs.getBoolean(KEY_SECONDARY_FIRED, false)
+        var primaryFired = prefs.getBoolean(KEY_FIRED, false)
+        var secondaryFired = prefs.getBoolean(KEY_SECONDARY_FIRED, false)
+
+        val missedPrimary = !primaryFired && payload.triggerAtMs > 0L && payload.triggerAtMs <= now + 1_000L
+        val missedSecondary = !secondaryFired && payload.secondaryTriggerAtMs > 0L && payload.secondaryTriggerAtMs <= now + 1_000L
+
+        if (missedPrimary || missedSecondary) {
+            if (missedPrimary) primaryFired = true
+            if (missedSecondary) secondaryFired = true
+            prefs.edit()
+                .putBoolean(KEY_FIRED, primaryFired)
+                .putBoolean(KEY_SECONDARY_FIRED, secondaryFired)
+                .apply()
+
+            if (hasNotificationPermission(context)) {
+                val langPrefix = payload.ttsLocale.lowercase().take(2)
+                val recoveryTitle = when (langPrefix) {
+                    "en" -> "Parking alert elapsed while off"
+                    "pt" -> "Alerta de estacionamento vencido"
+                    else -> "Alerta de estacionamiento vencida"
+                }
+                val baseBody = if (missedSecondary && payload.secondaryBody.isNotBlank()) {
+                    payload.secondaryBody
+                } else {
+                    payload.body
+                }
+                val recoveryBody = baseBody.ifBlank {
+                    when (langPrefix) {
+                        "en" -> "Your parking reminder passed while the device was powered off. Check your vehicle."
+                        "pt" -> "Seu lembrete de estacionamento venceu com o aparelho desligado. Verifique seu veículo."
+                        else -> "Tu recordatorio de estacionamiento venció mientras el equipo estaba apagado. Revisá tu vehículo."
+                    }
+                }
+                val openAppPi = buildOpenAppPendingIntent(context)
+                val markLeftPi = buildMarkLeftPendingIntent(context, payload.sessionId)
+                val builder = NotificationCompat.Builder(context, CHANNEL_ALERT_SOUND_VIB)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(recoveryTitle)
+                    .setContentText(recoveryBody)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(recoveryBody))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(openAppPi)
+                    .addAction(0, payload.markLeftLabel, markLeftPi)
+                if (payload.isMetered) {
+                    builder.addAction(0, payload.openBlinkayLabel, buildOpenBlinkayPendingIntent(context))
+                }
+                NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ALARM, builder.build())
+            }
+        }
+
         val pendingPrimary = if (!primaryFired && payload.triggerAtMs > now + 1_000L) payload.triggerAtMs else 0L
         val pendingSecondary = if (!secondaryFired && payload.secondaryTriggerAtMs > now + 1_000L) payload.secondaryTriggerAtMs else 0L
-        if (pendingPrimary == 0L && pendingSecondary == 0L) return
+        if (pendingPrimary == 0L && pendingSecondary == 0L) {
+            if (payload.showOngoing && hasNotificationPermission(context)) {
+                showOngoingNotification(context, payload)
+            }
+            return
+        }
         scheduleAlarm(
             context,
             payload.copy(

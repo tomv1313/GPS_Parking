@@ -83,6 +83,7 @@ import {
   formatFeriaWeeklySchedule,
   formatGarageTitle,
   isSelectedFeatureVisibleInLayers,
+  resolveHolidayName,
   normalizeStreetForBlinkay,
   resolveCajonAddress,
   resolveViaTitleAndSubtitle,
@@ -759,9 +760,21 @@ export function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('mobileLogin') === '1';
   });
+  const [mobileLoginState] = useState<string | undefined>(() => {
+    if (typeof window === 'undefined') return undefined;
+    const raw = new URLSearchParams(window.location.search).get('state')?.trim() || '';
+    return /^[A-Za-z0-9._-]{8,128}$/.test(raw) ? raw : undefined;
+  });
   const [mobileLinkCode, setMobileLinkCode] = useState<string | null>(null);
   const [mobileLinkBusy, setMobileLinkBusy] = useState<boolean>(false);
   const mobileAutoRedirectedRef = useRef<boolean>(false);
+  const buildMobileDeepLink = useCallback(
+    (code: string) => {
+      const base = `baquiaparking://auth?code=${encodeURIComponent(code)}`;
+      return mobileLoginState ? `${base}&state=${encodeURIComponent(mobileLoginState)}` : base;
+    },
+    [mobileLoginState],
+  );
   const [sessions, setSessions] = useState<ParkingSession[]>([]);
   const [reports, setReports] = useState<SignReport[]>([]);
   const [loadingReports, setLoadingReports] = useState<boolean>(false);
@@ -1340,11 +1353,11 @@ export function App() {
     mobileAutoRedirectedRef.current = true;
     setMobileLinkBusy(true);
     void ensureFirebaseReady()
-      .then((fb) => fb.requestMobileLinkCode())
+      .then((fb) => fb.requestMobileLinkCode(mobileLoginState))
       .then((res) => {
         setMobileLinkCode(res.code);
         if (typeof window !== 'undefined') {
-          window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+          window.location.href = buildMobileDeepLink(res.code);
         }
       })
       .catch(() => {
@@ -1354,7 +1367,7 @@ export function App() {
       .finally(() => {
         setMobileLinkBusy(false);
       });
-  }, [ensureFirebaseReady, mobileLinkCode, mobileLoginOpen, user]);
+  }, [buildMobileDeepLink, ensureFirebaseReady, mobileLinkCode, mobileLoginOpen, mobileLoginState, user]);
 
   const loadCommunityReports = useCallback(
     async (force = false) => {
@@ -2279,7 +2292,7 @@ export function App() {
     if (kind === 'eve_1930') {
       // Pick next weekday (Mon-Thu) at 19:30
       let ms = artDateTimeToEpochMs(nowArt.isoDate, '19:30');
-      while ([0, 5, 6].includes(toArtParts(ms).dow) || HOLIDAY_MAP.has(toArtParts(ms).isoDate)) {
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || resolveHolidayName(toArtParts(ms).isoDate, HOLIDAY_MAP) !== null) {
         ms += 86_400_000;
       }
       setCustomStartMs(ms);
@@ -2287,7 +2300,7 @@ export function App() {
       setStayHours(3);
     } else if (kind === 'night_22') {
       let ms = artDateTimeToEpochMs(nowArt.isoDate, '22:00');
-      while ([0, 5, 6].includes(toArtParts(ms).dow) || HOLIDAY_MAP.has(toArtParts(ms).isoDate)) {
+      while ([0, 5, 6].includes(toArtParts(ms).dow) || resolveHolidayName(toArtParts(ms).isoDate, HOLIDAY_MAP) !== null) {
         ms += 86_400_000;
       }
       setCustomStartMs(ms);
@@ -2466,9 +2479,9 @@ export function App() {
 
   const artStart = toArtParts(activeStartMs);
   const isNightTime = artStart.hour >= 20 || artStart.hour < 6;
-  const todayHolidayName = HOLIDAY_MAP.get(artStart.isoDate);
+  const todayHolidayName = resolveHolidayName(artStart.isoDate, HOLIDAY_MAP) ?? undefined;
   const tomorrowIso = toArtParts(activeStartMs + 86_400_000).isoDate;
-  const tomorrowHolidayName = HOLIDAY_MAP.get(tomorrowIso);
+  const tomorrowHolidayName = resolveHolidayName(tomorrowIso, HOLIDAY_MAP) ?? undefined;
 
   // Lazy weather snapshot (Open-Meteo via /api/clima) when flood or tree layers are active
   const [climaSnapshot, setClimaSnapshot] = useState<CabaClimaSnapshot | null>(null);
@@ -5751,10 +5764,10 @@ export function App() {
                         mobileAutoRedirectedRef.current = false;
                         return;
                       }
-                      const res = await authCtx.fb.requestMobileLinkCode();
+                      const res = await authCtx.fb.requestMobileLinkCode(mobileLoginState);
                       setMobileLinkCode(res.code);
                       if (typeof window !== 'undefined') {
-                        window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+                        window.location.href = buildMobileDeepLink(res.code);
                       }
                     } catch (err) {
                       pushToast(
@@ -5780,7 +5793,7 @@ export function App() {
                 {mobileLinkCode ? (
                   <>
                     <a
-                      href={`baquiaparking://auth?code=${encodeURIComponent(mobileLinkCode)}`}
+                      href={buildMobileDeepLink(mobileLinkCode)}
                       className="btn primary"
                       style={{ textAlign: 'center', textDecoration: 'none', justifyContent: 'center' }}
                     >
@@ -5831,10 +5844,10 @@ export function App() {
                       setMobileLinkBusy(true);
                       try {
                         const fb = await ensureFirebaseReady();
-                        const res = await fb.requestMobileLinkCode();
+                        const res = await fb.requestMobileLinkCode(mobileLoginState);
                         setMobileLinkCode(res.code);
                         if (typeof window !== 'undefined') {
-                          window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
+                          window.location.href = buildMobileDeepLink(res.code);
                         }
                       } catch (err) {
                         pushToast(

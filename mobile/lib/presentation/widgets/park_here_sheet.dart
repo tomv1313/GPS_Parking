@@ -156,6 +156,7 @@ class ParkHereSheet extends StatefulWidget {
     this.existingSession,
     this.editingSession,
     this.initialShowOngoing = true,
+    this.promptNote = false,
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
   });
@@ -170,6 +171,7 @@ class ParkHereSheet extends StatefulWidget {
   final ParkingSession? existingSession;
   final ParkingSession? editingSession;
   final bool initialShowOngoing;
+  final bool promptNote;
   final AppLang lang;
   final CoordinateFormat coordinateFormat;
 
@@ -654,9 +656,17 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
               const SizedBox(height: 10),
               TextField(
                 controller: _noteController,
+                autofocus: widget.promptNote,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
                   labelText: tr.s('optionalNoteLabel'),
+                  helperText: widget.promptNote
+                      ? switch (widget.lang) {
+                          AppLang.en => 'Add a quick note (e.g. floor, corner, reference).',
+                          AppLang.pt => 'Adicione uma nota rápida (ex.: andar, esquina, referência).',
+                          AppLang.es => 'Anotá una referencia rápida (piso, esquina o cochera).',
+                        }
+                      : null,
                   prefixIcon: const Icon(Icons.edit_note_rounded, size: 18),
                   border: const OutlineInputBorder(),
                   isDense: true,

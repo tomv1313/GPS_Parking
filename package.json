@@ -11,7 +11,7 @@
     "lint:rules": "npx eslint firestore.rules"
   },
   "dependencies": {
-    "@baquia/kit": "https://github.com/tomv1313/baquia-kit/archive/refs/tags/v1.4.0.tar.gz",
+    "@baquia/kit": "https://github.com/tomv1313/baquia-kit/archive/refs/tags/v1.4.1.tar.gz",
     "compression": "^1.8.0",
     "express": "^5.1.0"
   },

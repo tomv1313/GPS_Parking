@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:baquia_android_engine/baquia_android_engine.dart';
+import 'package:baquia_cloud/baquia_cloud.dart';
 import 'package:baquia_i18n_common/baquia_i18n_common.dart';
 import 'package:baquia_ui_kit/baquia_ui_kit.dart';
 import 'package:flutter/services.dart';
@@ -191,6 +192,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _loadingReports = false;
   Map<String, ReportVoteSummary> _votesByReport = <String, ReportVoteSummary>{};
   String? _inFlightAuthCode;
+  String? _pendingAuthState;
   final Set<String> _consumedAuthCodes = <String>{};
   bool _reportPickMode = false;
   bool _accountSheetOpen = false;
@@ -462,6 +464,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         setState(() => _liveNowMs = clock.getOfficialNowMs());
       }
       _scheduleNextMinuteTick();
+      _syncKeepScreenOn();
       unawaited(_syncDismissedSessionFromNotification());
       unawaited(_checkPendingNativeAuthCode());
       if (!_offlineMode) {
@@ -523,19 +526,31 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
   }
 
-  void _handleIncomingAuthCode(String code) {
-    final normalized = code.trim().toUpperCase();
+  void _handleIncomingAuthCode(String rawPayload) {
+    final trimmed = rawPayload.trim();
+    final sepIdx = trimmed.indexOf('|');
+    final rawCode = sepIdx >= 0 ? trimmed.substring(0, sepIdx) : trimmed;
+    final receivedState =
+        sepIdx >= 0 ? trimmed.substring(sepIdx + 1).trim() : null;
+    final normalized = rawCode.trim().toUpperCase();
     if (normalized.isEmpty) return;
     if (_inFlightAuthCode == normalized ||
         _consumedAuthCodes.contains(normalized)) {
       return;
     }
-    unawaited(_exchangeAuthCode(normalized, fromDeepLink: true));
+    unawaited(
+      _exchangeAuthCode(
+        normalized,
+        fromDeepLink: true,
+        receivedState: receivedState,
+      ),
+    );
   }
 
   Future<String?> _exchangeAuthCode(
     String code, {
     bool fromDeepLink = false,
+    String? receivedState,
   }) async {
     final normalized = code.trim().toUpperCase();
     if (normalized.isEmpty) return null;
@@ -544,9 +559,18 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       return null;
     }
     _inFlightAuthCode = normalized;
+    final lang = _resolvedLang(context);
     final cloud = ref.read(parkingCloudServiceProvider);
     try {
-      final session = await cloud.exchangeLinkCode(normalized);
+      final session = await cloud.exchangeLinkCode(
+        normalized,
+        expectedState: fromDeepLink
+            ? (_pendingAuthState ?? '__unsolicited_deeplink__')
+            : null,
+        receivedState: fromDeepLink ? receivedState : null,
+        lang: lang,
+      );
+      _pendingAuthState = null;
       _consumedAuthCodes.add(normalized);
       if (_consumedAuthCodes.length > 16) {
         _consumedAuthCodes.remove(_consumedAuthCodes.first);
@@ -558,7 +582,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         Navigator.of(context).pop();
       }
       _showSnack(
-        'Sesión iniciada como ${session.bestDisplayName}.',
+        switch (lang) {
+          AppLang.en => 'Signed in as ${session.bestDisplayName}.',
+          AppLang.pt => 'Sessão iniciada como ${session.bestDisplayName}.',
+          AppLang.es => 'Sesión iniciada como ${session.bestDisplayName}.',
+        },
         duration: const Duration(seconds: 3),
       );
 
@@ -933,6 +961,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         query: query,
         barrios: _barrios,
         offlineMode: _offlineMode,
+        lang: _resolvedLang(context),
       );
       if (!mounted) return;
       if (res.anchor != null) {
@@ -1737,8 +1766,18 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           reasonMessage: reason,
           lang: _resolvedLang(context),
           onStartGoogleLogin: () async {
-            final url = cloud.buildLoginUrl();
-            await _handleOpenExternalUrl(url, 'inicio de sesión Google');
+            final lang = _resolvedLang(context);
+            final stateNonce = BaquiaAuthClient.generateAuthStateNonce();
+            _pendingAuthState = stateNonce;
+            final url = cloud.buildLoginUrl(state: stateNonce, lang: lang);
+            await _handleOpenExternalUrl(
+              url,
+              switch (lang) {
+                AppLang.en => 'Google sign-in',
+                AppLang.pt => 'login com o Google',
+                AppLang.es => 'inicio de sesión Google',
+              },
+            );
           },
           onSubmitManualCode: (code) =>
               _exchangeAuthCode(code, fromDeepLink: false),
@@ -2088,8 +2127,14 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
               ];
               _selectedFeatureIndex = 0;
             });
+            final lang = _resolvedLang(context);
+            final addr = formatCabaAddress(created.street, created.altura);
             _showSnack(
-              'Reporte publicado: ${created.category.label} en ${formatCabaAddress(created.street, created.altura)}.',
+              switch (lang) {
+                AppLang.en => 'Report published: ${created.category.label} at $addr.',
+                AppLang.pt => 'Relato publicado: ${created.category.label} em $addr.',
+                AppLang.es => 'Reporte publicado: ${created.category.label} en $addr.',
+              },
             );
             return null;
           } on ParkingCloudException catch (err) {
@@ -2098,7 +2143,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             }
             return err.message;
           } catch (_) {
-            return 'Error al publicar el reporte. Revisá tu conexión e intentá nuevamente.';
+            return switch (_resolvedLang(context)) {
+              AppLang.en => 'Could not publish report. Check your connection and try again.',
+              AppLang.pt => 'Erro ao publicar o relato. Verifique sua conexão e tente novamente.',
+              AppLang.es => 'Error al publicar el reporte. Revisá tu conexión e intentá nuevamente.',
+            };
           }
         },
       ),
@@ -2490,6 +2539,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         initialReminderLeadMin: _remLeadMin,
         holidays: _holidays,
         existingSession: _activeSession,
+        promptNote: _promptParkingNotePhoto,
         lang: _resolvedLang(context),
         coordinateFormat: _coordinateFormat,
       ),

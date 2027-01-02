@@ -6,6 +6,7 @@ import 'package:baquia_geo_services/baquia_geo_services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/i18n/parking_strings.dart';
 import '../domain/models/parking_models.dart';
 
 const String geocodeCacheKey = 'baquia_geocode_cache_v1';
@@ -157,6 +158,7 @@ class GeocodeService {
     required String query,
     required List<BarrioIndexItem> barrios,
     required bool offlineMode,
+    AppLang lang = AppLang.es,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -199,9 +201,13 @@ class GeocodeService {
     }
 
     if (qNorm.length < 3) {
-      return const GeocodeResult(
+      return GeocodeResult(
         status: GeocodeStatus.tooShort,
-        message: 'Escribí al menos 3 letras o elegí un barrio.',
+        message: switch (lang) {
+          AppLang.en => 'Type at least 3 letters or choose a neighborhood.',
+          AppLang.pt => 'Digite pelo menos 3 letras ou escolha um bairro.',
+          AppLang.es => 'Escribí al menos 3 letras o elegí un barrio.',
+        },
       );
     }
 
@@ -228,10 +234,16 @@ class GeocodeService {
           ),
         );
       }
-      return const GeocodeResult(
+      return GeocodeResult(
         status: GeocodeStatus.offlineUnavailable,
-        message:
+        message: switch (lang) {
+          AppLang.en =>
+            'Offline mode is active: search by local neighborhood or disable it in Settings to geocode streets.',
+          AppLang.pt =>
+            'Modo offline ativo: pesquise por bairro local ou desative-o em Ajustes para geocodificar ruas.',
+          AppLang.es =>
             'Modo sin conexión activo: buscá por barrio local o desactivalo en Ajustes para geocodificar calles.',
+        },
       );
     }
 
@@ -247,9 +259,13 @@ class GeocodeService {
           ),
         );
       }
-      return const GeocodeResult(
+      return GeocodeResult(
         status: GeocodeStatus.rateLimited,
-        message: 'Buscador temporalmente limitado. Esperá unos segundos.',
+        message: switch (lang) {
+          AppLang.en => 'Search temporarily rate-limited. Wait a few seconds.',
+          AppLang.pt => 'Busca temporariamente limitada. Aguarde alguns segundos.',
+          AppLang.es => 'Buscador temporalmente limitado. Esperá unos segundos.',
+        },
       );
     }
 
@@ -296,9 +312,13 @@ class GeocodeService {
             ),
           );
         }
-        return const GeocodeResult(
+        return GeocodeResult(
           status: GeocodeStatus.rateLimited,
-          message: 'El buscador de direcciones está ocupado. Probá en unos segundos.',
+          message: switch (lang) {
+            AppLang.en => 'Address search is busy right now. Try again in a few seconds.',
+            AppLang.pt => 'A busca de endereços está ocupada. Tente novamente em alguns segundos.',
+            AppLang.es => 'El buscador de direcciones está ocupado. Probá en unos segundos.',
+          },
         );
       }
 
@@ -332,7 +352,11 @@ class GeocodeService {
       }
       return GeocodeResult(
         status: GeocodeStatus.notFound,
-        message: 'No encontramos "$trimmed" dentro de la Ciudad de Buenos Aires.',
+        message: switch (lang) {
+          AppLang.en => 'Could not find "$trimmed" inside Buenos Aires City.',
+          AppLang.pt => 'Não encontramos "$trimmed" na Cidade de Buenos Aires.',
+          AppLang.es => 'No encontramos "$trimmed" dentro de la Ciudad de Buenos Aires.',
+        },
       );
     } catch (_) {
       if (barrioMatch != null) {
@@ -346,9 +370,13 @@ class GeocodeService {
           ),
         );
       }
-      return const GeocodeResult(
+      return GeocodeResult(
         status: GeocodeStatus.networkError,
-        message: 'No se pudo buscar ahora. Revisá tu conexión o probá por barrio.',
+        message: switch (lang) {
+          AppLang.en => 'Could not search right now. Check your connection or try a neighborhood.',
+          AppLang.pt => 'Não foi possível buscar agora. Verifique sua conexão ou tente por bairro.',
+          AppLang.es => 'No se pudo buscar ahora. Revisá tu conexión o probá por barrio.',
+        },
       );
     }
   }

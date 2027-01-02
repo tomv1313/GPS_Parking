@@ -5,6 +5,7 @@ import 'package:baquia_cloud/baquia_cloud.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/i18n/parking_strings.dart';
 import '../domain/models/parking_models.dart';
 
 /// Persisted Google Account session obtained via the Baquía Estacionar browser
@@ -435,8 +436,19 @@ class ParkingCloudService {
     return clean.isEmpty ? defaultBaseUrl : clean;
   }
 
-  /// Browser URL for 1-tap Google Sign-In returning to `baquiaparking://auth?code=...`.
-  String buildLoginUrl() => '$baseUrl/?mobileLogin=1';
+  /// Browser URL for 1-tap Google Sign-In returning to `baquiaparking://auth?code=...&state=...`.
+  String buildLoginUrl({
+    String? state,
+    AppLang? lang,
+  }) {
+    final cleanState = state?.trim() ?? '';
+    final query = <String, String>{
+      'mobileLogin': '1',
+      if (lang != null) 'lang': lang.code,
+      if (cleanState.isNotEmpty) 'state': cleanState,
+    };
+    return Uri.parse('$baseUrl/').replace(queryParameters: query).toString();
+  }
 
   /// Public Privacy Policy URL hosted by `server.js` (`/privacy`).
   String buildPrivacyPolicyUrl() => '$baseUrl/privacy';
@@ -537,17 +549,43 @@ class ParkingCloudService {
   }
 
   /// Exchanges a 6-character single-use link code received from
-  /// `baquiaparking://auth?code=...` (or pasted manually as fallback) via
-  /// `baquia_cloud` ([BaquiaAuthClient]).
-  Future<ParkingAuthSession> exchangeLinkCode(String rawCode) async {
+  /// `baquiaparking://auth?code=...&state=...` (or pasted manually as fallback) via
+  /// `baquia_cloud` ([BaquiaAuthClient]), verifying optional Login CSRF [state].
+  Future<ParkingAuthSession> exchangeLinkCode(
+    String rawCode, {
+    String? expectedState,
+    String? receivedState,
+    AppLang lang = AppLang.es,
+  }) async {
     try {
-      final session = await _authClient.exchangeLinkCode(rawCode);
+      final session = await _authClient.exchangeLinkCode(
+        rawCode,
+        expectedState: expectedState,
+        receivedState: receivedState,
+      );
       return _fromBaquiaSession(session);
     } on BaquiaCloudException catch (e) {
+      if (e.code == 'CSRF_STATE_MISMATCH') {
+        throw ParkingCloudException(
+          'CSRF_STATE_MISMATCH',
+          switch (lang) {
+            AppLang.en =>
+              'Login link could not be verified (security state mismatch). Start sign-in again from the app.',
+            AppLang.pt =>
+              'Não foi possível verificar o link de login (estado de segurança inválido). Inicie o login novamente pelo app.',
+            AppLang.es =>
+              'No se pudo verificar el enlace de inicio de sesión (estado de seguridad inválido). Iniciá sesión de nuevo desde la app.',
+          },
+        );
+      }
       if (e.code == 'NETWORK_ERROR') {
-        throw const ParkingCloudException(
+        throw ParkingCloudException(
           'NETWORK_ERROR',
-          'Sin conexión para validar el código de inicio de sesión.',
+          switch (lang) {
+            AppLang.en => 'No connection to validate the sign-in code.',
+            AppLang.pt => 'Sem conexão para validar o código de login.',
+            AppLang.es => 'Sin conexión para validar el código de inicio de sesión.',
+          },
         );
       }
       if (e.statusCode != null) {
@@ -555,13 +593,21 @@ class ParkingCloudService {
           'INVALID_CODE',
           e.message.isNotEmpty
               ? e.message
-              : 'El código es inválido o expiró. Generá uno nuevo.',
+              : switch (lang) {
+                  AppLang.en => 'Code is invalid or expired. Generate a new one.',
+                  AppLang.pt => 'O código é inválido ou expirou. Gere um novo.',
+                  AppLang.es => 'El código es inválido o expiró. Generá uno nuevo.',
+                },
           statusCode: e.statusCode,
         );
       }
-      throw const ParkingCloudException(
+      throw ParkingCloudException(
         'INVALID_CODE',
-        'Ingresá un código de vinculación de 6 caracteres.',
+        switch (lang) {
+          AppLang.en => 'Enter a 6-character linking code.',
+          AppLang.pt => 'Digite um código de vinculação de 6 caracteres.',
+          AppLang.es => 'Ingresá un código de vinculación de 6 caracteres.',
+        },
       );
     }
   }

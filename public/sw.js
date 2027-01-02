@@ -129,7 +129,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation / index.html: network-first with offline cache fallback (strictly for navigate requests)
+  // Navigation / index.html: network-first with offline cache fallback (strictly for navigate requests).
+  // Normalize cache key to '/' so query parameters (?mobileLogin=1&state=...) never bloat SHELL_CACHE.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -137,12 +138,12 @@ self.addEventListener('fetch', (event) => {
           if (res.ok && res.status === 200) {
             const clone = res.clone();
             event.waitUntil(
-              caches.open(SHELL_CACHE).then((c) => c.put(request, clone)).catch(() => {}),
+              caches.open(SHELL_CACHE).then((c) => c.put('/', clone)).catch(() => {}),
             );
           }
           return res;
         })
-        .catch(() => caches.match(request).then((c) => c || caches.match('/'))),
+        .catch(() => caches.match('/')),
     );
   }
 });

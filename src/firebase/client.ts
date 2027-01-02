@@ -142,18 +142,27 @@ export function subscribeAuth(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
 }
 
-export async function requestMobileLinkCode(): Promise<{ code: string; expiresAtMs: number }> {
+export async function requestMobileLinkCode(
+  state?: string,
+): Promise<{ code: string; expiresAtMs: number }> {
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
   const idToken = await u.getIdToken();
   const refreshToken = typeof u.refreshToken === 'string' ? u.refreshToken : '';
+  const cleanState =
+    typeof state === 'string' && /^[A-Za-z0-9._-]{8,128}$/.test(state.trim())
+      ? state.trim()
+      : undefined;
   const res = await fetch('/api/auth/mobile-code', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ refreshToken }),
+    body: JSON.stringify({
+      refreshToken,
+      ...(cleanState ? { state: cleanState } : {}),
+    }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     code?: string;
