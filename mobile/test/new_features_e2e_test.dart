@@ -105,7 +105,7 @@ void main() {
     testWidgets(
         'Configures, saves, tests all 3 modes (Suave/Medio/Intenso), parks car, and validates live rescheduling payloads',
         (tester) async {
-      tester.view.physicalSize = const Size(540, 1800);
+      tester.view.physicalSize = const Size(540, 2600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       tester.platformDispatcher.localeTestValue = const Locale('es', 'AR');
@@ -187,16 +187,32 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('settings-tts-tile')));
       await tester.pumpAndSettle();
 
-      await tester
-          .tap(find.byKey(const ValueKey('settings-tts-channel-dropdown')));
+      final ttsChannelDropdown =
+          find.byKey(const ValueKey('settings-tts-channel-dropdown'));
+      await tester.ensureVisible(ttsChannelDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(ttsChannelDropdown);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Alarma').last);
       await tester.pumpAndSettle();
 
+      final testAlarmBtn = find.byKey(const ValueKey('settings-test-alarm-btn'));
+      await tester.scrollUntilVisible(
+        testAlarmBtn,
+        -300,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .last,
+      );
+      await tester.drag(find.byType(ListView).last, const Offset(0, 1600));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('save-alert-profile-btn')));
       await tester.pumpAndSettle();
       nativeCalls.clear();
-      await tester.tap(find.byKey(const ValueKey('settings-test-alarm-btn')));
+      await tester.tap(testAlarmBtn);
       await tester.pumpAndSettle();
 
       final mediumTest =
@@ -722,6 +738,181 @@ void main() {
       expect(
         orderPatches.last.layerChipOrder!.first,
         isNot(LayerChipKey.values.first),
+      );
+    });
+  });
+
+  group('5. Alarm-Style Tones, Audio/Call/Quiet/Snooze & UnitSystem E2E', () {
+    testWidgets(
+        'Picks system ringtone, local audio file, resets default, selects TTS voice, snooze, night quiet hours, and imperial units',
+        (tester) async {
+      tester.view.physicalSize = const Size(540, 2800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final nativeCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        nativeCalls.add(call);
+        switch (call.method) {
+          case 'hasNotificationPermission':
+          case 'canScheduleExactAlarms':
+          case 'testParkingAlarm':
+          case 'stopTestParkingAlarm':
+            return true;
+          case 'pickSystemRingtone':
+            return <String, Object?>{
+              'uri': 'content://settings/system/alarm_alert',
+              'title': 'Radar Beep',
+            };
+          case 'pickLocalAudioFile':
+            return <String, Object?>{
+              'uri': 'content://com.android.providers.downloads/song.mp3',
+              'title': 'mi_cancion.mp3',
+            };
+          case 'listTtsVoices':
+            return <String>['es-ar-x-local', 'en-us-x-sfg'];
+          default:
+            return null;
+        }
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      const stubClock = ClockStatus(
+        source: ClockSource.device,
+        syncedAtMonotonicMs: 0,
+        syncedEpochMs: 0,
+        skewMs: 0,
+        hasSignificantSkew: false,
+      );
+
+      final patches = <StoredPreferences>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParkingSettingsScreen(
+            darkMode: true,
+            lang: AppLang.es,
+            prefs: const StoredPreferences(
+              language: AppLanguagePreference.es,
+              ttsAlerts: true,
+            ),
+            hasGps: true,
+            hasSearchAnchor: false,
+            clockStatus: stubClock,
+            alarmService: ParkingAlarmService(),
+            onApplyPatch: patches.add,
+            onImportAll: (_) {},
+            onResetDefaults: () async {},
+            onSyncClock: () async => stubClock,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Alerts sub-page
+      await tester.tap(find.byKey(const ValueKey('settings-hub-alerts')));
+      await tester.pumpAndSettle();
+
+      // 1. Pick system ringtone
+      await tester.tap(find.byKey(const ValueKey('settings-phone-tones-btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Radar Beep'), findsOneWidget);
+      expect(
+        patches.lastWhere((p) => p.alarmToneUri != null).alarmToneUri,
+        'content://settings/system/alarm_alert',
+      );
+
+      // 2. Pick local audio file
+      await tester.tap(find.byKey(const ValueKey('settings-audio-file-btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('mi_cancion.mp3'), findsOneWidget);
+
+      // 3. Test alarm -> forwards custom tone URI, volume, fade-in, pauseMusic, duringCall
+      nativeCalls.clear();
+      await tester.tap(find.byKey(const ValueKey('settings-test-alarm-btn')));
+      await tester.pumpAndSettle();
+      final testArgs = nativeCalls
+          .lastWhere((c) => c.method == 'testParkingAlarm')
+          .arguments as Map<Object?, Object?>;
+      expect(
+        testArgs['alarmToneUri'],
+        'content://com.android.providers.downloads/song.mp3',
+      );
+      expect(testArgs['alarmVolume'], 0.85);
+      expect(testArgs['fadeInSeconds'], 5);
+      expect(testArgs['pauseMusicOnAlarm'], isTrue);
+      expect(testArgs['duringCallBehavior'], 'vibrateOnly');
+
+      // Stop test audio button appears and invokes stopTestParkingAlarm
+      await tester
+          .tap(find.byKey(const ValueKey('settings-stop-test-alarm-btn')));
+      await tester.pumpAndSettle();
+      expect(
+        nativeCalls.any((c) => c.method == 'stopTestParkingAlarm'),
+        isTrue,
+      );
+
+      // 4. Reset to default tone -> clears URI
+      await tester.tap(find.byKey(const ValueKey('settings-tone-default-btn')));
+      await tester.pumpAndSettle();
+      expect(patches.last.alarmToneUri, '');
+
+      // 5. Pick TTS voice
+      final ttsVoiceTile = find.byKey(const ValueKey('settings-tts-voice-tile'));
+      await tester.ensureVisible(ttsVoiceTile);
+      await tester.pumpAndSettle();
+      await tester.tap(ttsVoiceTile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tts-voice-option-0')));
+      await tester.pumpAndSettle();
+      expect(patches.last.ttsVoiceName, 'es-ar-x-local');
+
+      // 6. Snooze 15 min + Night quiet mode
+      final snooze15 = find.byKey(const ValueKey('settings-snooze-15'));
+      await tester.ensureVisible(snooze15);
+      await tester.pumpAndSettle();
+      await tester.tap(snooze15);
+      await tester.pumpAndSettle();
+      expect(patches.last.snoozeMinutes, 15);
+
+      final nightQuiet = find.byKey(const ValueKey('settings-night-quiet-tile'));
+      await tester.ensureVisible(nightQuiet);
+      await tester.pumpAndSettle();
+      await tester.tap(nightQuiet);
+      await tester.pumpAndSettle();
+      expect(patches.last.nightQuietModeEnabled, isTrue);
+      expect(
+        find.byKey(const ValueKey('settings-night-quiet-start-dropdown')),
+        findsOneWidget,
+      );
+
+      // 7. Return to hub -> Appearance -> switch UnitSystem to Imperial
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-hub-appearance')));
+      await tester.pumpAndSettle();
+      await tester
+          .tap(find.byKey(const ValueKey('settings-unit-system-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Imperial').last);
+      await tester.pumpAndSettle();
+      expect(patches.last.unitSystem, UnitSystem.imperial);
+
+      // Verify Dart formatRouteDistance metric & imperial parity
+      expect(
+        formatRouteDistance(420, unitSystem: UnitSystem.metric),
+        '420 m',
+      );
+      expect(
+        formatRouteDistance(100, unitSystem: UnitSystem.imperial),
+        '330 ft',
+      );
+      expect(
+        formatRouteDistance(1609.344, unitSystem: UnitSystem.imperial),
+        '1.0 mi',
       );
     });
   });

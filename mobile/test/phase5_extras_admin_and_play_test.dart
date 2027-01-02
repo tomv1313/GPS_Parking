@@ -550,7 +550,14 @@ void main() {
         await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
         final fsTile = find.byKey(const ValueKey('settings-fullscreen-tile'));
-        await tester.ensureVisible(fsTile);
+        await tester.scrollUntilVisible(
+          fsTile,
+          300,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(fsTile, findsOneWidget);
         await tester.tap(fsTile);

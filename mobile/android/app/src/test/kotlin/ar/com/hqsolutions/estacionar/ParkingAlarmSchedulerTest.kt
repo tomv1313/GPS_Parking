@@ -149,4 +149,116 @@ class ParkingAlarmSchedulerTest {
         assertEquals("navigation", customBellSoundOnly.audioChannel)
         assertEquals(ParkingAlarmScheduler.CHANNEL_ALERT_SILENT, customBellSoundOnly.notificationChannelId)
     }
+
+    @Test
+    fun customToneUri_enablesMediaPlayerWithClampedVolumeFadeInAndContinuousVibration() {
+        val plan = ParkingAlarmScheduler.resolveAlarmFeedbackPlan(
+            soundEnabled = true,
+            hapticEnabled = true,
+            alarmTone = "default",
+            vibrationPattern = "continuous",
+            vibrationOnly = false,
+            ttsEnabled = false,
+            ttsText = "",
+            customTonePlayed = true,
+            alarmToneUri = "content://media/internal/audio/media/42",
+            alarmVolume = 0.70f,
+            fadeInSeconds = 20,
+            pauseMusicOnAlarm = false,
+        )
+        assertTrue(plan.effectiveSound)
+        assertTrue(plan.useMediaPlayer)
+        assertTrue(plan.shouldPlayCustomTone)
+        assertTrue(plan.useAlarmStream)
+        assertFalse(plan.pauseMusic)
+        assertEquals(0.70f, plan.effectiveVolume, 0.001f)
+        assertEquals(20, plan.clampedFadeInSeconds)
+        assertArrayEquals(longArrayOf(0L, 1200L, 180L, 1200L), plan.vibrationTimings)
+        assertEquals(ParkingAlarmScheduler.CHANNEL_ALERT_VIB_ONLY, plan.notificationChannelId)
+    }
+
+    @Test
+    fun duringCallBehavior_handlesVibrateOnlySoftInEarAndNormal() {
+        val vibrateOnlyCall = ParkingAlarmScheduler.resolveAlarmFeedbackPlan(
+            soundEnabled = true,
+            hapticEnabled = false,
+            alarmTone = "urgent",
+            vibrationPattern = "off",
+            vibrationOnly = false,
+            ttsEnabled = true,
+            ttsText = "Vence estacionamiento",
+            alarmVolume = 1.0f,
+            duringCallBehavior = "vibrateOnly",
+            inPhoneCall = true,
+        )
+        assertFalse(vibrateOnlyCall.effectiveSound)
+        assertFalse(vibrateOnlyCall.shouldSpeakTts)
+        assertTrue(vibrateOnlyCall.suppressedByCall)
+        assertTrue(vibrateOnlyCall.effectiveVibration)
+        assertEquals(0f, vibrateOnlyCall.effectiveVolume, 0.001f)
+        assertEquals(ParkingAlarmScheduler.CHANNEL_ALERT_VIB_ONLY, vibrateOnlyCall.notificationChannelId)
+
+        val softInEarCall = ParkingAlarmScheduler.resolveAlarmFeedbackPlan(
+            soundEnabled = true,
+            hapticEnabled = true,
+            alarmTone = "bell",
+            vibrationPattern = "gentle",
+            vibrationOnly = false,
+            ttsEnabled = true,
+            ttsText = "Vence estacionamiento",
+            alarmVolume = 0.90f,
+            duringCallBehavior = "softInEar",
+            inPhoneCall = true,
+        )
+        assertTrue(softInEarCall.effectiveSound)
+        assertTrue(softInEarCall.useVoiceCallUsage)
+        assertFalse(softInEarCall.useAlarmStream)
+        assertEquals(0.35f, softInEarCall.effectiveVolume, 0.001f)
+        assertTrue(softInEarCall.shouldSpeakTts)
+
+        val normalCall = ParkingAlarmScheduler.resolveAlarmFeedbackPlan(
+            soundEnabled = true,
+            hapticEnabled = true,
+            alarmTone = "urgent",
+            vibrationPattern = "intense",
+            vibrationOnly = false,
+            ttsEnabled = true,
+            ttsText = "Vence estacionamiento",
+            alarmVolume = 0.95f,
+            duringCallBehavior = "normal",
+            inPhoneCall = true,
+        )
+        assertTrue(normalCall.effectiveSound)
+        assertFalse(normalCall.useVoiceCallUsage)
+        assertTrue(normalCall.useAlarmStream)
+        assertEquals(0.95f, normalCall.effectiveVolume, 0.001f)
+    }
+
+    @Test
+    fun nightQuietHours_handlesOvernightWrapAroundAndSuppressesAudio() {
+        assertTrue(ParkingAlarmScheduler.isHourInQuietWindow(hour = 23, startHour = 23, endHour = 7))
+        assertTrue(ParkingAlarmScheduler.isHourInQuietWindow(hour = 2, startHour = 23, endHour = 7))
+        assertFalse(ParkingAlarmScheduler.isHourInQuietWindow(hour = 7, startHour = 23, endHour = 7))
+        assertFalse(ParkingAlarmScheduler.isHourInQuietWindow(hour = 14, startHour = 23, endHour = 7))
+        assertTrue(ParkingAlarmScheduler.isHourInQuietWindow(hour = 3, startHour = 1, endHour = 6))
+        assertFalse(ParkingAlarmScheduler.isHourInQuietWindow(hour = 10, startHour = 10, endHour = 10))
+
+        val quietPlan = ParkingAlarmScheduler.resolveAlarmFeedbackPlan(
+            soundEnabled = true,
+            hapticEnabled = true,
+            alarmTone = "urgent",
+            alarmToneUri = "content://media/internal/audio/media/7",
+            vibrationPattern = "gentle",
+            vibrationOnly = false,
+            ttsEnabled = true,
+            ttsText = "Aviso nocturno",
+            nightQuietActive = true,
+        )
+        assertFalse(quietPlan.effectiveSound)
+        assertFalse(quietPlan.useMediaPlayer)
+        assertFalse(quietPlan.shouldSpeakTts)
+        assertTrue(quietPlan.suppressedByQuietHours)
+        assertTrue(quietPlan.effectiveVibration)
+        assertEquals(ParkingAlarmScheduler.CHANNEL_ALERT_VIB_ONLY, quietPlan.notificationChannelId)
+    }
 }

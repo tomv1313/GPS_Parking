@@ -11,7 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
@@ -26,20 +29,22 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import java.util.Calendar
 import java.util.Locale
 
 /**
- * Native Android AlarmManager + Notification + Vibration + TTS scheduler for
- * "Estacioné acá" parking reminders. Fires reliably even with the screen off
- * or the app closed.
+ * Native Android AlarmManager + Notification + MediaPlayer + Vibration + TTS
+ * scheduler for "Estacioné acá" parking reminders. Fires reliably even with
+ * the screen off or the app closed.
  *
  * Google Play compliant:
  * - Uses exact alarms only when granted (graceful fallback to setAndAllowWhileIdle).
- * - Never requests REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
+ * - Never requests REQUEST_IGNORE_BATTERY_OPTIMATIONS or READ_PHONE_STATE.
  */
 object ParkingAlarmScheduler {
     const val ACTION_PARKING_ALARM = "ar.com.hqsolutions.estacionar.ACTION_PARKING_ALARM"
     const val ACTION_MARK_LEFT = "ar.com.hqsolutions.estacionar.ACTION_MARK_LEFT"
+    const val ACTION_SNOOZE = "ar.com.hqsolutions.estacionar.ACTION_SNOOZE"
 
     private const val PREFS_NAME = "baquia_parking_alarm_prefs"
     private const val KEY_ACTIVE = "active"
@@ -52,12 +57,23 @@ object ParkingAlarmScheduler {
     private const val KEY_SOUND = "soundEnabled"
     private const val KEY_HAPTIC = "hapticEnabled"
     private const val KEY_ALARM_TONE = "alarmTone"
+    private const val KEY_ALARM_TONE_URI = "alarmToneUri"
+    private const val KEY_ALARM_VOLUME = "alarmVolume"
+    private const val KEY_FADE_IN_SECONDS = "fadeInSeconds"
     private const val KEY_VIB_PATTERN = "vibrationPattern"
     private const val KEY_VIB_ONLY = "vibrationOnly"
+    private const val KEY_PAUSE_MUSIC = "pauseMusicOnAlarm"
+    private const val KEY_DURING_CALL = "duringCallBehavior"
+    private const val KEY_SNOOZE_MINUTES = "snoozeMinutes"
+    private const val KEY_SNOOZE_LABEL = "snoozeActionLabel"
+    private const val KEY_NIGHT_QUIET_ENABLED = "nightQuietModeEnabled"
+    private const val KEY_NIGHT_QUIET_START = "nightQuietStartHour"
+    private const val KEY_NIGHT_QUIET_END = "nightQuietEndHour"
     private const val KEY_TTS_ENABLED = "ttsEnabled"
     private const val KEY_TTS_TEXT = "ttsText"
     private const val KEY_TTS_LOCALE = "ttsLocale"
     private const val KEY_TTS_SPEECH_RATE = "ttsSpeechRate"
+    private const val KEY_TTS_VOICE_NAME = "ttsVoiceName"
     private const val KEY_TTS_AUDIO_DUCKING = "ttsAudioDucking"
     private const val KEY_TTS_AUDIO_CHANNEL = "ttsAudioChannel"
     private const val KEY_MARK_LEFT_LABEL = "markLeftLabel"
@@ -79,6 +95,7 @@ object ParkingAlarmScheduler {
     private const val REQ_CODE_OPEN_APP = 7102
     private const val REQ_CODE_MARK_LEFT = 7103
     private const val REQ_CODE_OPEN_BLINKAY = 7104
+    private const val REQ_CODE_SNOOZE = 7105
 
     const val NOTIFICATION_ID_ALARM = 9101
     const val NOTIFICATION_ID_ONGOING = 9102
@@ -86,6 +103,16 @@ object ParkingAlarmScheduler {
 
     private const val BLINKAY_PACKAGE = "com.integrapark.iparkmerel"
     private const val BLINKAY_WEB_URL = "https://webapp.blinkay.app/"
+
+    private val audioLock = Any()
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private var activeMediaPlayer: MediaPlayer? = null
+    private var activeRingtone: Ringtone? = null
+    private var activeToneGenerator: ToneGenerator? = null
+    private var activeAudioManager: AudioManager? = null
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
+    private var activeFadeRunnable: Runnable? = null
+    private var activeStopRunnable: Runnable? = null
 
     data class AlarmPayload(
         val sessionId: String,
@@ -100,12 +127,23 @@ object ParkingAlarmScheduler {
         val blinkayAddress: String,
         val showOngoing: Boolean,
         val alarmTone: String = "default",
+        val alarmToneUri: String? = null,
+        val alarmVolume: Float = 0.85f,
+        val fadeInSeconds: Int = 5,
         val vibrationPattern: String = "rapidPulses",
         val vibrationOnly: Boolean = false,
+        val pauseMusicOnAlarm: Boolean = true,
+        val duringCallBehavior: String = "vibrateOnly",
+        val snoozeMinutes: Int = 10,
+        val snoozeActionLabel: String = "Posponer 10 min",
+        val nightQuietModeEnabled: Boolean = false,
+        val nightQuietStartHour: Int = 23,
+        val nightQuietEndHour: Int = 7,
         val ttsEnabled: Boolean = false,
         val ttsText: String = "",
         val ttsLocale: String = "es-AR",
         val ttsSpeechRate: Float = 1.0f,
+        val ttsVoiceName: String? = null,
         val ttsAudioDucking: Boolean = true,
         val ttsAudioChannel: String = "navigation",
         val markLeftLabel: String = "Ya salí",
@@ -118,6 +156,13 @@ object ParkingAlarmScheduler {
         val effectiveVibration: Boolean,
         val shouldPlayCustomTone: Boolean,
         val useAlarmStream: Boolean,
+        val useMediaPlayer: Boolean,
+        val useVoiceCallUsage: Boolean,
+        val pauseMusic: Boolean,
+        val effectiveVolume: Float,
+        val clampedFadeInSeconds: Int,
+        val suppressedByQuietHours: Boolean,
+        val suppressedByCall: Boolean,
         val shouldSpeakTts: Boolean,
         val clampedSpeechRate: Float,
         val audioChannel: String,
@@ -127,8 +172,39 @@ object ParkingAlarmScheduler {
     )
 
     /**
+     * Checks whether [hour] (0..23) falls inside [startHour, endHour).
+     * Supports overnight wrap-around windows such as 23..7.
+     */
+    fun isHourInQuietWindow(hour: Int, startHour: Int, endHour: Int): Boolean {
+        val h = hour.coerceIn(0, 23)
+        val s = startHour.coerceIn(0, 23)
+        val e = endHour.coerceIn(0, 23)
+        if (s == e) return false
+        return if (s < e) {
+            h in s until e
+        } else {
+            h >= s || h < e
+        }
+    }
+
+    /**
+     * Detects active voice/VoIP call using AudioManager mode without requiring
+     * READ_PHONE_STATE permission (Play Store friendly).
+     */
+    fun isPhoneCallActive(context: Context): Boolean {
+        return runCatching {
+            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val mode = am?.mode ?: AudioManager.MODE_NORMAL
+            mode == AudioManager.MODE_IN_CALL ||
+                mode == AudioManager.MODE_IN_COMMUNICATION ||
+                mode == AudioManager.MODE_RINGTONE
+        }.getOrDefault(false)
+    }
+
+    /**
      * Pure deterministic resolver mapping user alert configuration into exact
-     * native feedback actions (sound, custom tone, vibration waveform, TTS,
+     * native feedback actions (sound, custom URI MediaPlayer / preset tone,
+     * volume & fade-in, call & quiet-hours gating, vibration waveform, TTS,
      * and Android notification channel). Covered directly by JVM unit tests.
      */
     fun resolveAlarmFeedbackPlan(
@@ -143,12 +219,43 @@ object ParkingAlarmScheduler {
         ttsAudioDucking: Boolean = true,
         ttsAudioChannel: String = "navigation",
         customTonePlayed: Boolean = false,
+        alarmToneUri: String? = null,
+        alarmVolume: Float = 0.85f,
+        fadeInSeconds: Int = 5,
+        pauseMusicOnAlarm: Boolean = true,
+        duringCallBehavior: String = "vibrateOnly",
+        inPhoneCall: Boolean = false,
+        nightQuietActive: Boolean = false,
     ): AlarmFeedbackPlan {
-        val effectiveSound = soundEnabled && !vibrationOnly
-        val timings = if (hapticEnabled) vibrationTimingsFor(vibrationPattern) else null
+        val callMode = when (duringCallBehavior) {
+            "vibrateOnly", "softInEar", "normal" -> duringCallBehavior
+            else -> "vibrateOnly"
+        }
+        val suppressedByQuiet = nightQuietActive && soundEnabled && !vibrationOnly
+        val suppressedByCall = inPhoneCall && callMode == "vibrateOnly" && soundEnabled && !vibrationOnly
+        val audioBlocked = vibrationOnly || nightQuietActive || (inPhoneCall && callMode == "vibrateOnly")
+        val effectiveSound = soundEnabled && !audioBlocked
+        val useVoiceCallUsage = effectiveSound && inPhoneCall && callMode == "softInEar"
+        val clampedVol = alarmVolume.coerceIn(0.1f, 1.0f)
+        val effectiveVolume = when {
+            !effectiveSound -> 0f
+            useVoiceCallUsage -> minOf(clampedVol, 0.35f)
+            else -> clampedVol
+        }
+        val clampedFadeIn = if (effectiveSound) fadeInSeconds.coerceIn(0, 60) else 0
+        val hasCustomUri = !alarmToneUri.isNullOrBlank()
+        val useMediaPlayer = effectiveSound && hasCustomUri
+        val shouldPlayCustomTone = effectiveSound && (hasCustomUri || alarmTone != "default")
+        val useAlarmStream = !useVoiceCallUsage && (alarmTone == "urgent" || hasCustomUri)
+
+        val timings = when {
+            hapticEnabled -> vibrationTimingsFor(vibrationPattern)
+            suppressedByCall -> vibrationTimingsFor(
+                if (vibrationPattern == "off") "gentle" else vibrationPattern,
+            )
+            else -> null
+        }
         val effectiveVib = timings != null
-        val shouldPlayCustomTone = effectiveSound && alarmTone != "default"
-        val useAlarmStream = alarmTone == "urgent"
         val channelSound = effectiveSound && !(shouldPlayCustomTone && customTonePlayed)
         val channelId = selectAlertChannelId(sound = channelSound, haptic = effectiveVib)
         val normalizedChannel = when (ttsAudioChannel) {
@@ -160,7 +267,14 @@ object ParkingAlarmScheduler {
             effectiveVibration = effectiveVib,
             shouldPlayCustomTone = shouldPlayCustomTone,
             useAlarmStream = useAlarmStream,
-            shouldSpeakTts = ttsEnabled && !vibrationOnly && ttsText.isNotBlank(),
+            useMediaPlayer = useMediaPlayer,
+            useVoiceCallUsage = useVoiceCallUsage,
+            pauseMusic = effectiveSound && pauseMusicOnAlarm,
+            effectiveVolume = effectiveVolume,
+            clampedFadeInSeconds = clampedFadeIn,
+            suppressedByQuietHours = suppressedByQuiet,
+            suppressedByCall = suppressedByCall,
+            shouldSpeakTts = ttsEnabled && !audioBlocked && ttsText.isNotBlank(),
             clampedSpeechRate = ttsSpeechRate.coerceIn(0.75f, 1.4f),
             audioChannel = normalizedChannel,
             audioDucking = ttsAudioDucking,
@@ -277,13 +391,14 @@ object ParkingAlarmScheduler {
             "off" -> null
             "gentle" -> longArrayOf(0L, 180L, 140L, 180L)
             "intense" -> longArrayOf(0L, 420L, 150L, 420L, 150L, 520L)
+            "continuous" -> longArrayOf(0L, 1200L, 180L, 1200L)
             else -> longArrayOf(0L, 160L, 110L, 160L, 110L, 220L) // rapidPulses
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun triggerVibration(context: Context, pattern: String) {
-        val timings = vibrationTimingsFor(pattern) ?: return
+    private fun triggerVibration(context: Context, timings: LongArray?) {
+        if (timings == null) return
         runCatching {
             val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -302,7 +417,35 @@ object ParkingAlarmScheduler {
         }
     }
 
-    private fun playToneSample(alarmTone: String, useAlarmStream: Boolean = false): Boolean {
+    fun stopActiveAudio() {
+        synchronized(audioLock) {
+            activeFadeRunnable?.let { mainHandler.removeCallbacks(it) }
+            activeFadeRunnable = null
+            activeStopRunnable?.let { mainHandler.removeCallbacks(it) }
+            activeStopRunnable = null
+            runCatching { activeMediaPlayer?.stop() }
+            runCatching { activeMediaPlayer?.release() }
+            activeMediaPlayer = null
+            runCatching { activeRingtone?.stop() }
+            activeRingtone = null
+            runCatching { activeToneGenerator?.release() }
+            activeToneGenerator = null
+            val am = activeAudioManager
+            val req = activeAudioFocusRequest
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null && req != null) {
+                runCatching { am.abandonAudioFocusRequest(req) }
+            }
+            activeAudioManager = null
+            activeAudioFocusRequest = null
+        }
+    }
+
+    private fun playToneSample(
+        alarmTone: String,
+        useAlarmStream: Boolean = false,
+        useVoiceCallStream: Boolean = false,
+        effectiveVolume: Float = 0.85f,
+    ): Boolean {
         return runCatching {
             val (toneType, durationMs) = when (alarmTone) {
                 "chime" -> ToneGenerator.TONE_PROP_ACK to 280
@@ -310,20 +453,176 @@ object ParkingAlarmScheduler {
                 "urgent" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 520
                 else -> ToneGenerator.TONE_PROP_BEEP to 300
             }
-            val stream = if (useAlarmStream || alarmTone == "urgent") {
-                AudioManager.STREAM_ALARM
-            } else {
-                AudioManager.STREAM_NOTIFICATION
+            val stream = when {
+                useVoiceCallStream -> AudioManager.STREAM_VOICE_CALL
+                useAlarmStream || alarmTone == "urgent" -> AudioManager.STREAM_ALARM
+                else -> AudioManager.STREAM_NOTIFICATION
             }
-            val volume = if (alarmTone == "urgent") 95 else 85
+            val volume = (effectiveVolume.coerceIn(0.1f, 1.0f) * 100f).toInt().coerceIn(10, 100)
             val tg = ToneGenerator(stream, volume)
+            synchronized(audioLock) {
+                activeToneGenerator = tg
+            }
             tg.startTone(toneType, durationMs)
-            Handler(Looper.getMainLooper()).postDelayed(
-                { runCatching { tg.release() } },
-                (durationMs + 240).toLong(),
-            )
+            val releaseRunnable = Runnable {
+                synchronized(audioLock) {
+                    if (activeToneGenerator === tg) {
+                        activeToneGenerator = null
+                    }
+                }
+                runCatching { tg.release() }
+            }
+            synchronized(audioLock) {
+                activeStopRunnable = releaseRunnable
+            }
+            mainHandler.postDelayed(releaseRunnable, (durationMs + 260).toLong())
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Plays custom URI (system ringtone or local audio file) or default system
+     * ringtone via MediaPlayer with volume control, progressive fade-in ramp,
+     * and AudioFocus management. Gracefully falls back to Ringtone -> ToneGenerator
+     * so an alarm never fails silently.
+     */
+    private fun playAlarmAudio(
+        context: Context,
+        alarmTone: String,
+        alarmToneUri: String?,
+        plan: AlarmFeedbackPlan,
+        isTestPreview: Boolean,
+    ): Boolean {
+        stopActiveAudio()
+        val appCtx = context.applicationContext
+        val targetUri: Uri? = when {
+            !alarmToneUri.isNullOrBlank() -> runCatching { Uri.parse(alarmToneUri) }.getOrNull()
+            isTestPreview && alarmTone == "default" ->
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            else -> null
+        }
+
+        if (targetUri == null) {
+            return playToneSample(
+                alarmTone = alarmTone,
+                useAlarmStream = plan.useAlarmStream,
+                useVoiceCallStream = plan.useVoiceCallUsage,
+                effectiveVolume = plan.effectiveVolume,
+            )
+        }
+
+        val usage = when {
+            plan.useVoiceCallUsage -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+            plan.useAlarmStream -> AudioAttributes.USAGE_ALARM
+            else -> AudioAttributes.USAGE_NOTIFICATION_EVENT
+        }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(usage)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val gainType = if (plan.pauseMusic) {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                } else {
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                }
+                val req = AudioFocusRequest.Builder(gainType)
+                    .setAudioAttributes(attrs)
+                    .build()
+                am.requestAudioFocus(req)
+                synchronized(audioLock) {
+                    activeAudioManager = am
+                    activeAudioFocusRequest = req
+                }
+            }
+        }
+
+        val maxPlayMs = if (isTestPreview) 5_000L else 7_500L
+        val targetVol = plan.effectiveVolume.coerceIn(0.1f, 1.0f)
+        val fadeSec = if (isTestPreview) minOf(plan.clampedFadeInSeconds, 4) else plan.clampedFadeInSeconds
+        val fadeMs = fadeSec * 1_000L
+
+        val mediaStarted = runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(appCtx, targetUri)
+                isLooping = !isTestPreview
+                prepare()
+            }
+            val startVol = if (fadeMs > 0L) minOf(targetVol, 0.08f) else targetVol
+            mp.setVolume(startVol, startVol)
+            mp.setOnCompletionListener {
+                stopActiveAudio()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stopActiveAudio()
+                true
+            }
+            mp.start()
+            synchronized(audioLock) {
+                activeMediaPlayer = mp
+            }
+            if (fadeMs > 0L) {
+                val startedAt = System.currentTimeMillis()
+                val stepMs = 200L
+                val fadeRunnable = object : Runnable {
+                    override fun run() {
+                        val currentPlayer = synchronized(audioLock) { activeMediaPlayer }
+                        if (currentPlayer !== mp) return
+                        val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                        val progress = (elapsed.toFloat() / fadeMs.toFloat()).coerceIn(0f, 1f)
+                        val vol = startVol + (targetVol - startVol) * progress
+                        runCatching { mp.setVolume(vol, vol) }
+                        if (progress < 1f) {
+                            mainHandler.postDelayed(this, stepMs)
+                        }
+                    }
+                }
+                synchronized(audioLock) {
+                    activeFadeRunnable = fadeRunnable
+                }
+                mainHandler.postDelayed(fadeRunnable, stepMs)
+            }
+            val stopRunnable = Runnable { stopActiveAudio() }
+            synchronized(audioLock) {
+                activeStopRunnable = stopRunnable
+            }
+            mainHandler.postDelayed(stopRunnable, maxPlayMs)
+            true
+        }.getOrDefault(false)
+
+        if (mediaStarted) return true
+
+        val ringtoneStarted = runCatching {
+            val ringtone = RingtoneManager.getRingtone(appCtx, targetUri) ?: return@runCatching false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.audioAttributes = attrs
+                ringtone.volume = targetVol
+            }
+            ringtone.play()
+            synchronized(audioLock) {
+                activeRingtone = ringtone
+            }
+            val stopRunnable = Runnable { stopActiveAudio() }
+            synchronized(audioLock) {
+                activeStopRunnable = stopRunnable
+            }
+            mainHandler.postDelayed(stopRunnable, maxPlayMs)
+            true
+        }.getOrDefault(false)
+
+        if (ringtoneStarted) return true
+
+        return playToneSample(
+            alarmTone = alarmTone,
+            useAlarmStream = plan.useAlarmStream,
+            useVoiceCallStream = plan.useVoiceCallUsage,
+            effectiveVolume = targetVol,
+        )
     }
 
     private fun speakAnnouncement(
@@ -331,6 +630,7 @@ object ParkingAlarmScheduler {
         text: String,
         localeTag: String,
         speechRate: Float = 1.0f,
+        voiceName: String? = null,
         audioDucking: Boolean = true,
         audioChannel: String = "navigation",
         onComplete: (() -> Unit)? = null,
@@ -351,22 +651,24 @@ object ParkingAlarmScheduler {
             .setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
-        var focusReq: android.media.AudioFocusRequest? = null
+        var focusReq: AudioFocusRequest? = null
         if (audioDucking && am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                focusReq = android.media.AudioFocusRequest.Builder(
+                val built = AudioFocusRequest.Builder(
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
                 )
                     .setAudioAttributes(attrs)
                     .build()
-                am.requestAudioFocus(focusReq!!)
+                focusReq = built
+                am.requestAudioFocus(built)
             }
         }
         var ttsRef: TextToSpeech? = null
         val utteranceId = "baquia_parking_tts_${System.currentTimeMillis()}"
         fun cleanup() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null && am != null) {
-                runCatching { am.abandonAudioFocusRequest(focusReq!!) }
+            val req = focusReq
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null && am != null) {
+                runCatching { am.abandonAudioFocusRequest(req) }
             }
             runCatching { ttsRef?.shutdown() }
             onComplete?.invoke()
@@ -385,6 +687,14 @@ object ParkingAlarmScheduler {
                 val res = engine.setLanguage(locale)
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     engine.setLanguage(Locale.getDefault())
+                }
+                if (!voiceName.isNullOrBlank()) {
+                    val matchedVoice = runCatching {
+                        engine.voices?.firstOrNull { it.name == voiceName }
+                    }.getOrNull()
+                    if (matchedVoice != null) {
+                        engine.voice = matchedVoice
+                    }
                 }
                 engine.setAudioAttributes(attrs)
                 engine.setSpeechRate(speechRate.coerceIn(0.75f, 1.4f))
@@ -420,12 +730,23 @@ object ParkingAlarmScheduler {
             .putBoolean(KEY_SOUND, payload.soundEnabled)
             .putBoolean(KEY_HAPTIC, payload.hapticEnabled)
             .putString(KEY_ALARM_TONE, payload.alarmTone)
+            .putString(KEY_ALARM_TONE_URI, payload.alarmToneUri ?: "")
+            .putFloat(KEY_ALARM_VOLUME, payload.alarmVolume.coerceIn(0.1f, 1.0f))
+            .putInt(KEY_FADE_IN_SECONDS, payload.fadeInSeconds.coerceIn(0, 60))
             .putString(KEY_VIB_PATTERN, payload.vibrationPattern)
             .putBoolean(KEY_VIB_ONLY, payload.vibrationOnly)
+            .putBoolean(KEY_PAUSE_MUSIC, payload.pauseMusicOnAlarm)
+            .putString(KEY_DURING_CALL, payload.duringCallBehavior)
+            .putInt(KEY_SNOOZE_MINUTES, payload.snoozeMinutes.coerceIn(5, 30))
+            .putString(KEY_SNOOZE_LABEL, payload.snoozeActionLabel)
+            .putBoolean(KEY_NIGHT_QUIET_ENABLED, payload.nightQuietModeEnabled)
+            .putInt(KEY_NIGHT_QUIET_START, payload.nightQuietStartHour.coerceIn(0, 23))
+            .putInt(KEY_NIGHT_QUIET_END, payload.nightQuietEndHour.coerceIn(0, 23))
             .putBoolean(KEY_TTS_ENABLED, payload.ttsEnabled)
             .putString(KEY_TTS_TEXT, payload.ttsText)
             .putString(KEY_TTS_LOCALE, payload.ttsLocale)
             .putFloat(KEY_TTS_SPEECH_RATE, payload.ttsSpeechRate.coerceIn(0.75f, 1.4f))
+            .putString(KEY_TTS_VOICE_NAME, payload.ttsVoiceName ?: "")
             .putBoolean(KEY_TTS_AUDIO_DUCKING, payload.ttsAudioDucking)
             .putString(KEY_TTS_AUDIO_CHANNEL, payload.ttsAudioChannel)
             .putString(KEY_MARK_LEFT_LABEL, payload.markLeftLabel)
@@ -478,6 +799,21 @@ object ParkingAlarmScheduler {
         )
     }
 
+    fun snoozeAlarm(context: Context, snoozeMinutes: Int) {
+        stopActiveAudio()
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_ALARM)
+        val payload = loadSavedPayload(context) ?: return
+        val clampedMins = snoozeMinutes.coerceIn(5, 30)
+        val nextTriggerAtMs = System.currentTimeMillis() + clampedMins * 60_000L
+        scheduleAlarm(
+            context,
+            payload.copy(
+                triggerAtMs = nextTriggerAtMs,
+                snoozeMinutes = clampedMins,
+            ),
+        )
+    }
+
     @SuppressLint("MissingPermission")
     fun triggerTestAlarm(
         context: Context,
@@ -486,16 +822,23 @@ object ParkingAlarmScheduler {
         soundEnabled: Boolean,
         hapticEnabled: Boolean,
         alarmTone: String,
+        alarmToneUri: String? = null,
+        alarmVolume: Float = 0.85f,
+        fadeInSeconds: Int = 0,
         vibrationPattern: String,
         vibrationOnly: Boolean,
+        pauseMusicOnAlarm: Boolean = true,
+        duringCallBehavior: String = "vibrateOnly",
         ttsEnabled: Boolean,
         ttsText: String,
         ttsLocale: String,
         ttsSpeechRate: Float = 1.0f,
+        ttsVoiceName: String? = null,
         ttsAudioDucking: Boolean = true,
         ttsAudioChannel: String = "navigation",
     ): Boolean {
         ensureNotificationChannels(context)
+        val inCall = isPhoneCallActive(context)
         val initialPlan = resolveAlarmFeedbackPlan(
             soundEnabled = soundEnabled,
             hapticEnabled = hapticEnabled,
@@ -508,16 +851,26 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = ttsAudioDucking,
             ttsAudioChannel = ttsAudioChannel,
             customTonePlayed = false,
+            alarmToneUri = alarmToneUri,
+            alarmVolume = alarmVolume,
+            fadeInSeconds = fadeInSeconds,
+            pauseMusicOnAlarm = pauseMusicOnAlarm,
+            duringCallBehavior = duringCallBehavior,
+            inPhoneCall = inCall,
+            nightQuietActive = false,
         )
 
         if (initialPlan.effectiveVibration) {
-            triggerVibration(context, vibrationPattern)
+            triggerVibration(context, initialPlan.vibrationTimings)
         }
         var customTonePlayed = false
         if (initialPlan.effectiveSound) {
-            customTonePlayed = playToneSample(
+            customTonePlayed = playAlarmAudio(
+                context = context,
                 alarmTone = alarmTone,
-                useAlarmStream = initialPlan.useAlarmStream,
+                alarmToneUri = alarmToneUri,
+                plan = initialPlan,
+                isTestPreview = true,
             )
         }
         if (initialPlan.shouldSpeakTts) {
@@ -526,6 +879,7 @@ object ParkingAlarmScheduler {
                 text = ttsText,
                 localeTag = ttsLocale,
                 speechRate = initialPlan.clampedSpeechRate,
+                voiceName = ttsVoiceName,
                 audioDucking = initialPlan.audioDucking,
                 audioChannel = initialPlan.audioChannel,
             )
@@ -543,11 +897,24 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = ttsAudioDucking,
             ttsAudioChannel = ttsAudioChannel,
             customTonePlayed = customTonePlayed,
+            alarmToneUri = alarmToneUri,
+            alarmVolume = alarmVolume,
+            fadeInSeconds = fadeInSeconds,
+            pauseMusicOnAlarm = pauseMusicOnAlarm,
+            duringCallBehavior = duringCallBehavior,
+            inPhoneCall = inCall,
+            nightQuietActive = false,
         )
 
         if (hasNotificationPermission(context)) {
             val openAppPi = buildOpenAppPendingIntent(context)
-            val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
+            // When test preview audio already played (including default tone), avoid duplicate channel ringtone.
+            val channelId = if (customTonePlayed) {
+                selectAlertChannelId(sound = false, haptic = finalPlan.effectiveVibration)
+            } else {
+                finalPlan.notificationChannelId
+            }
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -563,6 +930,7 @@ object ParkingAlarmScheduler {
     }
 
     fun cancelAlarm(context: Context, markDismissedSessionId: String? = null) {
+        stopActiveAudio()
         cancelAlarmManagerOnly(context)
         val nm = NotificationManagerCompat.from(context)
         nm.cancel(NOTIFICATION_ID_ALARM)
@@ -595,6 +963,7 @@ object ParkingAlarmScheduler {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_ACTIVE, false)) return null
         val sessionId = prefs.getString(KEY_SESSION_ID, null) ?: return null
+        val savedSnooze = prefs.getInt(KEY_SNOOZE_MINUTES, 10).coerceIn(5, 30)
         return AlarmPayload(
             sessionId = sessionId,
             triggerAtMs = prefs.getLong(KEY_TRIGGER_AT_MS, 0L),
@@ -605,12 +974,24 @@ object ParkingAlarmScheduler {
             soundEnabled = prefs.getBoolean(KEY_SOUND, true),
             hapticEnabled = prefs.getBoolean(KEY_HAPTIC, true),
             alarmTone = prefs.getString(KEY_ALARM_TONE, "default") ?: "default",
+            alarmToneUri = prefs.getString(KEY_ALARM_TONE_URI, "")?.trim()?.takeIf { it.isNotEmpty() },
+            alarmVolume = prefs.getFloat(KEY_ALARM_VOLUME, 0.85f).coerceIn(0.1f, 1.0f),
+            fadeInSeconds = prefs.getInt(KEY_FADE_IN_SECONDS, 5).coerceIn(0, 60),
             vibrationPattern = prefs.getString(KEY_VIB_PATTERN, "rapidPulses") ?: "rapidPulses",
             vibrationOnly = prefs.getBoolean(KEY_VIB_ONLY, false),
+            pauseMusicOnAlarm = prefs.getBoolean(KEY_PAUSE_MUSIC, true),
+            duringCallBehavior = prefs.getString(KEY_DURING_CALL, "vibrateOnly") ?: "vibrateOnly",
+            snoozeMinutes = savedSnooze,
+            snoozeActionLabel = prefs.getString(KEY_SNOOZE_LABEL, "Posponer $savedSnooze min")
+                ?: "Posponer $savedSnooze min",
+            nightQuietModeEnabled = prefs.getBoolean(KEY_NIGHT_QUIET_ENABLED, false),
+            nightQuietStartHour = prefs.getInt(KEY_NIGHT_QUIET_START, 23).coerceIn(0, 23),
+            nightQuietEndHour = prefs.getInt(KEY_NIGHT_QUIET_END, 7).coerceIn(0, 23),
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, false),
             ttsText = prefs.getString(KEY_TTS_TEXT, "") ?: "",
             ttsLocale = prefs.getString(KEY_TTS_LOCALE, "es-AR") ?: "es-AR",
             ttsSpeechRate = prefs.getFloat(KEY_TTS_SPEECH_RATE, 1.0f),
+            ttsVoiceName = prefs.getString(KEY_TTS_VOICE_NAME, "")?.trim()?.takeIf { it.isNotEmpty() },
             ttsAudioDucking = prefs.getBoolean(KEY_TTS_AUDIO_DUCKING, true),
             ttsAudioChannel = prefs.getString(KEY_TTS_AUDIO_CHANNEL, "navigation") ?: "navigation",
             markLeftLabel = prefs.getString(KEY_MARK_LEFT_LABEL, "Ya salí") ?: "Ya salí",
@@ -645,6 +1026,11 @@ object ParkingAlarmScheduler {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_FIRED, true).apply()
 
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val nightQuietActive = payload.nightQuietModeEnabled &&
+            isHourInQuietWindow(currentHour, payload.nightQuietStartHour, payload.nightQuietEndHour)
+        val inCall = isPhoneCallActive(context)
+
         val speech = payload.ttsText.ifBlank { "${payload.title}. ${payload.body}" }
         val initialPlan = resolveAlarmFeedbackPlan(
             soundEnabled = payload.soundEnabled,
@@ -658,16 +1044,26 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = payload.ttsAudioDucking,
             ttsAudioChannel = payload.ttsAudioChannel,
             customTonePlayed = false,
+            alarmToneUri = payload.alarmToneUri,
+            alarmVolume = payload.alarmVolume,
+            fadeInSeconds = payload.fadeInSeconds,
+            pauseMusicOnAlarm = payload.pauseMusicOnAlarm,
+            duringCallBehavior = payload.duringCallBehavior,
+            inPhoneCall = inCall,
+            nightQuietActive = nightQuietActive,
         )
 
         if (initialPlan.effectiveVibration) {
-            triggerVibration(context, payload.vibrationPattern)
+            triggerVibration(context, initialPlan.vibrationTimings)
         }
         var customTonePlayed = false
         if (initialPlan.shouldPlayCustomTone) {
-            customTonePlayed = playToneSample(
+            customTonePlayed = playAlarmAudio(
+                context = context,
                 alarmTone = payload.alarmTone,
-                useAlarmStream = initialPlan.useAlarmStream,
+                alarmToneUri = payload.alarmToneUri,
+                plan = initialPlan,
+                isTestPreview = false,
             )
         }
 
@@ -683,10 +1079,18 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = payload.ttsAudioDucking,
             ttsAudioChannel = payload.ttsAudioChannel,
             customTonePlayed = customTonePlayed,
+            alarmToneUri = payload.alarmToneUri,
+            alarmVolume = payload.alarmVolume,
+            fadeInSeconds = payload.fadeInSeconds,
+            pauseMusicOnAlarm = payload.pauseMusicOnAlarm,
+            duringCallBehavior = payload.duringCallBehavior,
+            inPhoneCall = inCall,
+            nightQuietActive = nightQuietActive,
         )
 
         if (hasNotificationPermission(context)) {
             val openAppPi = buildOpenAppPendingIntent(context)
+            val snoozePi = buildSnoozePendingIntent(context, payload.snoozeMinutes)
             val markLeftPi = buildMarkLeftPendingIntent(context, payload.sessionId)
 
             val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
@@ -699,6 +1103,7 @@ object ParkingAlarmScheduler {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(openAppPi)
+                .addAction(0, payload.snoozeActionLabel, snoozePi)
                 .addAction(0, payload.markLeftLabel, markLeftPi)
 
             if (payload.isMetered) {
@@ -726,12 +1131,14 @@ object ParkingAlarmScheduler {
                 text = speech,
                 localeTag = payload.ttsLocale,
                 speechRate = finalPlan.clampedSpeechRate,
+                voiceName = payload.ttsVoiceName,
                 audioDucking = finalPlan.audioDucking,
                 audioChannel = finalPlan.audioChannel,
                 onComplete = onFeedbackFinished,
             )
         } else if (customTonePlayed) {
-            Handler(Looper.getMainLooper()).postDelayed({ onFeedbackFinished?.invoke() }, 900L)
+            val delayMs = if (finalPlan.useMediaPlayer) 6_000L else 900L
+            mainHandler.postDelayed({ onFeedbackFinished?.invoke() }, delayMs)
         } else {
             onFeedbackFinished?.invoke()
         }
@@ -787,6 +1194,19 @@ object ParkingAlarmScheduler {
         return PendingIntent.getBroadcast(
             context,
             REQ_CODE_MARK_LEFT,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildSnoozePendingIntent(context: Context, snoozeMinutes: Int): PendingIntent {
+        val intent = Intent(context, ParkingAlarmReceiver::class.java).apply {
+            action = ACTION_SNOOZE
+            putExtra(KEY_SNOOZE_MINUTES, snoozeMinutes.coerceIn(5, 30))
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQ_CODE_SNOOZE,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

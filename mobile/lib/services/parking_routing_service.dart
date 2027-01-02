@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import '../data/preferences_repository.dart';
 import '../domain/models/parking_models.dart';
 
 enum ParkingRouteMode {
@@ -421,7 +422,18 @@ class ParkingRoutingService {
   }
 }
 
-String formatRouteDistance(double meters) {
+String formatRouteDistance(
+  double meters, {
+  UnitSystem unitSystem = UnitSystem.metric,
+}) {
+  if (unitSystem == UnitSystem.imperial) {
+    final miles = meters / 1609.344;
+    if (miles < 0.1) {
+      final feet = meters * 3.28084;
+      return '${math.max(30, (feet / 10).round() * 10)} ft';
+    }
+    return '${miles.toStringAsFixed(1)} mi';
+  }
   if (meters < 1000) {
     return '${math.max(10, (meters / 10).round() * 10)} m';
   }

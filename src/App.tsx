@@ -318,30 +318,84 @@ function fmtRadiusShort(meters: number): string {
     : `${meters} m`;
 }
 
+function isHourInQuietWindow(hour: number, startHour: number, endHour: number): boolean {
+  const h = Math.max(0, Math.min(23, Math.floor(hour)));
+  const s = Math.max(0, Math.min(23, Math.floor(startHour)));
+  const e = Math.max(0, Math.min(23, Math.floor(endHour)));
+  if (s === e) return false;
+  return s < e ? h >= s && h < e : h >= s || h < e;
+}
+
+let activeWebAlarmAudio: HTMLAudioElement | null = null;
+let activeWebAlarmFadeTimer: number | null = null;
+let activeWebAlarmStopTimer: number | null = null;
+
+function stopActiveWebAlarmAudio(): void {
+  if (activeWebAlarmFadeTimer !== null) {
+    window.clearInterval(activeWebAlarmFadeTimer);
+    activeWebAlarmFadeTimer = null;
+  }
+  if (activeWebAlarmStopTimer !== null) {
+    window.clearTimeout(activeWebAlarmStopTimer);
+    activeWebAlarmStopTimer = null;
+  }
+  if (activeWebAlarmAudio) {
+    try {
+      activeWebAlarmAudio.pause();
+      activeWebAlarmAudio.currentTime = 0;
+    } catch {
+      // ignore pause errors
+    }
+    activeWebAlarmAudio = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function playReminderFeedback(opts: {
   soundEnabled: boolean;
   hapticEnabled: boolean;
   alarmTone?: AlarmTone;
+  customAudioUrl?: string | null;
+  alarmVolume?: number;
+  fadeInSeconds?: number;
   vibrationPattern?: VibrationPattern;
   vibrationOnly?: boolean;
+  nightQuietActive?: boolean;
   ttsEnabled?: boolean;
   ttsText?: string;
   ttsSpeechRate?: number;
   ttsVoiceName?: string;
   lang?: AppLang;
+  isPreview?: boolean;
+  onPlaybackEnded?: () => void;
 }): void {
   const {
     soundEnabled,
     hapticEnabled,
     alarmTone = 'default',
+    customAudioUrl = null,
+    alarmVolume = 0.85,
+    fadeInSeconds = 5,
     vibrationPattern = 'rapidPulses',
     vibrationOnly = false,
+    nightQuietActive = false,
     ttsEnabled = false,
     ttsText,
     ttsSpeechRate = 1.0,
     ttsVoiceName,
     lang = 'es',
+    isPreview = false,
+    onPlaybackEnded,
   } = opts;
+
+  const audioBlocked = vibrationOnly || nightQuietActive;
+  const targetVol = Math.max(0.1, Math.min(1.0, alarmVolume));
 
   if (
     hapticEnabled &&
@@ -353,16 +407,61 @@ function playReminderFeedback(opts: {
       const pattern =
         vibrationPattern === 'gentle'
           ? [120, 90, 120]
-          : vibrationPattern === 'intense'
-            ? [320, 110, 320, 110, 420]
-            : [140, 70, 140, 70, 180];
+          : vibrationPattern === 'continuous'
+            ? [1200, 180, 1200]
+            : vibrationPattern === 'intense'
+              ? [320, 110, 320, 110, 420]
+              : [140, 70, 140, 70, 180];
       navigator.vibrate(pattern);
     } catch {
       // ignore unsupported vibration
     }
   }
 
-  if (!vibrationOnly && soundEnabled && typeof window !== 'undefined') {
+  let customStarted = false;
+  if (!audioBlocked && soundEnabled && customAudioUrl && typeof window !== 'undefined') {
+    try {
+      stopActiveWebAlarmAudio();
+      const audio = new Audio(customAudioUrl);
+      const effectiveFadeSec = isPreview ? Math.min(fadeInSeconds, 4) : fadeInSeconds;
+      const startVol = effectiveFadeSec > 0 ? Math.min(targetVol, 0.08) : targetVol;
+      audio.volume = startVol;
+      activeWebAlarmAudio = audio;
+      const finish = () => {
+        if (activeWebAlarmAudio === audio) {
+          stopActiveWebAlarmAudio();
+        }
+        onPlaybackEnded?.();
+      };
+      audio.onended = finish;
+      audio.onerror = finish;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          finish();
+        });
+      }
+      if (effectiveFadeSec > 0) {
+        const startedAt = Date.now();
+        const fadeMs = effectiveFadeSec * 1000;
+        activeWebAlarmFadeTimer = window.setInterval(() => {
+          if (activeWebAlarmAudio !== audio) return;
+          const progress = Math.min(1, Math.max(0, (Date.now() - startedAt) / fadeMs));
+          audio.volume = Math.min(1, startVol + (targetVol - startVol) * progress);
+          if (progress >= 1 && activeWebAlarmFadeTimer !== null) {
+            window.clearInterval(activeWebAlarmFadeTimer);
+            activeWebAlarmFadeTimer = null;
+          }
+        }, 150);
+      }
+      activeWebAlarmStopTimer = window.setTimeout(finish, isPreview ? 5000 : 12000);
+      customStarted = true;
+    } catch {
+      customStarted = false;
+    }
+  }
+
+  if (!audioBlocked && soundEnabled && !customStarted && typeof window !== 'undefined') {
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -372,33 +471,35 @@ function playReminderFeedback(opts: {
         const now = ctx.currentTime;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        let dur = 0.32;
+        let dur = 0.36;
         if (alarmTone === 'chime') {
           osc.type = 'sine';
           osc.frequency.setValueAtTime(523.25, now);
           osc.frequency.setValueAtTime(659.25, now + 0.14);
           osc.frequency.setValueAtTime(783.99, now + 0.28);
-          dur = 0.48;
+          dur = 0.52;
         } else if (alarmTone === 'bell') {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(880, now);
           osc.frequency.setValueAtTime(1174.66, now + 0.14);
-          dur = 0.42;
+          dur = 0.46;
         } else if (alarmTone === 'urgent') {
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(987.77, now);
           osc.frequency.setValueAtTime(1318.51, now + 0.11);
           osc.frequency.setValueAtTime(987.77, now + 0.22);
           osc.frequency.setValueAtTime(1318.51, now + 0.33);
-          dur = 0.48;
+          dur = 0.54;
         } else {
           osc.type = 'sine';
           osc.frequency.setValueAtTime(784, now);
           osc.frequency.setValueAtTime(1046, now + 0.12);
-          dur = 0.32;
+          dur = 0.36;
         }
+        const peakGain = Math.max(0.02, (alarmTone === 'urgent' ? 0.22 : 0.16) * targetVol);
+        const attack = fadeInSeconds > 0 ? Math.min(dur * 0.55, 0.22) : 0.02;
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(alarmTone === 'urgent' ? 0.18 : 0.14, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(peakGain, now + attack);
         gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -406,7 +507,8 @@ function playReminderFeedback(opts: {
         osc.stop(now + dur + 0.02);
         window.setTimeout(() => {
           ctx.close().catch(() => {});
-        }, 700);
+          onPlaybackEnded?.();
+        }, 720);
       }
     } catch {
       // ignore autoplay restriction
@@ -414,7 +516,7 @@ function playReminderFeedback(opts: {
   }
 
   if (
-    !vibrationOnly &&
+    !audioBlocked &&
     ttsEnabled &&
     ttsText &&
     typeof window !== 'undefined' &&
@@ -425,6 +527,7 @@ function playReminderFeedback(opts: {
       const utter = new SpeechSynthesisUtterance(ttsText);
       utter.lang = tr(lang, { es: 'es-AR', en: 'en-US', pt: 'pt-BR' });
       utter.rate = Math.max(0.75, Math.min(1.4, ttsSpeechRate));
+      utter.volume = targetVol;
       if (ttsVoiceName) {
         const match = window.speechSynthesis
           .getVoices?.()
@@ -503,70 +606,86 @@ export function App() {
   }, []);
 
   const buildSettingsFromPrefs = useCallback(
-    (prefs: StoredPreferences): ParkingSettingsState => ({
-      themeMode:
-        prefs.themeMode ??
-        (typeof prefs.darkMode === 'boolean' ? (prefs.darkMode ? 'dark' : 'light') : 'system'),
-      amoledBlack: prefs.amoledBlack ?? false,
-      language: prefs.language ?? 'system',
-      keepScreenOnMode: prefs.keepScreenOnMode ?? 'never',
-      autoDimSeconds: prefs.autoDimSeconds ?? 0,
-      preferredNavApp: prefs.preferredNavApp ?? 'ask',
-      ttsSpeechRate: prefs.ttsSpeechRate ?? 1.0,
-      ttsVoiceName: prefs.ttsVoiceName,
-      ttsAudioDucking: prefs.ttsAudioDucking ?? true,
-      ttsAudioChannel: prefs.ttsAudioChannel ?? 'navigation',
-      wifiOnlyHeavyDownloads: prefs.wifiOnlyHeavyDownloads ?? false,
-      cacheMaxMb: prefs.cacheMaxMb ?? 150,
-      nearbyEnabled: prefs.nearbyEnabled ?? false,
-      nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? 500,
-      nearbyAnchor: prefs.nearbyAnchor ?? 'auto',
-      visibleLayerChips: prefs.visibleLayerChips ?? [...ALL_LAYER_CHIP_KEYS],
-      layerChipOrder: prefs.layerChipOrder ?? [...ALL_LAYER_CHIP_KEYS],
-      uiScale: prefs.uiScale ?? 'normal',
-      highContrast: prefs.highContrast ?? false,
-      colorblindFriendly: prefs.colorblindFriendly ?? false,
-      highlightSelectedElement: prefs.highlightSelectedElement ?? true,
-      reducedMotion: prefs.reducedMotion ?? false,
-      hapticAlerts: prefs.hapticAlerts ?? true,
-      soundAlerts: prefs.soundAlerts ?? true,
-      alertProfile: prefs.alertProfile ?? 'medium',
-      alertProfiles: resolveAlertProfiles(prefs.alertProfiles),
-      alarmTone: prefs.alarmTone ?? 'default',
-      vibrationPattern: prefs.vibrationPattern ?? 'rapidPulses',
-      vibrationOnly: prefs.vibrationOnly ?? false,
-      ttsAlerts: prefs.ttsAlerts ?? false,
-      confirmFinishSession: prefs.confirmFinishSession ?? true,
-      stayHours: prefs.stayHours ?? 3,
-      remEnabled: prefs.remEnabled ?? true,
-      remLeadMin: prefs.remLeadMin ?? 30,
-      escalatedReminders: prefs.escalatedReminders ?? false,
-      secondaryLeadMin: prefs.secondaryLeadMin ?? 10,
-      nightBeforeAlertEnabled: prefs.nightBeforeAlertEnabled ?? false,
-      nightBeforeAlertHour: prefs.nightBeforeAlertHour ?? 21,
-      btCarDisconnectReminder: prefs.btCarDisconnectReminder ?? false,
-      btCarDeviceName: prefs.btCarDeviceName,
-      promptParkingNotePhoto: prefs.promptParkingNotePhoto ?? false,
-      autoOfferCalendarIcs: prefs.autoOfferCalendarIcs ?? false,
-      vehicleProfile: prefs.vehicleProfile ?? 'car',
-      applyVehicleProfileToMap: prefs.applyVehicleProfileToMap ?? true,
-      preferFreeOverMetered: prefs.preferFreeOverMetered ?? false,
-      avoidNightCrimeZones: prefs.avoidNightCrimeZones ?? false,
-      weatherRainAlertEnabled: prefs.weatherRainAlertEnabled ?? true,
-      weatherRainMinMm: prefs.weatherRainMinMm ?? 3,
-      weatherWindAlertEnabled: prefs.weatherWindAlertEnabled ?? true,
-      weatherWindMinKmh: prefs.weatherWindMinKmh ?? 45,
-      blinkayBudgetAlertEnabled: prefs.blinkayBudgetAlertEnabled ?? false,
-      blinkayMaxBudgetArs: prefs.blinkayMaxBudgetArs ?? 3000,
-      residentMibaEnabled: prefs.residentMibaEnabled ?? false,
-      residentMibaLat: prefs.residentMibaLat,
-      residentMibaLng: prefs.residentMibaLng,
-      residentMibaLabel: prefs.residentMibaLabel,
-      coordinateFormat: prefs.coordinateFormat ?? 'decimal',
-      mapOrientation: prefs.mapOrientation ?? 'northUp',
-      saveSearchHistory: prefs.saveSearchHistory ?? true,
-      offlineMode: prefs.offlineMode ?? false,
-    }),
+    (prefs: StoredPreferences): ParkingSettingsState => {
+      const resolvedProfiles = resolveAlertProfiles(prefs.alertProfiles);
+      const activeProf = prefs.alertProfile ?? 'medium';
+      const activeProfCfg = resolvedProfiles[activeProf];
+      return {
+        themeMode:
+          prefs.themeMode ??
+          (typeof prefs.darkMode === 'boolean' ? (prefs.darkMode ? 'dark' : 'light') : 'system'),
+        amoledBlack: prefs.amoledBlack ?? false,
+        language: prefs.language ?? 'system',
+        unitSystem: prefs.unitSystem ?? 'metric',
+        keepScreenOnMode: prefs.keepScreenOnMode ?? 'never',
+        autoDimSeconds: prefs.autoDimSeconds ?? 0,
+        preferredNavApp: prefs.preferredNavApp ?? 'ask',
+        ttsSpeechRate: prefs.ttsSpeechRate ?? 1.0,
+        ttsVoiceName: prefs.ttsVoiceName,
+        ttsAudioDucking: prefs.ttsAudioDucking ?? true,
+        ttsAudioChannel: prefs.ttsAudioChannel ?? 'navigation',
+        wifiOnlyHeavyDownloads: prefs.wifiOnlyHeavyDownloads ?? false,
+        cacheMaxMb: prefs.cacheMaxMb ?? 150,
+        nearbyEnabled: prefs.nearbyEnabled ?? false,
+        nearbyRadiusMeters: prefs.nearbyRadiusMeters ?? 500,
+        nearbyAnchor: prefs.nearbyAnchor ?? 'auto',
+        visibleLayerChips: prefs.visibleLayerChips ?? [...ALL_LAYER_CHIP_KEYS],
+        layerChipOrder: prefs.layerChipOrder ?? [...ALL_LAYER_CHIP_KEYS],
+        uiScale: prefs.uiScale ?? 'normal',
+        highContrast: prefs.highContrast ?? false,
+        colorblindFriendly: prefs.colorblindFriendly ?? false,
+        highlightSelectedElement: prefs.highlightSelectedElement ?? true,
+        reducedMotion: prefs.reducedMotion ?? false,
+        hapticAlerts: prefs.hapticAlerts ?? activeProfCfg.hapticAlerts,
+        soundAlerts: prefs.soundAlerts ?? activeProfCfg.soundAlerts,
+        alertProfile: activeProf,
+        alertProfiles: resolvedProfiles,
+        alarmTone: prefs.alarmTone ?? activeProfCfg.alarmTone,
+        alarmToneUri: prefs.alarmToneUri,
+        alarmToneLabel: prefs.alarmToneLabel,
+        alarmVolume: prefs.alarmVolume ?? activeProfCfg.alarmVolume,
+        fadeInSeconds: prefs.fadeInSeconds ?? activeProfCfg.fadeInSeconds,
+        vibrationPattern: prefs.vibrationPattern ?? activeProfCfg.vibrationPattern,
+        vibrationOnly: prefs.vibrationOnly ?? activeProfCfg.vibrationOnly,
+        pauseMusicOnAlarm: prefs.pauseMusicOnAlarm ?? true,
+        duringCallBehavior: prefs.duringCallBehavior ?? 'vibrateOnly',
+        snoozeMinutes: prefs.snoozeMinutes ?? 10,
+        nightQuietModeEnabled: prefs.nightQuietModeEnabled ?? false,
+        nightQuietStartHour: prefs.nightQuietStartHour ?? 23,
+        nightQuietEndHour: prefs.nightQuietEndHour ?? 7,
+        ttsAlerts: prefs.ttsAlerts ?? activeProfCfg.ttsAlerts,
+        confirmFinishSession: prefs.confirmFinishSession ?? true,
+        stayHours: prefs.stayHours ?? 3,
+        remEnabled: prefs.remEnabled ?? true,
+        remLeadMin: prefs.remLeadMin ?? 30,
+        escalatedReminders: prefs.escalatedReminders ?? false,
+        secondaryLeadMin: prefs.secondaryLeadMin ?? 10,
+        nightBeforeAlertEnabled: prefs.nightBeforeAlertEnabled ?? false,
+        nightBeforeAlertHour: prefs.nightBeforeAlertHour ?? 21,
+        btCarDisconnectReminder: prefs.btCarDisconnectReminder ?? false,
+        btCarDeviceName: prefs.btCarDeviceName,
+        promptParkingNotePhoto: prefs.promptParkingNotePhoto ?? false,
+        autoOfferCalendarIcs: prefs.autoOfferCalendarIcs ?? false,
+        vehicleProfile: prefs.vehicleProfile ?? 'car',
+        applyVehicleProfileToMap: prefs.applyVehicleProfileToMap ?? true,
+        preferFreeOverMetered: prefs.preferFreeOverMetered ?? false,
+        avoidNightCrimeZones: prefs.avoidNightCrimeZones ?? false,
+        weatherRainAlertEnabled: prefs.weatherRainAlertEnabled ?? true,
+        weatherRainMinMm: prefs.weatherRainMinMm ?? 3,
+        weatherWindAlertEnabled: prefs.weatherWindAlertEnabled ?? true,
+        weatherWindMinKmh: prefs.weatherWindMinKmh ?? 45,
+        blinkayBudgetAlertEnabled: prefs.blinkayBudgetAlertEnabled ?? false,
+        blinkayMaxBudgetArs: prefs.blinkayMaxBudgetArs ?? 3000,
+        residentMibaEnabled: prefs.residentMibaEnabled ?? false,
+        residentMibaLat: prefs.residentMibaLat,
+        residentMibaLng: prefs.residentMibaLng,
+        residentMibaLabel: prefs.residentMibaLabel,
+        coordinateFormat: prefs.coordinateFormat ?? 'decimal',
+        mapOrientation: prefs.mapOrientation ?? 'northUp',
+        saveSearchHistory: prefs.saveSearchHistory ?? true,
+        offlineMode: prefs.offlineMode ?? false,
+      };
+    },
     [],
   );
 
@@ -576,6 +695,18 @@ export function App() {
   );
   const appSettingsRef = useRef(appSettings);
   appSettingsRef.current = appSettings;
+  const customAudioUrlRef = useRef<string | null>(null);
+  const [testAudioActive, setTestAudioActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      stopActiveWebAlarmAudio();
+      if (customAudioUrlRef.current) {
+        URL.revokeObjectURL(customAudioUrlRef.current);
+        customAudioUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const darkMode =
     appSettings.themeMode === 'dark' ||
@@ -717,8 +848,18 @@ export function App() {
   );
 
   const updateAppSettings = useCallback(
-    (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => {
-      const { clearResidentMiba, ...rest } = patch;
+    (
+      patch: Partial<ParkingSettingsState> & {
+        clearResidentMiba?: boolean;
+        clearAlarmToneUri?: boolean;
+        clearTtsVoiceName?: boolean;
+      },
+    ) => {
+      const { clearResidentMiba, clearAlarmToneUri, clearTtsVoiceName, ...rest } = patch;
+      if (clearAlarmToneUri && customAudioUrlRef.current) {
+        URL.revokeObjectURL(customAudioUrlRef.current);
+        customAudioUrlRef.current = null;
+      }
       const effectiveApplyProfile =
         rest.applyVehicleProfileToMap ?? appSettingsRef.current.applyVehicleProfileToMap;
       const effectiveProfile = rest.vehicleProfile ?? appSettingsRef.current.vehicleProfile;
@@ -737,6 +878,17 @@ export function App() {
                 residentMibaLabel: undefined,
               }
             : {}),
+          ...(clearAlarmToneUri
+            ? {
+                alarmToneUri: undefined,
+                alarmToneLabel: undefined,
+              }
+            : {}),
+          ...(clearTtsVoiceName
+            ? {
+                ttsVoiceName: undefined,
+              }
+            : {}),
         };
         const darkPatch =
           rest.themeMode === 'dark'
@@ -744,7 +896,12 @@ export function App() {
             : rest.themeMode === 'light'
               ? { darkMode: false }
               : {};
-        savePreferencesPatch({ ...next, ...darkPatch });
+        savePreferencesPatch({
+          ...next,
+          ...darkPatch,
+          ...(clearAlarmToneUri ? { alarmToneUri: '', alarmToneLabel: '' } : {}),
+          ...(clearTtsVoiceName ? { ttsVoiceName: '' } : {}),
+        });
         return next;
       });
     },
@@ -777,6 +934,12 @@ export function App() {
   );
 
   const handleResetDefaults = useCallback(() => {
+    stopActiveWebAlarmAudio();
+    setTestAudioActive(false);
+    if (customAudioUrlRef.current) {
+      URL.revokeObjectURL(customAudioUrlRef.current);
+      customAudioUrlRef.current = null;
+    }
     clearAllPreferences();
     setAppSettings(buildSettingsFromPrefs({}));
   }, [buildSettingsFromPrefs]);
@@ -869,14 +1032,44 @@ export function App() {
     );
   }, [gpsCenter, mapCenter, pushToast, searchAnchor, updateAppSettings]);
 
+  const handlePickWebAudioFile = useCallback(
+    (file: File) => {
+      if (customAudioUrlRef.current) {
+        URL.revokeObjectURL(customAudioUrlRef.current);
+      }
+      const objectUrl = URL.createObjectURL(file);
+      customAudioUrlRef.current = objectUrl;
+      updateAppSettings({
+        alarmToneUri: `web-audio://${file.name}`,
+        alarmToneLabel: file.name,
+      });
+      pushToast(
+        t(langRef.current, 'alarmToneTitle'),
+        t(langRef.current, 'alarmTonePickedToast', { label: file.name }),
+        'ok',
+      );
+    },
+    [pushToast, updateAppSettings],
+  );
+
+  const handleStopTestAlarm = useCallback(() => {
+    stopActiveWebAlarmAudio();
+    setTestAudioActive(false);
+  }, []);
+
   const handleTestAlarm = useCallback(() => {
     const s = appSettingsRef.current;
     const currentLang = langRef.current;
     const speech = t(currentLang, 'testAlarmSpeech', { mins: s.remLeadMin });
+    const willPlaySound = s.soundAlerts && !s.vibrationOnly;
+    setTestAudioActive(willPlaySound);
     playReminderFeedback({
       soundEnabled: s.soundAlerts,
       hapticEnabled: s.hapticAlerts,
       alarmTone: s.alarmTone,
+      customAudioUrl: customAudioUrlRef.current,
+      alarmVolume: s.alarmVolume,
+      fadeInSeconds: s.fadeInSeconds,
       vibrationPattern: s.vibrationPattern,
       vibrationOnly: s.vibrationOnly,
       ttsEnabled: s.ttsAlerts,
@@ -884,6 +1077,8 @@ export function App() {
       ttsSpeechRate: s.ttsSpeechRate,
       ttsVoiceName: s.ttsVoiceName,
       lang: currentLang,
+      isPreview: true,
+      onPlaybackEnded: () => setTestAudioActive(false),
     });
     const profileLabel =
       s.alertProfile === 'soft'
@@ -1433,12 +1628,20 @@ export function App() {
       }
       const body = `${activeSession.street} ${activeSession.altura} (${fmtArtShort(targetEventMs, nowMs)}).`;
       const s = appSettingsRef.current;
+      const nowHour = new Date(nowMs).getHours();
+      const nightQuietActive =
+        s.nightQuietModeEnabled &&
+        isHourInQuietWindow(nowHour, s.nightQuietStartHour, s.nightQuietEndHour);
       playReminderFeedback({
         soundEnabled: s.soundAlerts,
         hapticEnabled: s.hapticAlerts,
         alarmTone: s.alarmTone,
+        customAudioUrl: customAudioUrlRef.current,
+        alarmVolume: s.alarmVolume,
+        fadeInSeconds: s.fadeInSeconds,
         vibrationPattern: s.vibrationPattern,
         vibrationOnly: s.vibrationOnly,
+        nightQuietActive,
         ttsEnabled: s.ttsAlerts,
         ttsText: `${title.replace('🔔 ', '')}. ${activeSession.street} ${activeSession.altura}.`,
         ttsSpeechRate: s.ttsSpeechRate,
@@ -2858,7 +3061,7 @@ export function App() {
                       : t(lang, 'routeToSelectedTitle', { dest: activeRoute.destinationLabel })}
                   </div>
                   <div style={{ fontSize: 12, fontWeight: 700, color: activeRoute.isToParkedCar ? '#ff0080' : 'var(--accent)', marginTop: 1 }}>
-                    {formatRouteDistance(activeRoute.distanceMeters)} · {formatRouteDuration(activeRoute.durationSeconds)}
+                    {formatRouteDistance(activeRoute.distanceMeters, appSettings.unitSystem)} · {formatRouteDuration(activeRoute.durationSeconds)}
                     {activeRoute.isStraightLineFallback && (
                       <span className="badge info" style={{ marginLeft: 6, fontSize: 10 }}>
                         {t(lang, 'routeOfflineStraightLine')}
@@ -5249,11 +5452,17 @@ export function App() {
                       soundEnabled: appSettings.soundAlerts,
                       hapticEnabled: appSettings.hapticAlerts,
                       alarmTone: appSettings.alarmTone,
+                      customAudioUrl: customAudioUrlRef.current,
+                      alarmVolume: appSettings.alarmVolume,
+                      fadeInSeconds: appSettings.fadeInSeconds,
                       vibrationPattern: appSettings.vibrationPattern,
                       vibrationOnly: appSettings.vibrationOnly,
                       ttsEnabled: appSettings.ttsAlerts,
                       ttsText: t(lang, 'testAlarmSpeech', { mins: remLeadMin }),
+                      ttsSpeechRate: appSettings.ttsSpeechRate,
+                      ttsVoiceName: appSettings.ttsVoiceName,
                       lang,
+                      isPreview: true,
                     });
                     pushToast(
                       tr(lang, {
@@ -5642,6 +5851,7 @@ export function App() {
             searchHistoryCount={searchHistory.length}
             cacheSizeLabel={cacheSizeLabel}
             clockSynced={clockStatus.source === 'server' || clockStatus.source === 'gps'}
+            testAudioActive={testAudioActive}
             onChange={updateAppSettings}
             onImportAll={handleImportPreferences}
             onResetDefaults={handleResetDefaults}
@@ -5655,6 +5865,8 @@ export function App() {
               setSettingsOpen(false);
               setQuickGuideOpen(true);
             }}
+            onPickAudioFile={handlePickWebAudioFile}
+            onStopTestAlarm={handleStopTestAlarm}
             onTestAlarm={handleTestAlarm}
             onNotify={pushToast}
             onClose={() => setSettingsOpen(false)}

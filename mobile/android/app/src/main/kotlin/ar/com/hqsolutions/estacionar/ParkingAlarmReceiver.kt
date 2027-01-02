@@ -26,7 +26,7 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
                     }
                 }
                 // Guarantee Android broadcast completion window is never exceeded.
-                mainHandler.postDelayed({ finishOnce() }, 6_500L)
+                mainHandler.postDelayed({ finishOnce() }, 8_500L)
                 ParkingAlarmScheduler.handleAlarmFired(
                     context = context,
                     onFeedbackFinished = { finishOnce() },
@@ -35,6 +35,10 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
             ParkingAlarmScheduler.ACTION_MARK_LEFT -> {
                 val sessionId = intent.getStringExtra("sessionId")
                 ParkingAlarmScheduler.cancelAlarm(context, markDismissedSessionId = sessionId)
+            }
+            ParkingAlarmScheduler.ACTION_SNOOZE -> {
+                val snoozeMin = intent.getIntExtra("snoozeMinutes", 10)
+                ParkingAlarmScheduler.snoozeAlarm(context, snoozeMin)
             }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,

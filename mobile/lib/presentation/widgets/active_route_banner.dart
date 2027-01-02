@@ -17,6 +17,7 @@ class ActiveRouteBanner extends StatelessWidget {
     this.onOpenExternalNav,
     this.loading = false,
     this.preferredNavApp = PreferredNavApp.ask,
+    this.unitSystem = UnitSystem.metric,
     this.lang = AppLang.es,
   });
 
@@ -26,6 +27,7 @@ class ActiveRouteBanner extends StatelessWidget {
   final void Function(String url, String label)? onOpenExternalNav;
   final bool loading;
   final PreferredNavApp preferredNavApp;
+  final UnitSystem unitSystem;
   final AppLang lang;
 
   @override
@@ -42,7 +44,8 @@ class ActiveRouteBanner extends StatelessWidget {
     final title = route.isToParkedCar
         ? tr.s('routeToParkedCarTitle')
         : tr.s('routeToSelectedTitle', {'dest': route.destinationLabel});
-    final distText = formatRouteDistance(route.distanceMeters);
+    final distText =
+        formatRouteDistance(route.distanceMeters, unitSystem: unitSystem);
     final durText = formatRouteDuration(route.durationSeconds);
 
     final nav = buildPreferredNavLink(

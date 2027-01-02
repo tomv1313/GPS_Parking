@@ -10,12 +10,15 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.common.api.ResolvableApiException
@@ -47,6 +50,8 @@ class ParkingNativeBridge(
         const val REQ_LOCATION_PERMISSION = 4102
         const val REQ_ENABLE_LOCATION = 4103
         const val REQ_NOTIFICATION_PERMISSION = 4104
+        const val REQ_RINGTONE_PICKER = 4105
+        const val REQ_AUDIO_FILE_PICKER = 4106
         private const val FRESH_FIX_MAX_AGE_MS = 20_000L
         private const val SINGLE_FIX_TIMEOUT_MS = 10_000L
         private const val STREAM_MIN_TIME_MS = 3_000L
@@ -62,6 +67,8 @@ class ParkingNativeBridge(
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingEnableLocationResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingRingtoneResult: MethodChannel.Result? = null
+    private var pendingAudioFileResult: MethodChannel.Result? = null
     private var pendingAuthCode: String? = null
     private var locationEventSink: EventChannel.EventSink? = null
     private var streamListener: LocationListener? = null
@@ -104,6 +111,13 @@ class ParkingNativeBridge(
             "openExactAlarmSettings" -> openExactAlarmSettings(result)
             "scheduleParkingAlarm" -> handleScheduleParkingAlarm(call, result)
             "testParkingAlarm" -> handleTestParkingAlarm(call, result)
+            "stopTestParkingAlarm" -> {
+                ParkingAlarmScheduler.stopActiveAudio()
+                result.success(true)
+            }
+            "pickSystemRingtone" -> handlePickSystemRingtone(call, result)
+            "pickLocalAudioFile" -> handlePickLocalAudioFile(result)
+            "listTtsVoices" -> handleListTtsVoices(result)
             "cancelParkingAlarm" -> {
                 ParkingAlarmScheduler.cancelAlarm(activity)
                 result.success(true)
@@ -216,12 +230,23 @@ class ParkingNativeBridge(
         val blinkayAddress = (args["blinkayAddress"] as? String).orEmpty()
         val showOngoing = args["showOngoing"] as? Boolean ?: true
         val alarmTone = (args["alarmTone"] as? String).orEmpty().ifBlank { "default" }
+        val alarmToneUri = (args["alarmToneUri"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val alarmVolume = ((args["alarmVolume"] as? Number)?.toFloat() ?: 0.85f).coerceIn(0.1f, 1.0f)
+        val fadeInSeconds = ((args["fadeInSeconds"] as? Number)?.toInt() ?: 5).coerceIn(0, 60)
         val vibrationPattern = (args["vibrationPattern"] as? String).orEmpty().ifBlank { "rapidPulses" }
         val vibrationOnly = args["vibrationOnly"] as? Boolean ?: false
+        val pauseMusicOnAlarm = args["pauseMusicOnAlarm"] as? Boolean ?: true
+        val duringCallBehavior = (args["duringCallBehavior"] as? String).orEmpty().ifBlank { "vibrateOnly" }
+        val snoozeMinutes = ((args["snoozeMinutes"] as? Number)?.toInt() ?: 10).coerceIn(5, 30)
+        val snoozeActionLabel = (args["snoozeActionLabel"] as? String).orEmpty().ifBlank { "Posponer $snoozeMinutes min" }
+        val nightQuietModeEnabled = args["nightQuietModeEnabled"] as? Boolean ?: false
+        val nightQuietStartHour = ((args["nightQuietStartHour"] as? Number)?.toInt() ?: 23).coerceIn(0, 23)
+        val nightQuietEndHour = ((args["nightQuietEndHour"] as? Number)?.toInt() ?: 7).coerceIn(0, 23)
         val ttsEnabled = args["ttsEnabled"] as? Boolean ?: false
         val ttsText = (args["ttsText"] as? String).orEmpty()
         val ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" }
         val ttsSpeechRate = (args["ttsSpeechRate"] as? Number)?.toFloat() ?: 1.0f
+        val ttsVoiceName = (args["ttsVoiceName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
         val ttsAudioDucking = args["ttsAudioDucking"] as? Boolean ?: true
         val ttsAudioChannel = (args["ttsAudioChannel"] as? String).orEmpty().ifBlank { "navigation" }
         val markLeftLabel = (args["markLeftLabel"] as? String).orEmpty().ifBlank { "Ya salí" }
@@ -243,12 +268,23 @@ class ParkingNativeBridge(
                 blinkayAddress = blinkayAddress,
                 showOngoing = showOngoing,
                 alarmTone = alarmTone,
+                alarmToneUri = alarmToneUri,
+                alarmVolume = alarmVolume,
+                fadeInSeconds = fadeInSeconds,
                 vibrationPattern = vibrationPattern,
                 vibrationOnly = vibrationOnly,
+                pauseMusicOnAlarm = pauseMusicOnAlarm,
+                duringCallBehavior = duringCallBehavior,
+                snoozeMinutes = snoozeMinutes,
+                snoozeActionLabel = snoozeActionLabel,
+                nightQuietModeEnabled = nightQuietModeEnabled,
+                nightQuietStartHour = nightQuietStartHour,
+                nightQuietEndHour = nightQuietEndHour,
                 ttsEnabled = ttsEnabled,
                 ttsText = ttsText,
                 ttsLocale = ttsLocale,
                 ttsSpeechRate = ttsSpeechRate,
+                ttsVoiceName = ttsVoiceName,
                 ttsAudioDucking = ttsAudioDucking,
                 ttsAudioChannel = ttsAudioChannel,
                 markLeftLabel = markLeftLabel,
@@ -274,16 +310,116 @@ class ParkingNativeBridge(
             soundEnabled = args["soundEnabled"] as? Boolean ?: true,
             hapticEnabled = args["hapticEnabled"] as? Boolean ?: true,
             alarmTone = (args["alarmTone"] as? String).orEmpty().ifBlank { "default" },
+            alarmToneUri = (args["alarmToneUri"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            alarmVolume = ((args["alarmVolume"] as? Number)?.toFloat() ?: 0.85f).coerceIn(0.1f, 1.0f),
+            fadeInSeconds = ((args["fadeInSeconds"] as? Number)?.toInt() ?: 0).coerceIn(0, 60),
             vibrationPattern = (args["vibrationPattern"] as? String).orEmpty().ifBlank { "rapidPulses" },
             vibrationOnly = args["vibrationOnly"] as? Boolean ?: false,
+            pauseMusicOnAlarm = args["pauseMusicOnAlarm"] as? Boolean ?: true,
+            duringCallBehavior = (args["duringCallBehavior"] as? String).orEmpty().ifBlank { "vibrateOnly" },
             ttsEnabled = args["ttsEnabled"] as? Boolean ?: false,
             ttsText = (args["ttsText"] as? String).orEmpty(),
             ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" },
             ttsSpeechRate = (args["ttsSpeechRate"] as? Number)?.toFloat() ?: 1.0f,
+            ttsVoiceName = (args["ttsVoiceName"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             ttsAudioDucking = args["ttsAudioDucking"] as? Boolean ?: true,
             ttsAudioChannel = (args["ttsAudioChannel"] as? String).orEmpty().ifBlank { "navigation" },
         )
         result.success(ok)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handlePickSystemRingtone(call: MethodCall, result: MethodChannel.Result) {
+        val currentUriStr = call.argument<String>("currentUri")?.trim()
+        val pickerTitle = call.argument<String>("title")?.trim()?.ifBlank { "Elegir tono de alarma" }
+            ?: "Elegir tono de alarma"
+        pendingRingtoneResult?.success(null)
+        pendingRingtoneResult = result
+        runCatching {
+            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(
+                    RingtoneManager.EXTRA_RINGTONE_TYPE,
+                    RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_NOTIFICATION,
+                )
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, pickerTitle)
+                if (!currentUriStr.isNullOrBlank()) {
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(currentUriStr))
+                }
+            }
+            activity.startActivityForResult(intent, REQ_RINGTONE_PICKER)
+        }.onFailure {
+            pendingRingtoneResult = null
+            result.success(null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handlePickLocalAudioFile(result: MethodChannel.Result) {
+        pendingAudioFileResult?.success(null)
+        pendingAudioFileResult = result
+        runCatching {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            activity.startActivityForResult(intent, REQ_AUDIO_FILE_PICKER)
+        }.onFailure {
+            pendingAudioFileResult = null
+            result.success(null)
+        }
+    }
+
+    private fun handleListTtsVoices(result: MethodChannel.Result) {
+        val appCtx = activity.applicationContext
+        var finished = false
+        var ttsRef: TextToSpeech? = null
+        fun reply(voices: List<String>) {
+            if (finished) return
+            finished = true
+            runCatching { ttsRef?.shutdown() }
+            mainHandler.post { result.success(voices) }
+        }
+        mainHandler.postDelayed({ reply(emptyList()) }, 2_500L)
+        ttsRef = TextToSpeech(appCtx) { status ->
+            if (status != TextToSpeech.SUCCESS) {
+                reply(emptyList())
+                return@TextToSpeech
+            }
+            val names = runCatching {
+                ttsRef?.voices
+                    ?.filter { !it.isNetworkConnectionRequired }
+                    ?.sortedWith(compareBy({ it.locale?.language ?: "" }, { it.name }))
+                    ?.map { it.name }
+                    ?.take(40)
+                    ?: emptyList()
+            }.getOrDefault(emptyList())
+            reply(names)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        runCatching {
+            activity.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "Audio"
     }
 
     private fun handleOpenExternalUrl(call: MethodCall, result: MethodChannel.Result) {
@@ -442,15 +578,60 @@ class ParkingNativeBridge(
         }
     }
 
-    fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
-        if (requestCode != REQ_ENABLE_LOCATION) return false
-        val enabled = resultCode == Activity.RESULT_OK || isLocationEnabled()
-        pendingEnableLocationResult?.success(enabled)
-        pendingEnableLocationResult = null
-        if (enabled) {
-            ensureLocationStreamRunning()
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent? = null): Boolean {
+        when (requestCode) {
+            REQ_ENABLE_LOCATION -> {
+                val enabled = resultCode == Activity.RESULT_OK || isLocationEnabled()
+                pendingEnableLocationResult?.success(enabled)
+                pendingEnableLocationResult = null
+                if (enabled) {
+                    ensureLocationStreamRunning()
+                }
+                return true
+            }
+            REQ_RINGTONE_PICKER -> {
+                val res = pendingRingtoneResult
+                pendingRingtoneResult = null
+                if (resultCode != Activity.RESULT_OK || data == null) {
+                    res?.success(null)
+                    return true
+                }
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                }
+                if (uri == null) {
+                    res?.success(null)
+                    return true
+                }
+                val title = runCatching {
+                    RingtoneManager.getRingtone(activity, uri)?.getTitle(activity)
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tono del sistema"
+                res?.success(mapOf("uri" to uri.toString(), "title" to title))
+                return true
+            }
+            REQ_AUDIO_FILE_PICKER -> {
+                val res = pendingAudioFileResult
+                pendingAudioFileResult = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    res?.success(null)
+                    return true
+                }
+                runCatching {
+                    activity.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                val title = queryDisplayName(uri)
+                res?.success(mapOf("uri" to uri.toString(), "title" to title))
+                return true
+            }
+            else -> return false
         }
-        return true
     }
 
     private fun isLocationEnabled(): Boolean {
@@ -629,6 +810,8 @@ class ParkingNativeBridge(
         pendingPermissionResult = null
         pendingEnableLocationResult = null
         pendingNotificationPermissionResult = null
+        pendingRingtoneResult = null
+        pendingAudioFileResult = null
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
     }

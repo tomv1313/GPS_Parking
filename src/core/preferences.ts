@@ -21,7 +21,9 @@ export type ThemeModePref = 'system' | 'light' | 'dark';
 export type BackExitBehavior = 'doubleTap' | 'confirmDialog' | 'instant';
 export type AlertProfile = 'soft' | 'medium' | 'intense';
 export type AlarmTone = 'default' | 'chime' | 'bell' | 'urgent';
-export type VibrationPattern = 'off' | 'gentle' | 'rapidPulses' | 'intense';
+export type VibrationPattern = 'off' | 'gentle' | 'rapidPulses' | 'continuous' | 'intense';
+export type DuringCallBehavior = 'vibrateOnly' | 'softInEar' | 'normal';
+export type UnitSystem = 'metric' | 'imperial';
 export type VehicleProfile = 'car' | 'moto' | 'utility';
 export type MapOrientation = 'northUp' | 'headingUp';
 export type KeepScreenOnMode = 'never' | 'activeSession' | 'charging' | 'always';
@@ -30,6 +32,8 @@ export type TtsAudioChannel = 'navigation' | 'media' | 'alarm';
 
 export interface AlertProfileConfig {
   alarmTone: AlarmTone;
+  alarmVolume: number;
+  fadeInSeconds: number;
   vibrationPattern: VibrationPattern;
   vibrationOnly: boolean;
   soundAlerts: boolean;
@@ -53,6 +57,7 @@ export interface StoredPreferences {
   themeMode?: ThemeModePref;
   amoledBlack?: boolean;
   language?: AppLanguagePreference;
+  unitSystem?: UnitSystem;
   backExitBehavior?: BackExitBehavior;
   // Screen, navigation & audio coexistence (transversal)
   keepScreenOnMode?: KeepScreenOnMode;
@@ -72,6 +77,12 @@ export interface StoredPreferences {
   secondaryLeadMin?: number;
   nightBeforeAlertEnabled?: boolean;
   nightBeforeAlertHour?: number;
+  nightQuietModeEnabled?: boolean;
+  nightQuietStartHour?: number;
+  nightQuietEndHour?: number;
+  snoozeMinutes?: number;
+  pauseMusicOnAlarm?: boolean;
+  duringCallBehavior?: DuringCallBehavior;
   btCarDisconnectReminder?: boolean;
   btCarDeviceName?: string;
   promptParkingNotePhoto?: boolean;
@@ -79,6 +90,10 @@ export interface StoredPreferences {
   alertProfile?: AlertProfile;
   alertProfiles?: Partial<AlertProfilesMap>;
   alarmTone?: AlarmTone;
+  alarmToneUri?: string;
+  alarmToneLabel?: string;
+  alarmVolume?: number;
+  fadeInSeconds?: number;
   vibrationPattern?: VibrationPattern;
   vibrationOnly?: boolean;
   ttsAlerts?: boolean;
@@ -146,10 +161,12 @@ const VALID_SCALES = new Set<UiScale>(['normal', 'large', 'xlarge']);
 const VALID_ANCHORS = new Set<NearbyAnchorMode>(['auto', 'gps', 'search', 'center']);
 const VALID_THEME_MODES = new Set<ThemeModePref>(['system', 'light', 'dark']);
 const VALID_LANGUAGES = new Set<AppLanguagePreference>(['system', 'es', 'en', 'pt']);
+const VALID_UNIT_SYSTEMS = new Set<UnitSystem>(['metric', 'imperial']);
 const VALID_BACK_EXITS = new Set<BackExitBehavior>(['doubleTap', 'confirmDialog', 'instant']);
 const VALID_ALERT_PROFILES = new Set<AlertProfile>(['soft', 'medium', 'intense']);
 const VALID_ALARM_TONES = new Set<AlarmTone>(['default', 'chime', 'bell', 'urgent']);
-const VALID_VIBRATION_PATTERNS = new Set<VibrationPattern>(['off', 'gentle', 'rapidPulses', 'intense']);
+const VALID_VIBRATION_PATTERNS = new Set<VibrationPattern>(['off', 'gentle', 'rapidPulses', 'continuous', 'intense']);
+const VALID_DURING_CALL = new Set<DuringCallBehavior>(['vibrateOnly', 'softInEar', 'normal']);
 const VALID_VEHICLE_PROFILES = new Set<VehicleProfile>(['car', 'moto', 'utility']);
 const VALID_COORD_FORMATS = new Set<CoordinateFormat>(['decimal', 'dms']);
 const VALID_MAP_ORIENTATIONS = new Set<MapOrientation>(['northUp', 'headingUp']);
@@ -167,6 +184,8 @@ export function defaultAlertProfileConfig(profile: AlertProfile): AlertProfileCo
   if (profile === 'soft') {
     return {
       alarmTone: 'chime',
+      alarmVolume: 0.6,
+      fadeInSeconds: 15,
       vibrationPattern: 'gentle',
       vibrationOnly: false,
       soundAlerts: true,
@@ -177,6 +196,8 @@ export function defaultAlertProfileConfig(profile: AlertProfile): AlertProfileCo
   if (profile === 'intense') {
     return {
       alarmTone: 'urgent',
+      alarmVolume: 1.0,
+      fadeInSeconds: 0,
       vibrationPattern: 'intense',
       vibrationOnly: false,
       soundAlerts: true,
@@ -186,6 +207,8 @@ export function defaultAlertProfileConfig(profile: AlertProfile): AlertProfileCo
   }
   return {
     alarmTone: 'default',
+    alarmVolume: 0.85,
+    fadeInSeconds: 5,
     vibrationPattern: 'rapidPulses',
     vibrationOnly: false,
     soundAlerts: true,
@@ -212,6 +235,8 @@ export function isAlertProfileCustomized(
   const def = defaultAlertProfileConfig(profile);
   return (
     resolved.alarmTone !== def.alarmTone ||
+    Math.abs(resolved.alarmVolume - def.alarmVolume) >= 0.001 ||
+    resolved.fadeInSeconds !== def.fadeInSeconds ||
     resolved.vibrationPattern !== def.vibrationPattern ||
     resolved.vibrationOnly !== def.vibrationOnly ||
     resolved.soundAlerts !== def.soundAlerts ||
@@ -224,6 +249,8 @@ export function alertProfilePreset(profile: AlertProfile): Pick<
   StoredPreferences,
   | 'alertProfile'
   | 'alarmTone'
+  | 'alarmVolume'
+  | 'fadeInSeconds'
   | 'vibrationPattern'
   | 'vibrationOnly'
   | 'soundAlerts'
@@ -251,6 +278,8 @@ export function applyAlertProfile(
     alertProfile: target,
     alertProfiles: profiles,
     alarmTone: cfg.alarmTone,
+    alarmVolume: cfg.alarmVolume,
+    fadeInSeconds: cfg.fadeInSeconds,
     vibrationPattern: cfg.vibrationPattern,
     vibrationOnly: cfg.vibrationOnly,
     soundAlerts: cfg.soundAlerts,
@@ -264,6 +293,8 @@ export function saveAlertProfileConfig(
     alertProfile: AlertProfile;
     alertProfiles?: Partial<AlertProfilesMap>;
     alarmTone: AlarmTone;
+    alarmVolume?: number;
+    fadeInSeconds?: number;
     vibrationPattern: VibrationPattern;
     vibrationOnly: boolean;
     soundAlerts: boolean;
@@ -272,6 +303,7 @@ export function saveAlertProfileConfig(
   },
   patch?: Partial<AlertProfileConfig>,
 ): AlertProfilePatch {
+  const def = defaultAlertProfileConfig(current.alertProfile);
   const nextVibrationOnly = patch?.vibrationOnly ?? current.vibrationOnly;
   let nextHaptic = patch?.hapticAlerts ?? current.hapticAlerts;
   let nextVibPattern = patch?.vibrationPattern ?? current.vibrationPattern;
@@ -281,8 +313,12 @@ export function saveAlertProfileConfig(
       nextVibPattern = 'gentle';
     }
   }
+  const rawVol = patch?.alarmVolume ?? current.alarmVolume ?? def.alarmVolume;
+  const rawFade = patch?.fadeInSeconds ?? current.fadeInSeconds ?? def.fadeInSeconds;
   const nextCfg: AlertProfileConfig = {
     alarmTone: patch?.alarmTone ?? current.alarmTone,
+    alarmVolume: Number(Math.max(0.1, Math.min(1, rawVol)).toFixed(2)),
+    fadeInSeconds: Math.max(0, Math.min(60, Math.round(rawFade))),
     vibrationPattern: nextVibPattern,
     vibrationOnly: nextVibrationOnly,
     soundAlerts: patch?.soundAlerts ?? current.soundAlerts,
@@ -315,6 +351,8 @@ export function resetAlertProfiles(
     alertProfile: current.alertProfile,
     alertProfiles: profiles,
     alarmTone: cfg.alarmTone,
+    alarmVolume: cfg.alarmVolume,
+    fadeInSeconds: cfg.fadeInSeconds,
     vibrationPattern: cfg.vibrationPattern,
     vibrationOnly: cfg.vibrationOnly,
     soundAlerts: cfg.soundAlerts,
@@ -329,11 +367,21 @@ function sanitizeAlertProfileConfig(
 ): AlertProfileConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
+  const vol =
+    typeof obj.alarmVolume === 'number' && Number.isFinite(obj.alarmVolume)
+      ? Number(Math.max(0.1, Math.min(1, obj.alarmVolume)).toFixed(2))
+      : fallback.alarmVolume;
+  const fade =
+    typeof obj.fadeInSeconds === 'number' && Number.isFinite(obj.fadeInSeconds)
+      ? Math.max(0, Math.min(60, Math.round(obj.fadeInSeconds)))
+      : fallback.fadeInSeconds;
   return {
     alarmTone:
       typeof obj.alarmTone === 'string' && VALID_ALARM_TONES.has(obj.alarmTone as AlarmTone)
         ? (obj.alarmTone as AlarmTone)
         : fallback.alarmTone,
+    alarmVolume: vol,
+    fadeInSeconds: fade,
     vibrationPattern:
       typeof obj.vibrationPattern === 'string' &&
       VALID_VIBRATION_PATTERNS.has(obj.vibrationPattern as VibrationPattern)
@@ -388,6 +436,9 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   if (typeof p.language === 'string' && VALID_LANGUAGES.has(p.language as AppLanguagePreference)) {
     out.language = p.language as AppLanguagePreference;
   }
+  if (typeof p.unitSystem === 'string' && VALID_UNIT_SYSTEMS.has(p.unitSystem as UnitSystem)) {
+    out.unitSystem = p.unitSystem as UnitSystem;
+  }
   if (
     typeof p.backExitBehavior === 'string' &&
     VALID_BACK_EXITS.has(p.backExitBehavior as BackExitBehavior)
@@ -418,6 +469,18 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   }
   if (typeof p.alarmTone === 'string' && VALID_ALARM_TONES.has(p.alarmTone as AlarmTone)) {
     out.alarmTone = p.alarmTone as AlarmTone;
+  }
+  if (typeof p.alarmToneUri === 'string' && p.alarmToneUri.trim().length > 0) {
+    out.alarmToneUri = p.alarmToneUri.trim().slice(0, 512);
+  }
+  if (typeof p.alarmToneLabel === 'string' && p.alarmToneLabel.trim().length > 0) {
+    out.alarmToneLabel = p.alarmToneLabel.trim().slice(0, 120);
+  }
+  if (typeof p.alarmVolume === 'number' && Number.isFinite(p.alarmVolume)) {
+    out.alarmVolume = Number(Math.max(0.1, Math.min(1, p.alarmVolume)).toFixed(2));
+  }
+  if (typeof p.fadeInSeconds === 'number' && Number.isFinite(p.fadeInSeconds)) {
+    out.fadeInSeconds = Math.max(0, Math.min(60, Math.round(p.fadeInSeconds)));
   }
   if (
     typeof p.vibrationPattern === 'string' &&
@@ -517,6 +580,28 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   }
   if (typeof p.nightBeforeAlertHour === 'number' && Number.isFinite(p.nightBeforeAlertHour)) {
     out.nightBeforeAlertHour = Math.max(18, Math.min(23, Math.round(p.nightBeforeAlertHour)));
+  }
+  if (typeof p.nightQuietModeEnabled === 'boolean') {
+    out.nightQuietModeEnabled = p.nightQuietModeEnabled;
+  }
+  if (typeof p.nightQuietStartHour === 'number' && Number.isFinite(p.nightQuietStartHour)) {
+    out.nightQuietStartHour = Math.max(0, Math.min(23, Math.round(p.nightQuietStartHour)));
+  }
+  if (typeof p.nightQuietEndHour === 'number' && Number.isFinite(p.nightQuietEndHour)) {
+    out.nightQuietEndHour = Math.max(0, Math.min(23, Math.round(p.nightQuietEndHour)));
+  }
+  if (typeof p.snoozeMinutes === 'number' && Number.isFinite(p.snoozeMinutes)) {
+    const rounded = Math.round(p.snoozeMinutes);
+    out.snoozeMinutes = [5, 10, 15].includes(rounded) ? rounded : 10;
+  }
+  if (typeof p.pauseMusicOnAlarm === 'boolean') {
+    out.pauseMusicOnAlarm = p.pauseMusicOnAlarm;
+  }
+  if (
+    typeof p.duringCallBehavior === 'string' &&
+    VALID_DURING_CALL.has(p.duringCallBehavior as DuringCallBehavior)
+  ) {
+    out.duringCallBehavior = p.duringCallBehavior as DuringCallBehavior;
   }
   if (typeof p.btCarDisconnectReminder === 'boolean') {
     out.btCarDisconnectReminder = p.btCarDisconnectReminder;
@@ -620,17 +705,28 @@ export function loadPreferences(): StoredPreferences {
 }
 
 export function savePreferencesPatch(
-  patch: Partial<StoredPreferences> & { clearResidentMiba?: boolean },
+  patch: Partial<StoredPreferences> & {
+    clearResidentMiba?: boolean;
+    clearAlarmToneUri?: boolean;
+    clearTtsVoiceName?: boolean;
+  },
 ): void {
   try {
     const current = loadPreferences();
-    const { clearResidentMiba, ...restPatch } = patch;
+    const { clearResidentMiba, clearAlarmToneUri, clearTtsVoiceName, ...restPatch } = patch;
     const base: Record<string, unknown> = { ...current, ...restPatch };
     if (clearResidentMiba) {
       delete base.residentMibaLat;
       delete base.residentMibaLng;
       delete base.residentMibaLabel;
       base.residentMibaEnabled = false;
+    }
+    if (clearAlarmToneUri || (typeof patch.alarmToneUri === 'string' && patch.alarmToneUri.trim() === '')) {
+      delete base.alarmToneUri;
+      delete base.alarmToneLabel;
+    }
+    if (clearTtsVoiceName || (typeof patch.ttsVoiceName === 'string' && patch.ttsVoiceName.trim() === '')) {
+      delete base.ttsVoiceName;
     }
     if (patch.visibleLayerChips !== undefined) {
       base.layerChipsVersion = CURRENT_CHIPS_VERSION;

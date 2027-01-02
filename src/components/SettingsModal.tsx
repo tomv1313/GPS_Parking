@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,6 +16,7 @@ import {
   Home,
   Maximize2,
   Minimize2,
+  Music,
   Palette,
   Phone,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   Sliders,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -52,6 +54,7 @@ import {
   type AlarmTone,
   type AlertProfile,
   type AlertProfilesMap,
+  type DuringCallBehavior,
   type KeepScreenOnMode,
   type MapOrientation,
   type NearbyAnchorMode,
@@ -60,6 +63,7 @@ import {
   type ThemeModePref,
   type TtsAudioChannel,
   type UiScale,
+  type UnitSystem,
   type VehicleProfile,
   type VibrationPattern,
 } from '../core/preferences';
@@ -69,6 +73,7 @@ export interface ParkingSettingsState {
   themeMode: ThemeModePref;
   amoledBlack: boolean;
   language: AppLanguagePreference;
+  unitSystem: UnitSystem;
   keepScreenOnMode: KeepScreenOnMode;
   autoDimSeconds: number;
   preferredNavApp: PreferredNavApp;
@@ -93,8 +98,18 @@ export interface ParkingSettingsState {
   alertProfile: AlertProfile;
   alertProfiles: AlertProfilesMap;
   alarmTone: AlarmTone;
+  alarmToneUri?: string;
+  alarmToneLabel?: string;
+  alarmVolume: number;
+  fadeInSeconds: number;
   vibrationPattern: VibrationPattern;
   vibrationOnly: boolean;
+  pauseMusicOnAlarm: boolean;
+  duringCallBehavior: DuringCallBehavior;
+  snoozeMinutes: number;
+  nightQuietModeEnabled: boolean;
+  nightQuietStartHour: number;
+  nightQuietEndHour: number;
   ttsAlerts: boolean;
   confirmFinishSession: boolean;
   stayHours: number;
@@ -138,7 +153,14 @@ interface SettingsModalProps {
   searchHistoryCount: number;
   cacheSizeLabel?: string;
   clockSynced?: boolean;
-  onChange: (patch: Partial<ParkingSettingsState> & { clearResidentMiba?: boolean }) => void;
+  testAudioActive?: boolean;
+  onChange: (
+    patch: Partial<ParkingSettingsState> & {
+      clearResidentMiba?: boolean;
+      clearAlarmToneUri?: boolean;
+      clearTtsVoiceName?: boolean;
+    },
+  ) => void;
   onImportAll: (prefs: StoredPreferences) => void;
   onResetDefaults: () => void;
   onToggleFullscreen: () => void;
@@ -148,6 +170,8 @@ interface SettingsModalProps {
   onClearSearchHistory: () => void;
   onClearTempCache?: () => void;
   onRepeatQuickGuide?: () => void;
+  onPickAudioFile?: (file: File) => void;
+  onStopTestAlarm?: () => void;
   onTestAlarm: () => void;
   onNotify: (title: string, body: string, tone?: 'info' | 'warn' | 'danger' | 'ok') => void;
   onClose: () => void;
@@ -158,6 +182,8 @@ const STAY_PRESETS = [1, 2, 3, 4, 6, 8, 12];
 const LEAD_PRESETS = [10, 15, 20, 30, 45, 60];
 const SECONDARY_LEAD_PRESETS = [5, 10, 15, 30];
 const NIGHT_HOUR_PRESETS = [20, 21, 22];
+const SNOOZE_PRESETS = [5, 10, 15];
+const HOURS_24 = Array.from({ length: 24 }, (_, i) => i);
 const AUTO_DIM_PRESETS = [0, 30, 60, 120];
 const CACHE_MAX_PRESETS = [50, 100, 150, 250, 500];
 const RAIN_MM_PRESETS = [2, 3, 5, 10];
@@ -181,6 +207,7 @@ export function SettingsModal({
   searchHistoryCount,
   cacheSizeLabel = '~0.5 MB',
   clockSynced = false,
+  testAudioActive = false,
   onChange,
   onImportAll,
   onResetDefaults,
@@ -191,6 +218,8 @@ export function SettingsModal({
   onClearSearchHistory,
   onClearTempCache,
   onRepeatQuickGuide,
+  onPickAudioFile,
+  onStopTestAlarm,
   onTestAlarm,
   onNotify,
   onClose,
@@ -201,8 +230,30 @@ export function SettingsModal({
   const [cloudBusy, setCloudBusy] = useState(false);
   const [draggingChipIdx, setDraggingChipIdx] = useState<number | null>(null);
   const [dragOverChipIdx, setDragOverChipIdx] = useState<number | null>(null);
+  const [ttsVoices, setTtsVoices] = useState<string[]>([]);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const readVoices = () => {
+      try {
+        const names = (window.speechSynthesis.getVoices?.() ?? [])
+          .map((v) => v.name)
+          .filter((n): n is string => Boolean(n && n.trim()))
+          .slice(0, 50);
+        setTtsVoices(Array.from(new Set(names)));
+      } catch {
+        // ignore speech synthesis restrictions
+      }
+    };
+    readVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', readVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', readVoices);
+    };
+  }, []);
 
   const toggleChipVisible = (k: LayerChipKey) => {
     const exists = settings.visibleLayerChips.includes(k);
@@ -278,8 +329,18 @@ export function SettingsModal({
     onNotify(title, t(lang, 'copiedToast', { label: title, value: number }), 'ok');
   };
 
-  const fmtRadius = (m: number) =>
-    m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
+  const fmtRadius = (m: number) => {
+    if (settings.unitSystem === 'imperial') {
+      const miles = m / 1609.344;
+      if (miles < 0.1) {
+        return `${Math.round((m * 3.28084) / 10) * 10} ft`;
+      }
+      return `${miles.toFixed(1)} mi`;
+    }
+    return m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
+  };
+
+  const fmtHour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
   const searchCatalog: Array<{
     id: string;
@@ -317,33 +378,36 @@ export function SettingsModal({
       id: 'alerts-profiles',
       tab: 'alerts',
       sectionLabel: t(lang, 'settingsTabAlerts'),
-      title: `${t(lang, 'alertProfileTitle')} · ${t(lang, 'testAlarmBtn')}`,
-      desc: `${t(lang, 'alarmToneTitle')}, ${t(lang, 'vibrationPatternTitle')}, ${t(lang, 'vibrationOnlyTitle')}`,
-      keywords: 'perfil profile suave medio intenso probar test tono vibracion sonido alarma',
+      title: `${t(lang, 'alertProfileTitle')} · ${t(lang, 'alarmToneTitle')}`,
+      desc: `${t(lang, 'alarmVolumeTitle')}, ${t(lang, 'fadeInTitle')}, ${t(lang, 'vibrationPatternTitle')}`,
+      keywords:
+        'perfil profile suave medio intenso probar test tono tone audio cancion song volumen volume fade progresivo vibracion continua continuous sonido alarma pausar musica llamada call',
     },
     {
       id: 'alerts-reminders',
       tab: 'alerts',
       sectionLabel: t(lang, 'settingsTabAlerts'),
-      title: `${t(lang, 'remAutoToggle')} · ${t(lang, 'escalatedRemindersTitle')}`,
-      desc: `${t(lang, 'nightBeforeAlertTitle')}, ${t(lang, 'btCarReminderTitle')}, ${t(lang, 'autoCalendarIcsTitle')}`,
-      keywords: 'recordatorio reminder preaviso doble noche feria fiab bluetooth foto nota calendario ics confirmar',
+      title: `${t(lang, 'remAutoToggle')} · ${t(lang, 'nightQuietModeTitle')} · ${t(lang, 'snoozeDurationTitle')}`,
+      desc: `${t(lang, 'escalatedRemindersTitle')}, ${t(lang, 'nightBeforeAlertTitle')}, ${t(lang, 'btCarReminderTitle')}`,
+      keywords:
+        'recordatorio reminder preaviso doble posponer snooze silencio nocturno quiet night noche feria fiab bluetooth foto nota calendario ics confirmar',
     },
     {
       id: 'alerts-tts',
       tab: 'alerts',
       sectionLabel: t(lang, 'settingsTabAlerts'),
-      title: `${t(lang, 'ttsAlertsTitle')} · ${t(lang, 'ttsSpeechRateTitle')}`,
-      desc: `${t(lang, 'ttsAudioDuckingTitle')}, ${t(lang, 'ttsAudioChannelTitle')}`,
-      keywords: 'tts voz voice velocidad speech rate ducking atenuar canal audio',
+      title: `${t(lang, 'ttsAlertsTitle')} · ${t(lang, 'ttsVoiceTitle')}`,
+      desc: `${t(lang, 'ttsSpeechRateTitle')}, ${t(lang, 'ttsAudioDuckingTitle')}, ${t(lang, 'ttsAudioChannelTitle')}`,
+      keywords: 'tts voz voice elegir selector velocidad speech rate ducking atenuar canal audio',
     },
     {
       id: 'ui-theme-lang',
       tab: 'interface',
       sectionLabel: t(lang, 'settingsTabInterface'),
-      title: `${t(lang, 'languageTitle')} · ${t(lang, 'themeModeTitle')} · ${t(lang, 'amoledBlackTitle')}`,
-      desc: `${t(lang, 'uiScaleTitle')}, ${t(lang, 'highContrastTitle')}, ${t(lang, 'colorblindTitle')}`,
-      keywords: 'idioma language espanol english portugues tema theme oscuro claro amoled daltonismo okabe contraste escala',
+      title: `${t(lang, 'languageTitle')} · ${t(lang, 'unitSystemTitle')} · ${t(lang, 'themeModeTitle')}`,
+      desc: `${t(lang, 'amoledBlackTitle')}, ${t(lang, 'uiScaleTitle')}, ${t(lang, 'highContrastTitle')}`,
+      keywords:
+        'idioma language espanol english portugues unidades units metrico metric imperial km millas miles pies feet tema theme oscuro claro amoled daltonismo okabe contraste escala',
     },
     {
       id: 'ui-screen-chips',
@@ -596,6 +660,27 @@ export function SettingsModal({
                     type="button"
                     className={`btn chip ${settings.language === val ? 'primary' : ''}`}
                     onClick={() => onChange({ language: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="field-label">{t(lang, 'unitSystemTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['metric', t(lang, 'unitMetric')],
+                    ['imperial', t(lang, 'unitImperial')],
+                  ] as Array<[UnitSystem, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.unitSystem === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ unitSystem: val })}
                   >
                     {lbl}
                   </button>
@@ -1090,8 +1175,17 @@ export function SettingsModal({
               </small>
             </div>
 
-            <div>
-              <span className="field-label">{t(lang, 'alarmToneTitle')}</span>
+            <div style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                <span className="field-label" style={{ marginBottom: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Music size={13} /> {t(lang, 'alarmToneTitle')}
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {settings.alarmToneLabel
+                    ? settings.alarmToneLabel
+                    : t(lang, 'alarmToneSystemDefault')}
+                </span>
+              </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 {(
                   [
@@ -1104,14 +1198,105 @@ export function SettingsModal({
                   <button
                     key={val}
                     type="button"
-                    className={`btn chip ${settings.alarmTone === val ? 'primary' : ''}`}
+                    disabled={settings.vibrationOnly}
+                    className={`btn chip ${!settings.alarmToneLabel && settings.alarmTone === val ? 'primary' : ''}`}
                     onClick={() => onChange(saveAlertProfileConfig(settings, { alarmTone: val }))}
                   >
                     {lbl}
                   </button>
                 ))}
               </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <input
+                  ref={audioFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f && onPickAudioFile) {
+                      onPickAudioFile(f);
+                    }
+                    if (audioFileInputRef.current) audioFileInputRef.current.value = '';
+                  }}
+                />
+                {onPickAudioFile && (
+                  <button
+                    type="button"
+                    disabled={settings.vibrationOnly}
+                    className="btn chip"
+                    onClick={() => audioFileInputRef.current?.click()}
+                  >
+                    <Upload size={12} /> {t(lang, 'songAudioBtn')}
+                  </button>
+                )}
+                {(settings.alarmToneUri || settings.alarmToneLabel) && (
+                  <button
+                    type="button"
+                    className="btn chip"
+                    onClick={() => {
+                      onChange({ clearAlarmToneUri: true });
+                      onNotify(t(lang, 'alarmToneTitle'), t(lang, 'alarmToneResetToast'), 'info');
+                    }}
+                  >
+                    <RotateCcw size={12} /> {t(lang, 'toneResetDefaultBtn')}
+                  </button>
+                )}
+              </div>
+              <small style={{ fontSize: 11, color: 'var(--muted)' }}>{t(lang, 'webCustomAudioNote')}</small>
             </div>
+
+            {!settings.vibrationOnly && (
+              <>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span className="field-label" style={{ marginBottom: 0 }}>{t(lang, 'alarmVolumeTitle')}</span>
+                    <strong style={{ fontSize: 12 }}>{Math.round(settings.alarmVolume * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={settings.alarmVolume}
+                    style={{ width: '100%' }}
+                    onChange={(e) =>
+                      onChange(
+                        saveAlertProfileConfig(settings, {
+                          alarmVolume: Number(Number(e.target.value).toFixed(2)),
+                        }),
+                      )
+                    }
+                  />
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span className="field-label" style={{ marginBottom: 0 }}>{t(lang, 'fadeInTitle')}</span>
+                    <strong style={{ fontSize: 12 }}>
+                      {settings.fadeInSeconds === 0
+                        ? '0 s'
+                        : t(lang, 'fadeInValue', { sec: settings.fadeInSeconds })}
+                    </strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={60}
+                    step={5}
+                    value={settings.fadeInSeconds}
+                    style={{ width: '100%' }}
+                    onChange={(e) =>
+                      onChange(
+                        saveAlertProfileConfig(settings, {
+                          fadeInSeconds: Number(e.target.value),
+                        }),
+                      )
+                    }
+                  />
+                </div>
+              </>
+            )}
 
             <div>
               <span className="field-label">{t(lang, 'vibrationPatternTitle')}</span>
@@ -1121,6 +1306,7 @@ export function SettingsModal({
                     ['off', t(lang, 'vibOff')],
                     ['gentle', t(lang, 'vibGentle')],
                     ['rapidPulses', t(lang, 'vibRapid')],
+                    ['continuous', t(lang, 'vibContinuous')],
                     ['intense', t(lang, 'vibIntense')],
                   ] as Array<[VibrationPattern, string]>
                 ).map(([val, lbl]) => (
@@ -1175,6 +1361,41 @@ export function SettingsModal({
 
             <label className="switch-row">
               <span>
+                <strong>{t(lang, 'pauseMusicTitle')}</strong>
+                <small>{t(lang, 'pauseMusicSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={settings.vibrationOnly}
+                checked={settings.pauseMusicOnAlarm}
+                onChange={(e) => onChange({ pauseMusicOnAlarm: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <span className="field-label">{t(lang, 'duringCallTitle')}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(
+                  [
+                    ['vibrateOnly', t(lang, 'duringCallVibrateOnly')],
+                    ['softInEar', t(lang, 'duringCallSoftInEar')],
+                    ['normal', t(lang, 'duringCallNormal')],
+                  ] as Array<[DuringCallBehavior, string]>
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn chip ${settings.duringCallBehavior === val ? 'primary' : ''}`}
+                    onClick={() => onChange({ duringCallBehavior: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
                 <strong>{t(lang, 'ttsAlertsTitle')}</strong>
                 <small>{t(lang, 'ttsAlertsSub')}</small>
               </span>
@@ -1209,6 +1430,33 @@ export function SettingsModal({
                   </div>
                 </div>
 
+                <div>
+                  <span className="field-label">{t(lang, 'ttsVoiceTitle')}</span>
+                  <select
+                    className="input"
+                    style={{ width: '100%' }}
+                    value={settings.ttsVoiceName ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      if (!val) {
+                        onChange({ clearTtsVoiceName: true });
+                      } else {
+                        onChange({ ttsVoiceName: val });
+                      }
+                    }}
+                  >
+                    <option value="">{t(lang, 'ttsVoiceSystemDefault')}</option>
+                    {settings.ttsVoiceName && !ttsVoices.includes(settings.ttsVoiceName) && (
+                      <option value={settings.ttsVoiceName}>{settings.ttsVoiceName}</option>
+                    )}
+                    {ttsVoices.map((voiceName) => (
+                      <option key={voiceName} value={voiceName}>
+                        {voiceName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <label className="switch-row">
                   <span>
                     <strong>{t(lang, 'ttsAudioDuckingTitle')}</strong>
@@ -1241,6 +1489,72 @@ export function SettingsModal({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <span className="field-label">{t(lang, 'snoozeDurationTitle')}</span>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
+                {t(lang, 'snoozeDurationSub')}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {SNOOZE_PRESETS.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    className={`btn chip ${settings.snoozeMinutes === mins ? 'primary' : ''}`}
+                    onClick={() => onChange({ snoozeMinutes: mins })}
+                  >
+                    {mins} min
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="switch-row">
+              <span>
+                <strong>{t(lang, 'nightQuietModeTitle')}</strong>
+                <small>{t(lang, 'nightQuietModeSub')}</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.nightQuietModeEnabled}
+                onChange={(e) => onChange({ nightQuietModeEnabled: e.target.checked })}
+              />
+            </label>
+
+            {settings.nightQuietModeEnabled && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <span className="field-label">{t(lang, 'nightQuietFromLabel')}</span>
+                  <select
+                    className="input"
+                    style={{ width: '100%' }}
+                    value={settings.nightQuietStartHour}
+                    onChange={(e) => onChange({ nightQuietStartHour: Number(e.target.value) })}
+                  >
+                    {HOURS_24.map((h) => (
+                      <option key={h} value={h}>
+                        {fmtHour(h)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <span className="field-label">{t(lang, 'nightQuietToLabel')}</span>
+                  <select
+                    className="input"
+                    style={{ width: '100%' }}
+                    value={settings.nightQuietEndHour}
+                    onChange={(e) => onChange({ nightQuietEndHour: Number(e.target.value) })}
+                  >
+                    {HOURS_24.map((h) => (
+                      <option key={h} value={h}>
+                        {fmtHour(h)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             )}
@@ -1368,10 +1682,15 @@ export function SettingsModal({
               />
             </label>
 
-            <div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <button type="button" className="btn primary" onClick={onTestAlarm}>
                 <Volume2 size={14} /> {t(lang, 'testAlarmBtn')}
               </button>
+              {testAudioActive && onStopTestAlarm && (
+                <button type="button" className="btn" onClick={onStopTestAlarm}>
+                  <Square size={13} /> {t(lang, 'stopTestAlarmBtn')}
+                </button>
+              )}
             </div>
           </div>
         )}

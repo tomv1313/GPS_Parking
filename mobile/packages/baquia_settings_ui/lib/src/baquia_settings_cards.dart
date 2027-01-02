@@ -601,3 +601,154 @@ class BaquiaEcosystemAppsCard extends StatelessWidget {
     );
   }
 }
+
+/// Reusable Cloud & Local Backup card shared across Baquía Alarma GPS,
+/// Baquía Radar, and Baquía Estacionar.
+class BaquiaCloudBackupCard extends StatelessWidget {
+  const BaquiaCloudBackupCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    this.statusLine,
+    this.busy = false,
+    this.signedIn = false,
+    this.signInLabel,
+    this.onSignIn,
+    this.backupLabel,
+    this.onBackup,
+    this.restoreLabel,
+    this.onRestore,
+    this.exportLabel,
+    this.onExport,
+    this.importLabel,
+    this.onImport,
+    this.signOutLabel,
+    this.onSignOut,
+  });
+
+  final String title;
+  final String subtitle;
+  final String? statusLine;
+  final bool busy;
+  final bool signedIn;
+  final String? signInLabel;
+  final VoidCallback? onSignIn;
+  final String? backupLabel;
+  final VoidCallback? onBackup;
+  final String? restoreLabel;
+  final VoidCallback? onRestore;
+  final String? exportLabel;
+  final VoidCallback? onExport;
+  final String? importLabel;
+  final VoidCallback? onImport;
+  final String? signOutLabel;
+  final VoidCallback? onSignOut;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  signedIn
+                      ? Icons.cloud_done_outlined
+                      : Icons.cloud_outlined,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (busy)
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            if (statusLine != null && statusLine!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                statusLine!,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!signedIn && onSignIn != null && signInLabel != null)
+                  FilledButton.icon(
+                    onPressed: busy ? null : onSignIn,
+                    icon: const Icon(Icons.login_rounded, size: 18),
+                    label: Text(signInLabel!),
+                  ),
+                if (signedIn && onBackup != null && backupLabel != null)
+                  FilledButton.tonalIcon(
+                    onPressed: busy ? null : onBackup,
+                    icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                    label: Text(backupLabel!),
+                  ),
+                if (signedIn && onRestore != null && restoreLabel != null)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onRestore,
+                    icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                    label: Text(restoreLabel!),
+                  ),
+                if (onExport != null && exportLabel != null)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onExport,
+                    icon: const Icon(Icons.file_upload_outlined, size: 18),
+                    label: Text(exportLabel!),
+                  ),
+                if (onImport != null && importLabel != null)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onImport,
+                    icon: const Icon(Icons.file_download_outlined, size: 18),
+                    label: Text(importLabel!),
+                  ),
+                if (signedIn && onSignOut != null && signOutLabel != null)
+                  TextButton.icon(
+                    onPressed: busy ? null : onSignOut,
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: Text(signOutLabel!),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

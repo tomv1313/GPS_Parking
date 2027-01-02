@@ -11,8 +11,8 @@ Kit modular de UI para pantallas de **Ajustes** compartido entre todas las apps 
   - `AppBar` alineado a la izquierda (`centerTitle: false`, `elevation: 0`).
   - Encabezados de sección (`BaquiaSettingsSectionHeader`) con `titleSmall`, `colorScheme.primary` y peso `w600`.
   - Tarjetas agrupadas (`BaquiaSettingsCard`) que intercalan `Divider(height: 1)` automáticamente y toleran ítems `null` para features opcionales presentes solo en algunas apps del ecosistema.
-  - Controles unificados: `BaquiaSettingsSwitchTile`, `BaquiaSettingsDropdownTile`, `BaquiaSettingsOutlinedDropdownTile`, `BaquiaSettingsSliderTile`, `BaquiaSettingsActionTile`, `BaquiaSettingsSegmentedTile`.
-  - Bloques de ecosistema reutilizables: `BaquiaAlertProfilesCard`, `BaquiaCacheManagerCard`, `BaquiaDiagnosticsCard`, `BaquiaRateUsCard`, `BaquiaEcosystemAppsCard`, y `BaquiaReorderableChecklistCard` (reordenamiento táctil por arrastre estilo Spotify).
+  - Controles unificados: `BaquiaSettingsSwitchTile`, `BaquiaSettingsDropdownTile`, `BaquiaSettingsOutlinedDropdownTile`, `BaquiaSettingsSliderTile` (con `onChangeEnd`), `BaquiaSettingsActionTile`, `BaquiaSettingsSegmentedTile`, `BaquiaTonePickerTile` (tonos del teléfono + canción/audio local + presets), `BaquiaChipGroupTile` (`ChoiceChip` / `FilterChip`), `BaquiaDualDropdownTile` (rangos horarios Desde/Hasta).
+  - Bloques de ecosistema reutilizables: `BaquiaAlertProfilesCard`, `BaquiaCloudBackupCard`, `BaquiaCacheManagerCard`, `BaquiaDiagnosticsCard`, `BaquiaRateUsCard`, `BaquiaEcosystemAppsCard`, y `BaquiaReorderableChecklistCard` (reordenamiento táctil por arrastre estilo Spotify).
 
 ## Cómo adoptarlo en otra app del ecosistema
 1. Referenciar el paquete como path dependency (o repositorio Git compartido):

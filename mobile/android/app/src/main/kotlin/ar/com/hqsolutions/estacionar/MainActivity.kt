@@ -40,7 +40,7 @@ class MainActivity : FlutterActivity() {
         resultCode: Int,
         data: Intent?,
     ) {
-        if (nativeBridge?.onActivityResult(requestCode, resultCode) == true) {
+        if (nativeBridge?.onActivityResult(requestCode, resultCode, data) == true) {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)

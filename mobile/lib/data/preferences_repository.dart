@@ -152,6 +152,7 @@ enum VibrationPattern {
   off('off'),
   gentle('gentle'),
   rapidPulses('rapidPulses'),
+  continuous('continuous'),
   intense('intense');
 
   const VibrationPattern(this.value);
@@ -159,6 +160,37 @@ enum VibrationPattern {
 
   static VibrationPattern? tryFromString(String? raw) {
     for (final v in VibrationPattern.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum DuringCallBehavior {
+  vibrateOnly('vibrateOnly'),
+  softInEar('softInEar'),
+  normal('normal');
+
+  const DuringCallBehavior(this.value);
+  final String value;
+
+  static DuringCallBehavior? tryFromString(String? raw) {
+    for (final v in DuringCallBehavior.values) {
+      if (v.value == raw) return v;
+    }
+    return null;
+  }
+}
+
+enum UnitSystem {
+  metric('metric'),
+  imperial('imperial');
+
+  const UnitSystem(this.value);
+  final String value;
+
+  static UnitSystem? tryFromString(String? raw) {
+    for (final v in UnitSystem.values) {
       if (v.value == raw) return v;
     }
     return null;
@@ -300,6 +332,8 @@ class SearchHistoryItem {
 class AlertProfileConfig {
   const AlertProfileConfig({
     required this.alarmTone,
+    this.alarmVolume = 0.85,
+    this.fadeInSeconds = 5,
     required this.vibrationPattern,
     required this.vibrationOnly,
     required this.soundAlerts,
@@ -308,6 +342,8 @@ class AlertProfileConfig {
   });
 
   final AlarmTone alarmTone;
+  final double alarmVolume;
+  final int fadeInSeconds;
   final VibrationPattern vibrationPattern;
   final bool vibrationOnly;
   final bool soundAlerts;
@@ -316,6 +352,8 @@ class AlertProfileConfig {
 
   AlertProfileConfig copyWith({
     AlarmTone? alarmTone,
+    double? alarmVolume,
+    int? fadeInSeconds,
     VibrationPattern? vibrationPattern,
     bool? vibrationOnly,
     bool? soundAlerts,
@@ -324,6 +362,8 @@ class AlertProfileConfig {
   }) {
     return AlertProfileConfig(
       alarmTone: alarmTone ?? this.alarmTone,
+      alarmVolume: alarmVolume ?? this.alarmVolume,
+      fadeInSeconds: fadeInSeconds ?? this.fadeInSeconds,
       vibrationPattern: vibrationPattern ?? this.vibrationPattern,
       vibrationOnly: vibrationOnly ?? this.vibrationOnly,
       soundAlerts: soundAlerts ?? this.soundAlerts,
@@ -334,6 +374,8 @@ class AlertProfileConfig {
 
   Map<String, dynamic> toJson() => {
         'alarmTone': alarmTone.value,
+        'alarmVolume': alarmVolume,
+        'fadeInSeconds': fadeInSeconds,
         'vibrationPattern': vibrationPattern.value,
         'vibrationOnly': vibrationOnly,
         'soundAlerts': soundAlerts,
@@ -352,8 +394,20 @@ class AlertProfileConfig {
     final vib = raw['vibrationPattern'] is String
         ? VibrationPattern.tryFromString(raw['vibrationPattern'] as String)
         : null;
+    final rawVol = raw['alarmVolume'];
+    final vol = rawVol is num && rawVol.isFinite
+        ? double.parse(
+            math.max(0.1, math.min(1.0, rawVol.toDouble())).toStringAsFixed(2),
+          )
+        : fallback.alarmVolume;
+    final rawFade = raw['fadeInSeconds'];
+    final fade = rawFade is num && rawFade.isFinite
+        ? math.max(0, math.min(60, rawFade.round()))
+        : fallback.fadeInSeconds;
     return AlertProfileConfig(
       alarmTone: tone ?? fallback.alarmTone,
+      alarmVolume: vol,
+      fadeInSeconds: fade,
       vibrationPattern: vib ?? fallback.vibrationPattern,
       vibrationOnly: raw['vibrationOnly'] is bool
           ? raw['vibrationOnly'] as bool
@@ -374,6 +428,8 @@ class AlertProfileConfig {
   bool operator ==(Object other) {
     return other is AlertProfileConfig &&
         other.alarmTone == alarmTone &&
+        (other.alarmVolume - alarmVolume).abs() < 0.001 &&
+        other.fadeInSeconds == fadeInSeconds &&
         other.vibrationPattern == vibrationPattern &&
         other.vibrationOnly == vibrationOnly &&
         other.soundAlerts == soundAlerts &&
@@ -384,6 +440,8 @@ class AlertProfileConfig {
   @override
   int get hashCode => Object.hash(
         alarmTone,
+        (alarmVolume * 100).round(),
+        fadeInSeconds,
         vibrationPattern,
         vibrationOnly,
         soundAlerts,
@@ -396,6 +454,8 @@ AlertProfileConfig defaultAlertProfileConfig(AlertProfile profile) {
   return switch (profile) {
     AlertProfile.soft => const AlertProfileConfig(
         alarmTone: AlarmTone.chime,
+        alarmVolume: 0.60,
+        fadeInSeconds: 15,
         vibrationPattern: VibrationPattern.gentle,
         vibrationOnly: false,
         soundAlerts: true,
@@ -404,6 +464,8 @@ AlertProfileConfig defaultAlertProfileConfig(AlertProfile profile) {
       ),
     AlertProfile.medium => const AlertProfileConfig(
         alarmTone: AlarmTone.defaultTone,
+        alarmVolume: 0.85,
+        fadeInSeconds: 5,
         vibrationPattern: VibrationPattern.rapidPulses,
         vibrationOnly: false,
         soundAlerts: true,
@@ -412,6 +474,8 @@ AlertProfileConfig defaultAlertProfileConfig(AlertProfile profile) {
       ),
     AlertProfile.intense => const AlertProfileConfig(
         alarmTone: AlarmTone.urgent,
+        alarmVolume: 1.0,
+        fadeInSeconds: 0,
         vibrationPattern: VibrationPattern.intense,
         vibrationOnly: false,
         soundAlerts: true,
@@ -443,6 +507,8 @@ StoredPreferences alertProfilePreset(AlertProfile profile) {
   return StoredPreferences(
     alertProfile: profile,
     alarmTone: cfg.alarmTone,
+    alarmVolume: cfg.alarmVolume,
+    fadeInSeconds: cfg.fadeInSeconds,
     vibrationPattern: cfg.vibrationPattern,
     vibrationOnly: cfg.vibrationOnly,
     soundAlerts: cfg.soundAlerts,
@@ -457,6 +523,7 @@ class StoredPreferences {
     this.themeMode,
     this.amoledBlack,
     this.language,
+    this.unitSystem,
     this.backExitBehavior,
     this.keepScreenOnMode,
     this.autoDimSeconds,
@@ -474,6 +541,12 @@ class StoredPreferences {
     this.secondaryLeadMin,
     this.nightBeforeAlertEnabled,
     this.nightBeforeAlertHour,
+    this.nightQuietModeEnabled,
+    this.nightQuietStartHour,
+    this.nightQuietEndHour,
+    this.snoozeMinutes,
+    this.pauseMusicOnAlarm,
+    this.duringCallBehavior,
     this.btCarDisconnectReminder,
     this.btCarDeviceName,
     this.promptParkingNotePhoto,
@@ -481,6 +554,10 @@ class StoredPreferences {
     this.alertProfile,
     this.alertProfiles,
     this.alarmTone,
+    this.alarmToneUri,
+    this.alarmToneLabel,
+    this.alarmVolume,
+    this.fadeInSeconds,
     this.vibrationPattern,
     this.vibrationOnly,
     this.ttsAlerts,
@@ -523,6 +600,7 @@ class StoredPreferences {
   final ThemeModePref? themeMode;
   final bool? amoledBlack;
   final AppLanguagePreference? language;
+  final UnitSystem? unitSystem;
   final BackExitBehavior? backExitBehavior;
   final KeepScreenOnMode? keepScreenOnMode;
   final int? autoDimSeconds;
@@ -540,6 +618,12 @@ class StoredPreferences {
   final int? secondaryLeadMin;
   final bool? nightBeforeAlertEnabled;
   final int? nightBeforeAlertHour;
+  final bool? nightQuietModeEnabled;
+  final int? nightQuietStartHour;
+  final int? nightQuietEndHour;
+  final int? snoozeMinutes;
+  final bool? pauseMusicOnAlarm;
+  final DuringCallBehavior? duringCallBehavior;
   final bool? btCarDisconnectReminder;
   final String? btCarDeviceName;
   final bool? promptParkingNotePhoto;
@@ -547,6 +631,10 @@ class StoredPreferences {
   final AlertProfile? alertProfile;
   final Map<AlertProfile, AlertProfileConfig>? alertProfiles;
   final AlarmTone? alarmTone;
+  final String? alarmToneUri;
+  final String? alarmToneLabel;
+  final double? alarmVolume;
+  final int? fadeInSeconds;
   final VibrationPattern? vibrationPattern;
   final bool? vibrationOnly;
   final bool? ttsAlerts;
@@ -592,6 +680,7 @@ class StoredPreferences {
     if (themeMode != null) out['themeMode'] = themeMode!.value;
     if (amoledBlack != null) out['amoledBlack'] = amoledBlack;
     if (language != null) out['language'] = language!.value;
+    if (unitSystem != null) out['unitSystem'] = unitSystem!.value;
     if (backExitBehavior != null) out['backExitBehavior'] = backExitBehavior!.value;
     if (keepScreenOnMode != null) out['keepScreenOnMode'] = keepScreenOnMode!.value;
     if (autoDimSeconds != null) out['autoDimSeconds'] = autoDimSeconds;
@@ -617,6 +706,24 @@ class StoredPreferences {
     if (nightBeforeAlertHour != null) {
       out['nightBeforeAlertHour'] = nightBeforeAlertHour;
     }
+    if (nightQuietModeEnabled != null) {
+      out['nightQuietModeEnabled'] = nightQuietModeEnabled;
+    }
+    if (nightQuietStartHour != null) {
+      out['nightQuietStartHour'] = nightQuietStartHour;
+    }
+    if (nightQuietEndHour != null) {
+      out['nightQuietEndHour'] = nightQuietEndHour;
+    }
+    if (snoozeMinutes != null) {
+      out['snoozeMinutes'] = snoozeMinutes;
+    }
+    if (pauseMusicOnAlarm != null) {
+      out['pauseMusicOnAlarm'] = pauseMusicOnAlarm;
+    }
+    if (duringCallBehavior != null) {
+      out['duringCallBehavior'] = duringCallBehavior!.value;
+    }
     if (btCarDisconnectReminder != null) {
       out['btCarDisconnectReminder'] = btCarDisconnectReminder;
     }
@@ -637,6 +744,14 @@ class StoredPreferences {
       };
     }
     if (alarmTone != null) out['alarmTone'] = alarmTone!.value;
+    if (alarmToneUri != null && alarmToneUri!.trim().isNotEmpty) {
+      out['alarmToneUri'] = alarmToneUri!.trim();
+    }
+    if (alarmToneLabel != null && alarmToneLabel!.trim().isNotEmpty) {
+      out['alarmToneLabel'] = alarmToneLabel!.trim();
+    }
+    if (alarmVolume != null) out['alarmVolume'] = alarmVolume;
+    if (fadeInSeconds != null) out['fadeInSeconds'] = fadeInSeconds;
     if (vibrationPattern != null) out['vibrationPattern'] = vibrationPattern!.value;
     if (vibrationOnly != null) out['vibrationOnly'] = vibrationOnly;
     if (ttsAlerts != null) out['ttsAlerts'] = ttsAlerts;
@@ -715,6 +830,8 @@ class StoredPreferences {
   StoredPreferences merge(
     StoredPreferences patch, {
     bool clearResidentMiba = false,
+    bool clearAlarmToneUri = false,
+    bool clearTtsVoiceName = false,
   }) {
     final mergedMap = <String, dynamic>{
       ...toJson(),
@@ -725,6 +842,15 @@ class StoredPreferences {
       mergedMap.remove('residentMibaLng');
       mergedMap.remove('residentMibaLabel');
       mergedMap['residentMibaEnabled'] = false;
+    }
+    if (clearAlarmToneUri ||
+        (patch.alarmToneUri != null && patch.alarmToneUri!.trim().isEmpty)) {
+      mergedMap.remove('alarmToneUri');
+      mergedMap.remove('alarmToneLabel');
+    }
+    if (clearTtsVoiceName ||
+        (patch.ttsVoiceName != null && patch.ttsVoiceName!.trim().isEmpty)) {
+      mergedMap.remove('ttsVoiceName');
     }
     if (patch.visibleLayerChips != null) {
       mergedMap['layerChipsVersion'] = currentChipsVersion;
@@ -814,6 +940,9 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final language = raw['language'] is String
       ? AppLanguagePreference.tryFromString(raw['language'] as String)
       : null;
+  final unitSystem = raw['unitSystem'] is String
+      ? UnitSystem.tryFromString(raw['unitSystem'] as String)
+      : null;
   final backExitBehavior = raw['backExitBehavior'] is String
       ? BackExitBehavior.tryFromString(raw['backExitBehavior'] as String)
       : null;
@@ -888,6 +1017,31 @@ StoredPreferences sanitizePreferences(Object? raw) {
   if (rawNightHour is num && rawNightHour.isFinite) {
     nightBeforeAlertHour = math.max(18, math.min(23, rawNightHour.round()));
   }
+  final nightQuietModeEnabled = raw['nightQuietModeEnabled'] is bool
+      ? raw['nightQuietModeEnabled'] as bool
+      : null;
+  int? nightQuietStartHour;
+  final rawQuietStart = raw['nightQuietStartHour'];
+  if (rawQuietStart is num && rawQuietStart.isFinite) {
+    nightQuietStartHour = math.max(0, math.min(23, rawQuietStart.round()));
+  }
+  int? nightQuietEndHour;
+  final rawQuietEnd = raw['nightQuietEndHour'];
+  if (rawQuietEnd is num && rawQuietEnd.isFinite) {
+    nightQuietEndHour = math.max(0, math.min(23, rawQuietEnd.round()));
+  }
+  int? snoozeMinutes;
+  final rawSnooze = raw['snoozeMinutes'];
+  if (rawSnooze is num && rawSnooze.isFinite) {
+    final rounded = rawSnooze.round();
+    snoozeMinutes = const [5, 10, 15].contains(rounded) ? rounded : 10;
+  }
+  final pauseMusicOnAlarm = raw['pauseMusicOnAlarm'] is bool
+      ? raw['pauseMusicOnAlarm'] as bool
+      : null;
+  final duringCallBehavior = raw['duringCallBehavior'] is String
+      ? DuringCallBehavior.tryFromString(raw['duringCallBehavior'] as String)
+      : null;
   final btCarDisconnectReminder = raw['btCarDisconnectReminder'] is bool
       ? raw['btCarDisconnectReminder'] as bool
       : null;
@@ -925,6 +1079,33 @@ StoredPreferences sanitizePreferences(Object? raw) {
   final alarmTone = raw['alarmTone'] is String
       ? AlarmTone.tryFromString(raw['alarmTone'] as String)
       : null;
+  String? alarmToneUri;
+  if (raw['alarmToneUri'] is String) {
+    final trimmed = (raw['alarmToneUri'] as String).trim();
+    if (trimmed.isNotEmpty) {
+      alarmToneUri = trimmed.length > 512 ? trimmed.substring(0, 512) : trimmed;
+    }
+  }
+  String? alarmToneLabel;
+  if (raw['alarmToneLabel'] is String) {
+    final trimmed = (raw['alarmToneLabel'] as String).trim();
+    if (trimmed.isNotEmpty) {
+      alarmToneLabel =
+          trimmed.length > 120 ? trimmed.substring(0, 120) : trimmed;
+    }
+  }
+  double? alarmVolume;
+  final rawAlarmVol = _toFiniteDouble(raw['alarmVolume']);
+  if (rawAlarmVol != null) {
+    alarmVolume = double.parse(
+      math.max(0.1, math.min(1.0, rawAlarmVol)).toStringAsFixed(2),
+    );
+  }
+  int? fadeInSeconds;
+  final rawFade = raw['fadeInSeconds'];
+  if (rawFade is num && rawFade.isFinite) {
+    fadeInSeconds = math.max(0, math.min(60, rawFade.round()));
+  }
   final vibrationPattern = raw['vibrationPattern'] is String
       ? VibrationPattern.tryFromString(raw['vibrationPattern'] as String)
       : null;
@@ -1087,6 +1268,7 @@ StoredPreferences sanitizePreferences(Object? raw) {
     themeMode: themeMode,
     amoledBlack: amoledBlack,
     language: language,
+    unitSystem: unitSystem,
     backExitBehavior: backExitBehavior,
     keepScreenOnMode: keepScreenOnMode,
     autoDimSeconds: autoDimSeconds,
@@ -1104,6 +1286,12 @@ StoredPreferences sanitizePreferences(Object? raw) {
     secondaryLeadMin: secondaryLeadMin,
     nightBeforeAlertEnabled: nightBeforeAlertEnabled,
     nightBeforeAlertHour: nightBeforeAlertHour,
+    nightQuietModeEnabled: nightQuietModeEnabled,
+    nightQuietStartHour: nightQuietStartHour,
+    nightQuietEndHour: nightQuietEndHour,
+    snoozeMinutes: snoozeMinutes,
+    pauseMusicOnAlarm: pauseMusicOnAlarm,
+    duringCallBehavior: duringCallBehavior,
     btCarDisconnectReminder: btCarDisconnectReminder,
     btCarDeviceName: btCarDeviceName,
     promptParkingNotePhoto: promptParkingNotePhoto,
@@ -1111,6 +1299,10 @@ StoredPreferences sanitizePreferences(Object? raw) {
     alertProfile: alertProfile,
     alertProfiles: alertProfiles,
     alarmTone: alarmTone,
+    alarmToneUri: alarmToneUri,
+    alarmToneLabel: alarmToneLabel,
+    alarmVolume: alarmVolume,
+    fadeInSeconds: fadeInSeconds,
     vibrationPattern: vibrationPattern,
     vibrationOnly: vibrationOnly,
     ttsAlerts: ttsAlerts,
@@ -1202,9 +1394,16 @@ class PreferencesRepository {
   Future<StoredPreferences> savePatch(
     StoredPreferences patch, {
     bool clearResidentMiba = false,
+    bool clearAlarmToneUri = false,
+    bool clearTtsVoiceName = false,
   }) async {
     final current = load();
-    final merged = current.merge(patch, clearResidentMiba: clearResidentMiba);
+    final merged = current.merge(
+      patch,
+      clearResidentMiba: clearResidentMiba,
+      clearAlarmToneUri: clearAlarmToneUri,
+      clearTtsVoiceName: clearTtsVoiceName,
+    );
     try {
       await _prefs.setString(prefsStorageKey, jsonEncode(merged.toJson()));
     } catch (_) {

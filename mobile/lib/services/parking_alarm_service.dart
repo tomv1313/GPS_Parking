@@ -210,10 +210,20 @@ class ParkingAlarmService {
     bool showOngoing = true,
     AppLang lang = AppLang.es,
     AlarmTone alarmTone = AlarmTone.defaultTone,
+    String? alarmToneUri,
+    double alarmVolume = 0.85,
+    int fadeInSeconds = 5,
     VibrationPattern vibrationPattern = VibrationPattern.rapidPulses,
     bool vibrationOnly = false,
+    bool pauseMusicOnAlarm = true,
+    DuringCallBehavior duringCallBehavior = DuringCallBehavior.vibrateOnly,
+    int snoozeMinutes = 10,
+    bool nightQuietModeEnabled = false,
+    int nightQuietStartHour = 23,
+    int nightQuietEndHour = 7,
     bool ttsEnabled = false,
     double ttsSpeechRate = 1.0,
+    String? ttsVoiceName,
     bool ttsAudioDucking = true,
     TtsAudioChannel ttsAudioChannel = TtsAudioChannel.navigation,
   }) async {
@@ -352,6 +362,7 @@ class ParkingAlarmService {
       AppLang.pt => 'Abrir mapa',
     };
     final openBlinkayLabel = tr.s('openBlinkay');
+    final snoozeActionLabel = tr.s('snoozeActionLabel', {'mins': snoozeMinutes});
 
     try {
       final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
@@ -366,12 +377,23 @@ class ParkingAlarmService {
           'soundEnabled': soundEnabled,
           'hapticEnabled': hapticEnabled,
           'alarmTone': alarmTone.value,
+          'alarmToneUri': alarmToneUri,
+          'alarmVolume': alarmVolume,
+          'fadeInSeconds': fadeInSeconds,
           'vibrationPattern': vibrationPattern.value,
           'vibrationOnly': vibrationOnly,
+          'pauseMusicOnAlarm': pauseMusicOnAlarm,
+          'duringCallBehavior': duringCallBehavior.value,
+          'snoozeMinutes': snoozeMinutes,
+          'snoozeActionLabel': snoozeActionLabel,
+          'nightQuietModeEnabled': nightQuietModeEnabled,
+          'nightQuietStartHour': nightQuietStartHour,
+          'nightQuietEndHour': nightQuietEndHour,
           'ttsEnabled': ttsEnabled,
           'ttsText': ttsText,
           'ttsLocale': lang.bcp47,
           'ttsSpeechRate': ttsSpeechRate,
+          'ttsVoiceName': ttsVoiceName,
           'ttsAudioDucking': ttsAudioDucking,
           'ttsAudioChannel': ttsAudioChannel.key,
           'markLeftLabel': markLeftLabel,
@@ -427,10 +449,16 @@ class ParkingAlarmService {
     required bool soundEnabled,
     required bool hapticEnabled,
     required AlarmTone alarmTone,
+    String? alarmToneUri,
+    double alarmVolume = 0.85,
+    int fadeInSeconds = 5,
     required VibrationPattern vibrationPattern,
     required bool vibrationOnly,
+    bool pauseMusicOnAlarm = true,
+    DuringCallBehavior duringCallBehavior = DuringCallBehavior.vibrateOnly,
     required bool ttsEnabled,
     double ttsSpeechRate = 1.0,
+    String? ttsVoiceName,
     bool ttsAudioDucking = true,
     TtsAudioChannel ttsAudioChannel = TtsAudioChannel.navigation,
   }) async {
@@ -444,12 +472,18 @@ class ParkingAlarmService {
               'soundEnabled': soundEnabled,
               'hapticEnabled': hapticEnabled,
               'alarmTone': alarmTone.value,
+              'alarmToneUri': alarmToneUri,
+              'alarmVolume': alarmVolume,
+              'fadeInSeconds': fadeInSeconds,
               'vibrationPattern': vibrationPattern.value,
               'vibrationOnly': vibrationOnly,
+              'pauseMusicOnAlarm': pauseMusicOnAlarm,
+              'duringCallBehavior': duringCallBehavior.value,
               'ttsEnabled': ttsEnabled,
               'ttsText': tr.s('testAlarmVoiceText'),
               'ttsLocale': lang.bcp47,
               'ttsSpeechRate': ttsSpeechRate,
+              'ttsVoiceName': ttsVoiceName,
               'ttsAudioDucking': ttsAudioDucking,
               'ttsAudioChannel': ttsAudioChannel.key,
             },
@@ -459,6 +493,75 @@ class ParkingAlarmService {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  Future<bool> stopTestAlarm() async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('stopTestParkingAlarm') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<({String uri, String title})?> pickSystemRingtone({
+    String? currentUri,
+    String? title,
+  }) async {
+    try {
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'pickSystemRingtone',
+        <String, Object?>{
+          'currentUri': currentUri,
+          'title': title,
+        },
+      );
+      if (raw == null) return null;
+      final uri = (raw['uri'] ?? '').toString().trim();
+      final label = (raw['title'] ?? '').toString().trim();
+      if (uri.isEmpty) return null;
+      return (uri: uri, title: label.isEmpty ? uri : label);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<({String uri, String title})?> pickLocalAudioFile() async {
+    try {
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'pickLocalAudioFile',
+      );
+      if (raw == null) return null;
+      final uri = (raw['uri'] ?? '').toString().trim();
+      final label = (raw['title'] ?? '').toString().trim();
+      if (uri.isEmpty) return null;
+      return (uri: uri, title: label.isEmpty ? uri : label);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<List<String>> listTtsVoices() async {
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>(
+        'listTtsVoices',
+      );
+      if (raw == null) return const [];
+      return raw
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
     }
   }
 

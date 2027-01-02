@@ -84,6 +84,11 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   static const List<int> _leadPresets = [10, 15, 20, 30, 45, 60];
   static const List<int> _secondaryLeadPresets = [5, 10, 15, 30];
   static const List<int> _nightHourPresets = [20, 21, 22];
+  static const List<int> _snoozePresets = [5, 10, 15];
+  static const List<int> _hours24 = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  ];
   static const List<int> _stayPresets = [1, 2, 3, 4, 6, 8, 12];
   static const List<int> _autoDimPresets = [0, 30, 60, 120];
   static const List<int> _cacheMaxPresets = [50, 100, 150, 250, 500];
@@ -97,6 +102,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   late ThemeModePref _themeMode;
   late bool _amoledBlack;
   late AppLanguagePreference _languagePref;
+  late UnitSystem _unitSystem;
   late KeepScreenOnMode _keepScreenOnMode;
   late int _autoDimSeconds;
   late PreferredNavApp _preferredNavApp;
@@ -120,12 +126,22 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   late int _secondaryLeadMin;
   late bool _nightBeforeAlertEnabled;
   late int _nightBeforeAlertHour;
+  late bool _nightQuietModeEnabled;
+  late int _nightQuietStartHour;
+  late int _nightQuietEndHour;
+  late int _snoozeMinutes;
+  late bool _pauseMusicOnAlarm;
+  late DuringCallBehavior _duringCallBehavior;
   late bool _btCarDisconnectReminder;
   late bool _promptParkingNotePhoto;
   late bool _autoOfferCalendarIcs;
   late AlertProfile _alertProfile;
   late Map<AlertProfile, AlertProfileConfig> _alertProfiles;
   late AlarmTone _alarmTone;
+  String? _alarmToneUri;
+  String? _alarmToneLabel;
+  late double _alarmVolume;
+  late int _fadeInSeconds;
   late VibrationPattern _vibrationPattern;
   late bool _vibrationOnly;
   late bool _hapticAlerts;
@@ -166,6 +182,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   bool _syncingClock = false;
   bool _cloudBusy = false;
   bool _testingAlarm = false;
+  bool _testAudioActive = false;
   final ValueNotifier<int> _rev = ValueNotifier<int>(0);
 
   @override
@@ -186,6 +203,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   @override
   void dispose() {
+    if (_testAudioActive) {
+      widget.alarmService.stopTestAlarm();
+    }
     _rev.dispose();
     _btDeviceController.dispose();
     super.dispose();
@@ -197,6 +217,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         p.themeMode ?? (darkMode ? ThemeModePref.dark : ThemeModePref.light);
     _amoledBlack = p.amoledBlack ?? false;
     _languagePref = p.language ?? AppLanguagePreference.system;
+    _unitSystem = p.unitSystem ?? UnitSystem.metric;
     _keepScreenOnMode = p.keepScreenOnMode ?? KeepScreenOnMode.never;
     _autoDimSeconds = p.autoDimSeconds ?? 0;
     _preferredNavApp = p.preferredNavApp ?? PreferredNavApp.ask;
@@ -220,18 +241,31 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _secondaryLeadMin = p.secondaryLeadMin ?? 10;
     _nightBeforeAlertEnabled = p.nightBeforeAlertEnabled ?? false;
     _nightBeforeAlertHour = p.nightBeforeAlertHour ?? 21;
+    _nightQuietModeEnabled = p.nightQuietModeEnabled ?? false;
+    _nightQuietStartHour = p.nightQuietStartHour ?? 23;
+    _nightQuietEndHour = p.nightQuietEndHour ?? 7;
+    _snoozeMinutes = p.snoozeMinutes ?? 10;
+    _pauseMusicOnAlarm = p.pauseMusicOnAlarm ?? true;
+    _duringCallBehavior =
+        p.duringCallBehavior ?? DuringCallBehavior.vibrateOnly;
     _btCarDisconnectReminder = p.btCarDisconnectReminder ?? false;
     _btDeviceController.text = p.btCarDeviceName ?? '';
     _promptParkingNotePhoto = p.promptParkingNotePhoto ?? false;
     _autoOfferCalendarIcs = p.autoOfferCalendarIcs ?? false;
     _alertProfile = p.alertProfile ?? AlertProfile.medium;
     _alertProfiles = resolveAlertProfiles(p.alertProfiles);
-    _alarmTone = p.alarmTone ?? AlarmTone.defaultTone;
-    _vibrationPattern = p.vibrationPattern ?? VibrationPattern.rapidPulses;
-    _vibrationOnly = p.vibrationOnly ?? false;
-    _hapticAlerts = p.hapticAlerts ?? true;
-    _soundAlerts = p.soundAlerts ?? true;
-    _ttsAlerts = p.ttsAlerts ?? false;
+    final activeProfCfg = _alertProfiles[_alertProfile]!;
+    _alarmTone = p.alarmTone ?? activeProfCfg.alarmTone;
+    _alarmToneUri = p.alarmToneUri;
+    _alarmToneLabel = p.alarmToneLabel;
+    _alarmVolume = (p.alarmVolume ?? activeProfCfg.alarmVolume).clamp(0.1, 1.0);
+    _fadeInSeconds =
+        (p.fadeInSeconds ?? activeProfCfg.fadeInSeconds).clamp(0, 60);
+    _vibrationPattern = p.vibrationPattern ?? activeProfCfg.vibrationPattern;
+    _vibrationOnly = p.vibrationOnly ?? activeProfCfg.vibrationOnly;
+    _hapticAlerts = p.hapticAlerts ?? activeProfCfg.hapticAlerts;
+    _soundAlerts = p.soundAlerts ?? activeProfCfg.soundAlerts;
+    _ttsAlerts = p.ttsAlerts ?? activeProfCfg.ttsAlerts;
     _confirmFinishSession = p.confirmFinishSession ?? true;
 
     _vehicleProfile = p.vehicleProfile ?? VehicleProfile.car;
@@ -285,6 +319,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         themeMode: _themeMode,
         amoledBlack: _amoledBlack,
         language: _languagePref,
+        unitSystem: _unitSystem,
         keepScreenOnMode: _keepScreenOnMode,
         autoDimSeconds: _autoDimSeconds,
         preferredNavApp: _preferredNavApp,
@@ -302,6 +337,12 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         secondaryLeadMin: _secondaryLeadMin,
         nightBeforeAlertEnabled: _nightBeforeAlertEnabled,
         nightBeforeAlertHour: _nightBeforeAlertHour,
+        nightQuietModeEnabled: _nightQuietModeEnabled,
+        nightQuietStartHour: _nightQuietStartHour,
+        nightQuietEndHour: _nightQuietEndHour,
+        snoozeMinutes: _snoozeMinutes,
+        pauseMusicOnAlarm: _pauseMusicOnAlarm,
+        duringCallBehavior: _duringCallBehavior,
         btCarDisconnectReminder: _btCarDisconnectReminder,
         btCarDeviceName: _btDeviceController.text.trim().isEmpty
             ? null
@@ -311,6 +352,10 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         alertProfile: _alertProfile,
         alertProfiles: _alertProfiles,
         alarmTone: _alarmTone,
+        alarmToneUri: _alarmToneUri,
+        alarmToneLabel: _alarmToneLabel,
+        alarmVolume: _alarmVolume,
+        fadeInSeconds: _fadeInSeconds,
         vibrationPattern: _vibrationPattern,
         vibrationOnly: _vibrationOnly,
         ttsAlerts: _ttsAlerts,
@@ -351,9 +396,30 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     widget.onApplyPatch(patch);
   }
 
-  String _fmtRadius(int m) => m >= 1000
-      ? '${(m / 1000).toStringAsFixed(m % 1000 == 0 ? 0 : 1)} km'
-      : '$m m';
+  String _fmtRadius(int m) {
+    if (_unitSystem == UnitSystem.imperial) {
+      final miles = m / 1609.344;
+      if (miles < 0.1) {
+        final feet = (m * 3.28084 / 10).round() * 10;
+        return '$feet ft';
+      }
+      return '${miles.toStringAsFixed(1)} mi';
+    }
+    return m >= 1000
+        ? '${(m / 1000).toStringAsFixed(m % 1000 == 0 ? 0 : 1)} km'
+        : '$m m';
+  }
+
+  String _fmtHour(int h) => '${h.toString().padLeft(2, '0')}:00';
+
+  String _presetToneLabel(ParkingStrings tr, AlarmTone tone) {
+    return switch (tone) {
+      AlarmTone.defaultTone => tr.s('toneDefault'),
+      AlarmTone.chime => tr.s('toneChime'),
+      AlarmTone.bell => tr.s('toneBell'),
+      AlarmTone.urgent => tr.s('toneUrgent'),
+    };
+  }
 
   void _toggleVisibleChip(LayerChipKey chip) {
     final exists = _visibleLayerChips.contains(chip);
@@ -397,6 +463,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   AlertProfileConfig _currentAlertConfig() => AlertProfileConfig(
         alarmTone: _alarmTone,
+        alarmVolume: _alarmVolume,
+        fadeInSeconds: _fadeInSeconds,
         vibrationPattern: _vibrationPattern,
         vibrationOnly: _vibrationOnly,
         soundAlerts: _soundAlerts,
@@ -411,6 +479,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       _alertProfile = profile;
       _alertProfiles = resolved;
       _alarmTone = cfg.alarmTone;
+      _alarmVolume = cfg.alarmVolume;
+      _fadeInSeconds = cfg.fadeInSeconds;
       _vibrationPattern = cfg.vibrationPattern;
       _vibrationOnly = cfg.vibrationOnly;
       _soundAlerts = cfg.soundAlerts;
@@ -422,6 +492,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         alertProfile: profile,
         alertProfiles: resolved,
         alarmTone: cfg.alarmTone,
+        alarmVolume: cfg.alarmVolume,
+        fadeInSeconds: cfg.fadeInSeconds,
         vibrationPattern: cfg.vibrationPattern,
         vibrationOnly: cfg.vibrationOnly,
         soundAlerts: cfg.soundAlerts,
@@ -433,6 +505,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   void _patchAlertProfileField({
     AlarmTone? alarmTone,
+    double? alarmVolume,
+    int? fadeInSeconds,
     VibrationPattern? vibrationPattern,
     bool? vibrationOnly,
     bool? soundAlerts,
@@ -452,6 +526,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
     final nextCfg = _currentAlertConfig().copyWith(
       alarmTone: alarmTone,
+      alarmVolume: alarmVolume,
+      fadeInSeconds: fadeInSeconds,
       vibrationPattern: effectiveVibPattern,
       vibrationOnly: vibrationOnly,
       soundAlerts: soundAlerts,
@@ -463,6 +539,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     )..[_alertProfile] = nextCfg;
     setState(() {
       _alarmTone = nextCfg.alarmTone;
+      _alarmVolume = nextCfg.alarmVolume;
+      _fadeInSeconds = nextCfg.fadeInSeconds;
       _vibrationPattern = nextCfg.vibrationPattern;
       _vibrationOnly = nextCfg.vibrationOnly;
       _soundAlerts = nextCfg.soundAlerts;
@@ -474,6 +552,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       StoredPreferences(
         alertProfiles: nextProfiles,
         alarmTone: nextCfg.alarmTone,
+        alarmVolume: nextCfg.alarmVolume,
+        fadeInSeconds: nextCfg.fadeInSeconds,
         vibrationPattern: nextCfg.vibrationPattern,
         vibrationOnly: nextCfg.vibrationOnly,
         soundAlerts: nextCfg.soundAlerts,
@@ -494,6 +574,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         alertProfile: _alertProfile,
         alertProfiles: nextProfiles,
         alarmTone: cfg.alarmTone,
+        alarmVolume: cfg.alarmVolume,
+        fadeInSeconds: cfg.fadeInSeconds,
         vibrationPattern: cfg.vibrationPattern,
         vibrationOnly: cfg.vibrationOnly,
         soundAlerts: cfg.soundAlerts,
@@ -523,6 +605,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     setState(() {
       _alertProfiles = nextProfiles;
       _alarmTone = cfg.alarmTone;
+      _alarmVolume = cfg.alarmVolume;
+      _fadeInSeconds = cfg.fadeInSeconds;
       _vibrationPattern = cfg.vibrationPattern;
       _vibrationOnly = cfg.vibrationOnly;
       _soundAlerts = cfg.soundAlerts;
@@ -534,6 +618,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         alertProfile: _alertProfile,
         alertProfiles: nextProfiles,
         alarmTone: cfg.alarmTone,
+        alarmVolume: cfg.alarmVolume,
+        fadeInSeconds: cfg.fadeInSeconds,
         vibrationPattern: cfg.vibrationPattern,
         vibrationOnly: cfg.vibrationOnly,
         soundAlerts: cfg.soundAlerts,
@@ -555,19 +641,182 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     );
   }
 
+  Future<void> _handlePickSystemRingtone(ParkingStrings tr) async {
+    final res = await widget.alarmService.pickSystemRingtone(
+      currentUri: _alarmToneUri,
+      title: tr.s('alarmToneTitle'),
+    );
+    if (res == null || !mounted) return;
+    setState(() {
+      _alarmToneUri = res.uri;
+      _alarmToneLabel = res.title;
+    });
+    _patch(
+      StoredPreferences(
+        alarmToneUri: res.uri,
+        alarmToneLabel: res.title,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr.s('alarmTonePickedToast', {'label': res.title})),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _handlePickLocalAudioFile(ParkingStrings tr) async {
+    final res = await widget.alarmService.pickLocalAudioFile();
+    if (res == null || !mounted) return;
+    setState(() {
+      _alarmToneUri = res.uri;
+      _alarmToneLabel = res.title;
+    });
+    _patch(
+      StoredPreferences(
+        alarmToneUri: res.uri,
+        alarmToneLabel: res.title,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr.s('alarmTonePickedToast', {'label': res.title})),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _handleResetDefaultTone(ParkingStrings tr) {
+    setState(() {
+      _alarmToneUri = null;
+      _alarmToneLabel = null;
+    });
+    _patch(const StoredPreferences(alarmToneUri: '', alarmToneLabel: ''));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr.s('alarmToneResetToast')),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _handlePickTtsVoice(
+    BuildContext dialogHostContext,
+    ParkingStrings tr,
+  ) async {
+    final voices = await widget.alarmService.listTtsVoices();
+    if (!mounted || !dialogHostContext.mounted) return;
+    final customController = TextEditingController(text: _ttsVoiceName ?? '');
+    final picked = await showDialog<String>(
+      context: dialogHostContext,
+      builder: (ctx) {
+        return AlertDialog(
+          title: Text(tr.s('ttsVoicePickerTitle')),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListTile(
+                  key: const ValueKey('tts-voice-option-default'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    _ttsVoiceName == null
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_off_rounded,
+                  ),
+                  title: Text(tr.s('ttsVoiceSystemDefault')),
+                  onTap: () => Navigator.of(ctx).pop(''),
+                ),
+                if (voices.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: voices.length,
+                      itemBuilder: (_, idx) {
+                        final v = voices[idx];
+                        final selected = _ttsVoiceName == v;
+                        return ListTile(
+                          key: ValueKey('tts-voice-option-$idx'),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            selected
+                                ? Icons.radio_button_checked_rounded
+                                : Icons.radio_button_off_rounded,
+                          ),
+                          title: Text(v, overflow: TextOverflow.ellipsis),
+                          onTap: () => Navigator.of(ctx).pop(v),
+                        );
+                      },
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: TextField(
+                      key: const ValueKey('tts-voice-custom-input'),
+                      controller: customController,
+                      maxLength: 80,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        counterText: '',
+                        hintText: tr.s('ttsVoiceCustomHint'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(tr.s('cancel')),
+            ),
+            if (voices.isEmpty)
+              FilledButton(
+                key: const ValueKey('tts-voice-custom-save-btn'),
+                onPressed: () =>
+                    Navigator.of(ctx).pop(customController.text.trim()),
+                child: Text(tr.s('saveAlertProfileBtn')),
+              ),
+          ],
+        );
+      },
+    );
+    customController.dispose();
+    if (picked == null || !mounted) return;
+    final clean = picked.trim();
+    setState(() => _ttsVoiceName = clean.isEmpty ? null : clean);
+    _patch(StoredPreferences(ttsVoiceName: clean));
+  }
+
   Future<void> _handleTestAlarm(ParkingStrings tr) async {
     if (_testingAlarm) return;
-    setState(() => _testingAlarm = true);
+    setState(() {
+      _testingAlarm = true;
+      _testAudioActive = _soundAlerts && !_vibrationOnly;
+    });
     try {
       await widget.alarmService.testAlarm(
         lang: _effectiveLang,
         soundEnabled: _soundAlerts,
         hapticEnabled: _hapticAlerts,
         alarmTone: _alarmTone,
+        alarmToneUri: _alarmToneUri,
+        alarmVolume: _alarmVolume,
+        fadeInSeconds: _fadeInSeconds,
         vibrationPattern: _vibrationPattern,
         vibrationOnly: _vibrationOnly,
+        pauseMusicOnAlarm: _pauseMusicOnAlarm,
+        duringCallBehavior: _duringCallBehavior,
         ttsEnabled: _ttsAlerts,
         ttsSpeechRate: _ttsSpeechRate,
+        ttsVoiceName: _ttsVoiceName,
         ttsAudioDucking: _ttsAudioDucking,
         ttsAudioChannel: _ttsAudioChannel,
       );
@@ -581,6 +830,11 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     } finally {
       if (mounted) setState(() => _testingAlarm = false);
     }
+  }
+
+  Future<void> _handleStopTestAlarm() async {
+    await widget.alarmService.stopTestAlarm();
+    if (mounted) setState(() => _testAudioActive = false);
   }
 
   Future<void> _handleExportJson(ParkingStrings tr) async {
@@ -911,28 +1165,28 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       ),
       // 2. Alerts & Reminders
       entry(
-        title: '${tr.s('alertProfileTitle')} · ${tr.s('testAlarmBtn')}',
+        title: '${tr.s('alertProfileTitle')} · ${tr.s('alarmToneTitle')}',
         categoryLabel: tr.s('catAlerts'),
         icon: Icons.tune_rounded,
         keywords:
-            'perfil profile suave medio intenso probar test testar tono tone vibracion vibration sonido sound alarma alarme',
+            'perfil profile suave medio intenso probar test testar tono tone ringtone cancion song audio volumen volume fade progresivo vibracion vibration continua continuous sonido sound alarma alarme pausar musica llamada call',
         section: _ParkingSettingsSection.alerts,
       ),
       entry(
         title:
-            '${tr.s('autoReminderTitle')} · ${tr.s('escalatedRemindersTitle')}',
+            '${tr.s('autoReminderTitle')} · ${tr.s('nightQuietModeTitle')} · ${tr.s('snoozeDurationTitle')}',
         categoryLabel: tr.s('catAlerts'),
         icon: Icons.notifications_active_outlined,
         keywords:
-            'recordatorio reminder preaviso doble alarma alarme estadia stay horas minutos noche feria fiab avenida',
+            'recordatorio reminder preaviso doble alarma alarme estadia stay horas minutos posponer snooze silencio nocturno quiet night noche feria fiab avenida',
         section: _ParkingSettingsSection.alerts,
       ),
       entry(
-        title: '${tr.s('ttsAlertsTitle')} · ${tr.s('ttsSpeechRateTitle')}',
+        title: '${tr.s('ttsAlertsTitle')} · ${tr.s('ttsVoiceTitle')}',
         categoryLabel: tr.s('catAlerts'),
         icon: Icons.record_voice_over_outlined,
         keywords:
-            'tts voz voice velocidad speech rate ducking atenuar musica canal channel audio',
+            'tts voz voice elegir selector velocidad speech rate ducking atenuar musica canal channel audio',
         section: _ParkingSettingsSection.alerts,
       ),
       entry(
@@ -972,11 +1226,11 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       // 4. Appearance, Language & Interface
       entry(
         title:
-            '${tr.s('languageTitle')} · ${tr.s('themeModeTitle')} · ${tr.s('amoledTitle')}',
+            '${tr.s('languageTitle')} · ${tr.s('unitSystemTitle')} · ${tr.s('themeModeTitle')}',
         categoryLabel: tr.s('catAppearance'),
         icon: Icons.palette_outlined,
         keywords:
-            'idioma language espanol english portugues tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
+            'idioma language espanol english portugues unidades units metrico metric imperial km millas miles pies feet tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
         section: _ParkingSettingsSection.appearance,
       ),
       entry(
@@ -1130,6 +1384,27 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               if (next == null) return;
               setState(() => _languagePref = next);
               _patch(StoredPreferences(language: next));
+            },
+          ),
+          BaquiaSettingsDropdownTile<UnitSystem>(
+            icon: Icons.straighten_rounded,
+            title: tr.s('unitSystemTitle'),
+            dropdownKey: const ValueKey('settings-unit-system-dropdown'),
+            value: _unitSystem,
+            items: [
+              DropdownMenuItem(
+                value: UnitSystem.metric,
+                child: Text(tr.s('unitMetric')),
+              ),
+              DropdownMenuItem(
+                value: UnitSystem.imperial,
+                child: Text(tr.s('unitImperial')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _unitSystem = next);
+              _patch(StoredPreferences(unitSystem: next));
             },
           ),
           BaquiaSettingsSegmentedTile<ThemeModePref>(
@@ -1378,6 +1653,13 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     final isCustomized = isAlertProfileCustomized(_alertProfiles, _alertProfile);
     final notifOk = _notifPermission ?? false;
     final exactOk = _exactAlarmGranted ?? false;
+    final hasCustomToneUri =
+        _alarmToneUri != null && _alarmToneUri!.trim().isNotEmpty;
+    final activeToneDisplay = hasCustomToneUri
+        ? (_alarmToneLabel?.trim().isNotEmpty == true
+            ? _alarmToneLabel!.trim()
+            : _alarmToneUri!.trim())
+        : '${tr.s('alarmToneSystemDefault')} · ${_presetToneLabel(tr, _alarmTone)}';
 
     return [
       BaquiaAlertProfilesCard<AlertProfile>(
@@ -1404,6 +1686,17 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         testButtonLabel: tr.s('testAlarmBtn'),
         testButtonKey: const ValueKey('settings-test-alarm-btn'),
         onTestProfile: _testingAlarm ? null : () => _handleTestAlarm(tr),
+        extraChild: _testAudioActive
+            ? Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const ValueKey('settings-stop-test-alarm-btn'),
+                  onPressed: _handleStopTestAlarm,
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  label: Text(tr.s('stopTestAlarmBtn')),
+                ),
+              )
+            : null,
         saveButtonLabel: tr.s('saveAlertProfileBtn'),
         saveButtonKey: const ValueKey('save-alert-profile-btn'),
         onSaveProfile: () => _saveActiveAlertProfile(tr),
@@ -1420,13 +1713,24 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       ),
       BaquiaSettingsCard(
         children: [
-          BaquiaSettingsDropdownTile<AlarmTone>(
-            icon: Icons.music_note_outlined,
+          BaquiaTonePickerTile<AlarmTone>(
             title: tr.s('alarmToneTitle'),
-            dropdownKey: const ValueKey('settings-alarm-tone-dropdown'),
-            value: _alarmTone,
+            activeToneLabel: activeToneDisplay,
+            phoneTonesLabel: tr.s('phoneTonesBtn'),
+            audioFileLabel: tr.s('songAudioBtn'),
+            defaultButtonLabel: tr.s('toneResetDefaultBtn'),
+            hasCustomTone: hasCustomToneUri,
             enabled: !_vibrationOnly,
-            items: [
+            phoneTonesButtonKey: const ValueKey('settings-phone-tones-btn'),
+            audioFileButtonKey: const ValueKey('settings-audio-file-btn'),
+            resetButtonKey: const ValueKey('settings-tone-default-btn'),
+            onPickSystemRingtone: () => _handlePickSystemRingtone(tr),
+            onPickLocalAudioFile: () => _handlePickLocalAudioFile(tr),
+            onResetDefaultTone: () => _handleResetDefaultTone(tr),
+            presetHelperLabel: tr.s('alarmTonePresetLabel'),
+            presetDropdownKey: const ValueKey('settings-alarm-tone-dropdown'),
+            presetValue: _alarmTone,
+            presetItems: [
               DropdownMenuItem(
                 value: AlarmTone.defaultTone,
                 child: Text(tr.s('toneDefault')),
@@ -1444,10 +1748,45 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 child: Text(tr.s('toneUrgent')),
               ),
             ],
-            onChanged: (next) {
+            onPresetChanged: (next) {
               if (next != null) _patchAlertProfileField(alarmTone: next);
             },
           ),
+          if (!_vibrationOnly)
+            BaquiaSettingsSliderTile(
+              icon: Icons.volume_up_outlined,
+              title: tr.s('alarmVolumeTitle'),
+              valueLabel: '${(_alarmVolume * 100).round()}%',
+              sliderKey: const ValueKey('settings-alarm-volume-slider'),
+              value: _alarmVolume.clamp(0.1, 1.0),
+              min: 0.1,
+              max: 1.0,
+              divisions: 9,
+              onChanged: (v) {
+                final snapped = double.parse(v.toStringAsFixed(2));
+                setState(() => _alarmVolume = snapped);
+              },
+              onChangeEnd: (v) {
+                final snapped = double.parse(v.toStringAsFixed(2));
+                _patchAlertProfileField(alarmVolume: snapped);
+              },
+            ),
+          if (!_vibrationOnly)
+            BaquiaSettingsSliderTile(
+              icon: Icons.trending_up_rounded,
+              title: tr.s('fadeInTitle'),
+              valueLabel: _fadeInSeconds == 0
+                  ? '0 s'
+                  : tr.s('fadeInValue', {'sec': _fadeInSeconds}),
+              sliderKey: const ValueKey('settings-fade-in-slider'),
+              value: _fadeInSeconds.toDouble().clamp(0, 60),
+              min: 0,
+              max: 60,
+              divisions: 12,
+              onChanged: (v) => setState(() => _fadeInSeconds = v.round()),
+              onChangeEnd: (v) =>
+                  _patchAlertProfileField(fadeInSeconds: v.round()),
+            ),
           BaquiaSettingsDropdownTile<VibrationPattern>(
             icon: Icons.vibration_rounded,
             title: tr.s('vibrationPatternTitle'),
@@ -1465,6 +1804,10 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               DropdownMenuItem(
                 value: VibrationPattern.rapidPulses,
                 child: Text(tr.s('vibRapid')),
+              ),
+              DropdownMenuItem(
+                value: VibrationPattern.continuous,
+                child: Text(tr.s('vibContinuous')),
               ),
               DropdownMenuItem(
                 value: VibrationPattern.intense,
@@ -1503,6 +1846,43 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             onChanged: (v) => _patchAlertProfileField(hapticAlerts: v),
           ),
           BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-pause-music-tile'),
+            icon: Icons.music_off_outlined,
+            title: tr.s('pauseMusicTitle'),
+            subtitle: tr.s('pauseMusicSub'),
+            value: _pauseMusicOnAlarm,
+            enabled: !_vibrationOnly,
+            onChanged: (v) {
+              setState(() => _pauseMusicOnAlarm = v);
+              _patch(StoredPreferences(pauseMusicOnAlarm: v));
+            },
+          ),
+          BaquiaSettingsDropdownTile<DuringCallBehavior>(
+            icon: Icons.call_outlined,
+            title: tr.s('duringCallTitle'),
+            dropdownKey: const ValueKey('settings-during-call-dropdown'),
+            value: _duringCallBehavior,
+            items: [
+              DropdownMenuItem(
+                value: DuringCallBehavior.vibrateOnly,
+                child: Text(tr.s('duringCallVibrateOnly')),
+              ),
+              DropdownMenuItem(
+                value: DuringCallBehavior.softInEar,
+                child: Text(tr.s('duringCallSoftInEar')),
+              ),
+              DropdownMenuItem(
+                value: DuringCallBehavior.normal,
+                child: Text(tr.s('duringCallNormal')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _duringCallBehavior = next);
+              _patch(StoredPreferences(duringCallBehavior: next));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-tts-tile'),
             icon: Icons.record_voice_over_outlined,
             title: tr.s('ttsAlertsTitle'),
@@ -1527,6 +1907,16 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 setState(() => _ttsSpeechRate = snapped);
                 _patch(StoredPreferences(ttsSpeechRate: snapped));
               },
+            ),
+          if (_ttsAlerts)
+            BaquiaSettingsActionTile(
+              key: const ValueKey('settings-tts-voice-tile'),
+              icon: Icons.voice_chat_outlined,
+              title: tr.s('ttsVoiceTitle'),
+              subtitle: _ttsVoiceName?.trim().isNotEmpty == true
+                  ? _ttsVoiceName!.trim()
+                  : tr.s('ttsVoiceSystemDefault'),
+              onTap: () => _handlePickTtsVoice(context, tr),
             ),
           if (_ttsAlerts)
             BaquiaSettingsSwitchTile(
@@ -1614,6 +2004,68 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               _patch(StoredPreferences(remLeadMin: m));
             },
           ),
+          BaquiaChipGroupTile<int>(
+            icon: Icons.snooze_rounded,
+            title: tr.s('snoozeDurationTitle'),
+            subtitle: tr.s('snoozeDurationSub'),
+            selectedValue: _snoozePresets.contains(_snoozeMinutes)
+                ? _snoozeMinutes
+                : 10,
+            options: [
+              for (final mins in _snoozePresets)
+                BaquiaChipOption(
+                  value: mins,
+                  label: '$mins min',
+                  chipKey: ValueKey('settings-snooze-$mins'),
+                ),
+            ],
+            onSelected: (mins) {
+              setState(() => _snoozeMinutes = mins);
+              _patch(StoredPreferences(snoozeMinutes: mins));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-night-quiet-tile'),
+            icon: Icons.bedtime_outlined,
+            title: tr.s('nightQuietModeTitle'),
+            subtitle: tr.s('nightQuietModeSub'),
+            value: _nightQuietModeEnabled,
+            onChanged: (v) {
+              setState(() => _nightQuietModeEnabled = v);
+              _patch(StoredPreferences(nightQuietModeEnabled: v));
+            },
+          ),
+          if (_nightQuietModeEnabled)
+            BaquiaDualDropdownTile<int>(
+              icon: Icons.schedule_outlined,
+              title: tr.s('nightQuietRangeTitle'),
+              firstLabel: tr.s('nightQuietFromLabel'),
+              firstDropdownKey:
+                  const ValueKey('settings-night-quiet-start-dropdown'),
+              firstValue: _nightQuietStartHour.clamp(0, 23),
+              firstItems: [
+                for (final hr in _hours24)
+                  DropdownMenuItem(value: hr, child: Text(_fmtHour(hr))),
+              ],
+              onFirstChanged: (hr) {
+                if (hr == null) return;
+                setState(() => _nightQuietStartHour = hr);
+                _patch(StoredPreferences(nightQuietStartHour: hr));
+              },
+              secondLabel: tr.s('nightQuietToLabel'),
+              secondDropdownKey:
+                  const ValueKey('settings-night-quiet-end-dropdown'),
+              secondValue: _nightQuietEndHour.clamp(0, 23),
+              secondItems: [
+                for (final hr in _hours24)
+                  DropdownMenuItem(value: hr, child: Text(_fmtHour(hr))),
+              ],
+              onSecondChanged: (hr) {
+                if (hr == null) return;
+                setState(() => _nightQuietEndHour = hr);
+                _patch(StoredPreferences(nightQuietEndHour: hr));
+              },
+            ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-escalated-reminders-tile'),
             icon: Icons.notifications_active_outlined,

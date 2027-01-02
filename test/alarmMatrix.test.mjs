@@ -9,17 +9,22 @@ import {
 import {
   applyAlertProfile,
   defaultAlertProfileConfig,
+  exportPreferencesJson,
   isAlertProfileCustomized,
+  parseImportedPreferencesJson,
   resetAlertProfiles,
   resolveAlertProfiles,
   saveAlertProfileConfig,
 } from '../src/core/preferences.ts';
+import { formatRouteDistance } from '../src/core/routing.ts';
 
 test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independent edits, switches & resets', () => {
   // 1. Verify factory defaults across all 3 profiles
   const defaults = resolveAlertProfiles(undefined);
   assert.deepEqual(defaults.soft, {
     alarmTone: 'chime',
+    alarmVolume: 0.6,
+    fadeInSeconds: 15,
     vibrationPattern: 'gentle',
     vibrationOnly: false,
     soundAlerts: true,
@@ -28,6 +33,8 @@ test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independ
   });
   assert.deepEqual(defaults.medium, {
     alarmTone: 'default',
+    alarmVolume: 0.85,
+    fadeInSeconds: 5,
     vibrationPattern: 'rapidPulses',
     vibrationOnly: false,
     soundAlerts: true,
@@ -36,6 +43,8 @@ test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independ
   });
   assert.deepEqual(defaults.intense, {
     alarmTone: 'urgent',
+    alarmVolume: 1.0,
+    fadeInSeconds: 0,
     vibrationPattern: 'intense',
     vibrationOnly: false,
     soundAlerts: true,
@@ -49,10 +58,25 @@ test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independ
     alertProfiles: defaults,
     ...defaults.soft,
   };
-  state = { ...state, ...saveAlertProfileConfig(state, { vibrationOnly: true, soundAlerts: false }) };
+  state = {
+    ...state,
+    ...saveAlertProfileConfig(state, {
+      vibrationOnly: true,
+      soundAlerts: false,
+      alarmVolume: 0.45,
+      fadeInSeconds: 25,
+    }),
+  };
 
   state = { ...state, ...applyAlertProfile(state, 'medium') };
-  state = { ...state, ...saveAlertProfileConfig(state, { alarmTone: 'bell', ttsAlerts: true }) };
+  state = {
+    ...state,
+    ...saveAlertProfileConfig(state, {
+      alarmTone: 'bell',
+      vibrationPattern: 'continuous',
+      ttsAlerts: true,
+    }),
+  };
 
   state = { ...state, ...applyAlertProfile(state, 'intense') };
   state = { ...state, ...saveAlertProfileConfig(state, { alarmTone: 'chime', vibrationPattern: 'off' }) };
@@ -65,9 +89,12 @@ test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independ
   const backSoft = applyAlertProfile(state, 'soft');
   assert.equal(backSoft.vibrationOnly, true);
   assert.equal(backSoft.soundAlerts, false);
+  assert.equal(backSoft.alarmVolume, 0.45);
+  assert.equal(backSoft.fadeInSeconds, 25);
 
   const backMedium = applyAlertProfile(state, 'medium');
   assert.equal(backMedium.alarmTone, 'bell');
+  assert.equal(backMedium.vibrationPattern, 'continuous');
   assert.equal(backMedium.ttsAlerts, true);
 
   const backIntense = applyAlertProfile(state, 'intense');
@@ -87,6 +114,8 @@ test('Alarm Matrix — All 3 profiles (soft, medium, intense) defaults, independ
   assert.equal(isAlertProfileCustomized(resetAll.alertProfiles, 'medium'), false);
   assert.equal(isAlertProfileCustomized(resetAll.alertProfiles, 'intense'), false);
   assert.equal(resetAll.alarmTone, 'urgent');
+  assert.equal(resetAll.alarmVolume, 1.0);
+  assert.equal(resetAll.fadeInSeconds, 0);
   assert.equal(resetAll.ttsAlerts, true);
 });
 
@@ -189,4 +218,41 @@ test('Alarm Matrix — Mode 1 (Estimated Duration) vs Mode 2 (Fixed Departure & 
     start09,
   );
   assert.equal(tOff, null);
+});
+
+test('Alarm Tones, Quiet Hours, Call Behavior, Snooze & UnitSystem JSON round-trip + imperial distance formatting', () => {
+  const exported = exportPreferencesJson({
+    unitSystem: 'imperial',
+    alarmToneUri: 'content://media/internal/audio/media/99',
+    alarmToneLabel: 'Morning Breeze',
+    alarmVolume: 0.75,
+    fadeInSeconds: 20,
+    vibrationPattern: 'continuous',
+    pauseMusicOnAlarm: false,
+    duringCallBehavior: 'softInEar',
+    snoozeMinutes: 15,
+    nightQuietModeEnabled: true,
+    nightQuietStartHour: 22,
+    nightQuietEndHour: 6,
+    ttsVoiceName: 'es-ar-x-local',
+  });
+  const parsed = parseImportedPreferencesJson(exported);
+  assert.equal(parsed.unitSystem, 'imperial');
+  assert.equal(parsed.alarmToneUri, 'content://media/internal/audio/media/99');
+  assert.equal(parsed.alarmToneLabel, 'Morning Breeze');
+  assert.equal(parsed.alarmVolume, 0.75);
+  assert.equal(parsed.fadeInSeconds, 20);
+  assert.equal(parsed.vibrationPattern, 'continuous');
+  assert.equal(parsed.pauseMusicOnAlarm, false);
+  assert.equal(parsed.duringCallBehavior, 'softInEar');
+  assert.equal(parsed.snoozeMinutes, 15);
+  assert.equal(parsed.nightQuietModeEnabled, true);
+  assert.equal(parsed.nightQuietStartHour, 22);
+  assert.equal(parsed.nightQuietEndHour, 6);
+  assert.equal(parsed.ttsVoiceName, 'es-ar-x-local');
+
+  assert.equal(formatRouteDistance(420, 'metric'), '420 m');
+  assert.equal(formatRouteDistance(1500, 'metric'), '1.5 km');
+  assert.equal(formatRouteDistance(100, 'imperial'), '330 ft');
+  assert.equal(formatRouteDistance(1609.344, 'imperial'), '1.0 mi');
 });

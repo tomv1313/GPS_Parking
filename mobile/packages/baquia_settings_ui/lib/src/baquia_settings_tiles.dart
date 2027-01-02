@@ -249,6 +249,7 @@ class BaquiaSettingsSliderTile extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
+    this.onChangeEnd,
     this.divisions,
     this.label,
     this.valueLabel,
@@ -267,6 +268,7 @@ class BaquiaSettingsSliderTile extends StatelessWidget {
   final String? valueLabel;
   final String? subtitle;
   final ValueChanged<double>? onChanged;
+  final ValueChanged<double>? onChangeEnd;
   final Key? sliderKey;
   final bool enabled;
 
@@ -305,6 +307,7 @@ class BaquiaSettingsSliderTile extends StatelessWidget {
             divisions: divisions,
             label: label ?? valueLabel,
             onChanged: enabled ? onChanged : null,
+            onChangeEnd: enabled ? onChangeEnd : null,
           ),
         ],
       ),
@@ -409,6 +412,366 @@ class BaquiaSettingsSegmentedTile<T> extends StatelessWidget {
             onSelectionChanged: (set) {
               if (set.isNotEmpty) onSelectionChanged(set.first);
             },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Alarm tone picker matching Baquía Alarma GPS 1:1 (active tone label +
+/// Phone ringtones button + Song/audio file button + Reset to default button),
+/// plus an optional built-in preset selector when no custom URI is active.
+class BaquiaTonePickerTile<T> extends StatelessWidget {
+  const BaquiaTonePickerTile({
+    super.key,
+    required this.title,
+    required this.activeToneLabel,
+    required this.phoneTonesLabel,
+    required this.audioFileLabel,
+    required this.defaultButtonLabel,
+    this.hasCustomTone = false,
+    this.enabled = true,
+    this.onPickSystemRingtone,
+    this.onPickLocalAudioFile,
+    this.onResetDefaultTone,
+    this.phoneTonesButtonKey,
+    this.audioFileButtonKey,
+    this.resetButtonKey,
+    this.presetValue,
+    this.presetItems,
+    this.onPresetChanged,
+    this.presetDropdownKey,
+    this.presetHelperLabel,
+  });
+
+  final String title;
+  final String activeToneLabel;
+  final String phoneTonesLabel;
+  final String audioFileLabel;
+  final String defaultButtonLabel;
+  final bool hasCustomTone;
+  final bool enabled;
+  final VoidCallback? onPickSystemRingtone;
+  final VoidCallback? onPickLocalAudioFile;
+  final VoidCallback? onResetDefaultTone;
+  final Key? phoneTonesButtonKey;
+  final Key? audioFileButtonKey;
+  final Key? resetButtonKey;
+  final T? presetValue;
+  final List<DropdownMenuItem<T>>? presetItems;
+  final ValueChanged<T?>? onPresetChanged;
+  final Key? presetDropdownKey;
+  final String? presetHelperLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasPresets = presetItems != null &&
+        presetItems!.isNotEmpty &&
+        presetValue != null &&
+        onPresetChanged != null;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          enabled: enabled,
+          leading: const Icon(Icons.music_note_outlined),
+          title: Text(title),
+          subtitle: Text(
+            activeToneLabel,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (hasPresets && !hasCustomTone)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(56, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (presetHelperLabel != null && presetHelperLabel!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      presetHelperLabel!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                DropdownButton<T>(
+                  key: presetDropdownKey,
+                  value: presetValue,
+                  isExpanded: true,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  items: presetItems,
+                  onChanged: enabled ? onPresetChanged : null,
+                ),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (onPickSystemRingtone != null)
+                OutlinedButton.icon(
+                  key: phoneTonesButtonKey,
+                  onPressed: enabled ? onPickSystemRingtone : null,
+                  icon: const Icon(
+                    Icons.notifications_active_outlined,
+                    size: 18,
+                  ),
+                  label: Text(phoneTonesLabel),
+                ),
+              if (onPickLocalAudioFile != null)
+                OutlinedButton.icon(
+                  key: audioFileButtonKey,
+                  onPressed: enabled ? onPickLocalAudioFile : null,
+                  icon: const Icon(Icons.audio_file_outlined, size: 18),
+                  label: Text(audioFileLabel),
+                ),
+              if (hasCustomTone && onResetDefaultTone != null)
+                TextButton(
+                  key: resetButtonKey,
+                  onPressed: enabled ? onResetDefaultTone : null,
+                  child: Text(defaultButtonLabel),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Option entry for [BaquiaChipGroupTile].
+class BaquiaChipOption<T> {
+  const BaquiaChipOption({
+    required this.value,
+    required this.label,
+    this.chipKey,
+  });
+
+  final T value;
+  final String label;
+  final Key? chipKey;
+}
+
+/// Reusable ChoiceChip / FilterChip group row inside a settings card.
+/// Covers Baquía Radar (TTC seconds, mobile report TTL, auto-dim, radar types)
+/// and Baquía Estacionar (stay hours, reminder lead, snooze, nearby radius).
+class BaquiaChipGroupTile<T> extends StatelessWidget {
+  const BaquiaChipGroupTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.options,
+    this.selectedValue,
+    this.onSelected,
+    this.selectedValues,
+    this.onMultiToggle,
+    this.subtitle,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final List<BaquiaChipOption<T>> options;
+  final T? selectedValue;
+  final ValueChanged<T>? onSelected;
+  final Set<T>? selectedValues;
+  final void Function(T value, bool selected)? onMultiToggle;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isMulti = selectedValues != null && onMultiToggle != null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.textTheme.bodyLarge),
+                    if (subtitle != null && subtitle!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          subtitle!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final opt in options)
+                if (isMulti)
+                  FilterChip(
+                    key: opt.chipKey,
+                    label: Text(opt.label),
+                    selected: selectedValues!.contains(opt.value),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: enabled
+                        ? (v) => onMultiToggle!(opt.value, v)
+                        : null,
+                  )
+                else
+                  ChoiceChip(
+                    key: opt.chipKey,
+                    label: Text(opt.label),
+                    selected: selectedValue == opt.value,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: enabled && onSelected != null
+                        ? (_) => onSelected!(opt.value)
+                        : null,
+                  ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Side-by-side dual outlined dropdowns inside a settings card.
+/// Covers Night Quiet Hours (Start / End) across Baquía Radar & Estacionar.
+class BaquiaDualDropdownTile<T> extends StatelessWidget {
+  const BaquiaDualDropdownTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.firstLabel,
+    required this.firstValue,
+    required this.firstItems,
+    required this.onFirstChanged,
+    required this.secondLabel,
+    required this.secondValue,
+    required this.secondItems,
+    required this.onSecondChanged,
+    this.subtitle,
+    this.firstDropdownKey,
+    this.secondDropdownKey,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final String firstLabel;
+  final T firstValue;
+  final List<DropdownMenuItem<T>> firstItems;
+  final ValueChanged<T?> onFirstChanged;
+  final String secondLabel;
+  final T secondValue;
+  final List<DropdownMenuItem<T>> secondItems;
+  final ValueChanged<T?> onSecondChanged;
+  final Key? firstDropdownKey;
+  final Key? secondDropdownKey;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.textTheme.bodyLarge),
+                    if (subtitle != null && subtitle!.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          subtitle!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<T>(
+                  key: firstDropdownKey,
+                  initialValue: firstValue,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: firstLabel,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  items: firstItems,
+                  onChanged: enabled ? onFirstChanged : null,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownButtonFormField<T>(
+                  key: secondDropdownKey,
+                  initialValue: secondValue,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: secondLabel,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  items: secondItems,
+                  onChanged: enabled ? onSecondChanged : null,
+                ),
+              ),
+            ],
           ),
         ],
       ),

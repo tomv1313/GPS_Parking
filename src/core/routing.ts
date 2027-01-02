@@ -123,7 +123,18 @@ export function computeRouteBounds(route: ParkingRouteResult): [[number, number]
   ];
 }
 
-export function formatRouteDistance(meters: number): string {
+export function formatRouteDistance(
+  meters: number,
+  unitSystem: 'metric' | 'imperial' = 'metric',
+): string {
+  if (unitSystem === 'imperial') {
+    const miles = meters / 1609.344;
+    if (miles < 0.1) {
+      const feet = meters * 3.28084;
+      return `${Math.max(30, Math.round(feet / 10) * 10)} ft`;
+    }
+    return `${miles.toFixed(1)} mi`;
+  }
   if (meters < 1000) {
     return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
   }

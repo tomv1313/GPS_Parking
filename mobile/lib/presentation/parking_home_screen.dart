@@ -89,6 +89,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   ThemeModePref _themeMode = ThemeModePref.light;
   bool _amoledBlack = false;
   AppLanguagePreference _languagePref = AppLanguagePreference.system;
+  UnitSystem _unitSystem = UnitSystem.metric;
   KeepScreenOnMode _keepScreenOnMode = KeepScreenOnMode.never;
   int _autoDimSeconds = 0;
   PreferredNavApp _preferredNavApp = PreferredNavApp.ask;
@@ -108,6 +109,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   int _secondaryLeadMin = 10;
   bool _nightBeforeAlertEnabled = false;
   int _nightBeforeAlertHour = 21;
+  bool _nightQuietModeEnabled = false;
+  int _nightQuietStartHour = 23;
+  int _nightQuietEndHour = 7;
+  int _snoozeMinutes = 10;
+  bool _pauseMusicOnAlarm = true;
+  DuringCallBehavior _duringCallBehavior = DuringCallBehavior.vibrateOnly;
   bool _btCarDisconnectReminder = false;
   String? _btCarDeviceName;
   bool _promptParkingNotePhoto = false;
@@ -116,6 +123,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   Map<AlertProfile, AlertProfileConfig> _alertProfiles =
       resolveAlertProfiles(null);
   AlarmTone _alarmTone = AlarmTone.defaultTone;
+  String? _alarmToneUri;
+  String? _alarmToneLabel;
+  double _alarmVolume = 0.85;
+  int _fadeInSeconds = 5;
   VibrationPattern _vibrationPattern = VibrationPattern.rapidPulses;
   bool _vibrationOnly = false;
   bool _ttsAlerts = false;
@@ -267,6 +278,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       themeMode: _themeMode,
       amoledBlack: _amoledBlack,
       language: _languagePref,
+      unitSystem: _unitSystem,
       keepScreenOnMode: _keepScreenOnMode,
       autoDimSeconds: _autoDimSeconds,
       preferredNavApp: _preferredNavApp,
@@ -286,6 +298,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       secondaryLeadMin: _secondaryLeadMin,
       nightBeforeAlertEnabled: _nightBeforeAlertEnabled,
       nightBeforeAlertHour: _nightBeforeAlertHour,
+      nightQuietModeEnabled: _nightQuietModeEnabled,
+      nightQuietStartHour: _nightQuietStartHour,
+      nightQuietEndHour: _nightQuietEndHour,
+      snoozeMinutes: _snoozeMinutes,
+      pauseMusicOnAlarm: _pauseMusicOnAlarm,
+      duringCallBehavior: _duringCallBehavior,
       btCarDisconnectReminder: _btCarDisconnectReminder,
       btCarDeviceName: _btCarDeviceName,
       promptParkingNotePhoto: _promptParkingNotePhoto,
@@ -293,6 +311,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       alertProfile: _alertProfile,
       alertProfiles: _alertProfiles,
       alarmTone: _alarmTone,
+      alarmToneUri: _alarmToneUri,
+      alarmToneLabel: _alarmToneLabel,
+      alarmVolume: _alarmVolume,
+      fadeInSeconds: _fadeInSeconds,
       vibrationPattern: _vibrationPattern,
       vibrationOnly: _vibrationOnly,
       ttsAlerts: _ttsAlerts,
@@ -555,6 +577,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _themeMode = resolvedThemeMode;
         _amoledBlack = stored.amoledBlack ?? false;
         _languagePref = stored.language ?? AppLanguagePreference.system;
+        _unitSystem = stored.unitSystem ?? UnitSystem.metric;
         _keepScreenOnMode = stored.keepScreenOnMode ?? KeepScreenOnMode.never;
         _autoDimSeconds = stored.autoDimSeconds ?? 0;
         _preferredNavApp = stored.preferredNavApp ?? PreferredNavApp.ask;
@@ -575,6 +598,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _secondaryLeadMin = stored.secondaryLeadMin ?? 10;
         _nightBeforeAlertEnabled = stored.nightBeforeAlertEnabled ?? false;
         _nightBeforeAlertHour = stored.nightBeforeAlertHour ?? 21;
+        _nightQuietModeEnabled = stored.nightQuietModeEnabled ?? false;
+        _nightQuietStartHour = stored.nightQuietStartHour ?? 23;
+        _nightQuietEndHour = stored.nightQuietEndHour ?? 7;
+        _snoozeMinutes = stored.snoozeMinutes ?? 10;
+        _pauseMusicOnAlarm = stored.pauseMusicOnAlarm ?? true;
+        _duringCallBehavior =
+            stored.duringCallBehavior ?? DuringCallBehavior.vibrateOnly;
         _btCarDisconnectReminder = stored.btCarDisconnectReminder ?? false;
         _btCarDeviceName = stored.btCarDeviceName;
         _promptParkingNotePhoto = stored.promptParkingNotePhoto ?? false;
@@ -582,6 +612,14 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _alertProfile = stored.alertProfile ?? AlertProfile.medium;
         _alertProfiles = resolveAlertProfiles(stored.alertProfiles);
         _alarmTone = stored.alarmTone ?? AlarmTone.defaultTone;
+        _alarmToneUri = stored.alarmToneUri;
+        _alarmToneLabel = stored.alarmToneLabel;
+        _alarmVolume = stored.alarmVolume ??
+            resolveAlertProfiles(stored.alertProfiles)[_alertProfile]!
+                .alarmVolume;
+        _fadeInSeconds = stored.fadeInSeconds ??
+            resolveAlertProfiles(stored.alertProfiles)[_alertProfile]!
+                .fadeInSeconds;
         _vibrationPattern = stored.vibrationPattern ?? VibrationPattern.rapidPulses;
         _vibrationOnly = stored.vibrationOnly ?? false;
         _ttsAlerts = stored.ttsAlerts ?? false;
@@ -967,6 +1005,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.themeMode != null) _themeMode = patch.themeMode!;
       if (patch.amoledBlack != null) _amoledBlack = patch.amoledBlack!;
       if (patch.language != null) _languagePref = patch.language!;
+      if (patch.unitSystem != null) _unitSystem = patch.unitSystem!;
       if (patch.keepScreenOnMode != null) {
         _keepScreenOnMode = patch.keepScreenOnMode!;
       }
@@ -977,7 +1016,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _preferredNavApp = patch.preferredNavApp!;
       }
       if (patch.ttsSpeechRate != null) _ttsSpeechRate = patch.ttsSpeechRate!;
-      if (patch.ttsVoiceName != null) _ttsVoiceName = patch.ttsVoiceName;
+      if (patch.ttsVoiceName != null) {
+        _ttsVoiceName =
+            patch.ttsVoiceName!.trim().isEmpty ? null : patch.ttsVoiceName!.trim();
+      }
       if (patch.ttsAudioDucking != null) {
         _ttsAudioDucking = patch.ttsAudioDucking!;
       }
@@ -1008,6 +1050,22 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (patch.nightBeforeAlertHour != null) {
         _nightBeforeAlertHour = patch.nightBeforeAlertHour!;
       }
+      if (patch.nightQuietModeEnabled != null) {
+        _nightQuietModeEnabled = patch.nightQuietModeEnabled!;
+      }
+      if (patch.nightQuietStartHour != null) {
+        _nightQuietStartHour = patch.nightQuietStartHour!;
+      }
+      if (patch.nightQuietEndHour != null) {
+        _nightQuietEndHour = patch.nightQuietEndHour!;
+      }
+      if (patch.snoozeMinutes != null) _snoozeMinutes = patch.snoozeMinutes!;
+      if (patch.pauseMusicOnAlarm != null) {
+        _pauseMusicOnAlarm = patch.pauseMusicOnAlarm!;
+      }
+      if (patch.duringCallBehavior != null) {
+        _duringCallBehavior = patch.duringCallBehavior!;
+      }
       if (patch.btCarDisconnectReminder != null) {
         _btCarDisconnectReminder = patch.btCarDisconnectReminder!;
       }
@@ -1025,6 +1083,21 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _alertProfiles = resolveAlertProfiles(patch.alertProfiles);
       }
       if (patch.alarmTone != null) _alarmTone = patch.alarmTone!;
+      if (patch.alarmToneUri != null) {
+        final trimmedUri = patch.alarmToneUri!.trim();
+        if (trimmedUri.isEmpty) {
+          _alarmToneUri = null;
+          _alarmToneLabel = null;
+        } else {
+          _alarmToneUri = trimmedUri;
+        }
+      }
+      if (patch.alarmToneLabel != null) {
+        final trimmedLabel = patch.alarmToneLabel!.trim();
+        _alarmToneLabel = trimmedLabel.isEmpty ? null : trimmedLabel;
+      }
+      if (patch.alarmVolume != null) _alarmVolume = patch.alarmVolume!;
+      if (patch.fadeInSeconds != null) _fadeInSeconds = patch.fadeInSeconds!;
       if (patch.vibrationPattern != null) {
         _vibrationPattern = patch.vibrationPattern!;
       }
@@ -1109,14 +1182,32 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     });
     _syncKeepScreenOn();
     _armAutoDimTimer();
-    unawaited(_prefsRepo?.savePatch(patch));
+    unawaited(
+      _prefsRepo?.savePatch(
+        patch,
+        clearAlarmToneUri:
+            patch.alarmToneUri != null && patch.alarmToneUri!.trim().isEmpty,
+        clearTtsVoiceName:
+            patch.ttsVoiceName != null && patch.ttsVoiceName!.trim().isEmpty,
+      ),
+    );
 
     final alertPrefsChanged = patch.alertProfile != null ||
         patch.alarmTone != null ||
+        patch.alarmToneUri != null ||
+        patch.alarmVolume != null ||
+        patch.fadeInSeconds != null ||
         patch.vibrationPattern != null ||
         patch.vibrationOnly != null ||
+        patch.pauseMusicOnAlarm != null ||
+        patch.duringCallBehavior != null ||
+        patch.snoozeMinutes != null ||
+        patch.nightQuietModeEnabled != null ||
+        patch.nightQuietStartHour != null ||
+        patch.nightQuietEndHour != null ||
         patch.ttsAlerts != null ||
         patch.ttsSpeechRate != null ||
+        patch.ttsVoiceName != null ||
         patch.ttsAudioDucking != null ||
         patch.ttsAudioChannel != null ||
         patch.soundAlerts != null ||
@@ -1150,10 +1241,20 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       showOngoing: showOngoing,
       lang: resolvedLang,
       alarmTone: _alarmTone,
+      alarmToneUri: _alarmToneUri,
+      alarmVolume: _alarmVolume,
+      fadeInSeconds: _fadeInSeconds,
       vibrationPattern: _vibrationPattern,
       vibrationOnly: _vibrationOnly,
+      pauseMusicOnAlarm: _pauseMusicOnAlarm,
+      duringCallBehavior: _duringCallBehavior,
+      snoozeMinutes: _snoozeMinutes,
+      nightQuietModeEnabled: _nightQuietModeEnabled,
+      nightQuietStartHour: _nightQuietStartHour,
+      nightQuietEndHour: _nightQuietEndHour,
       ttsEnabled: _ttsAlerts,
       ttsSpeechRate: _ttsSpeechRate,
+      ttsVoiceName: _ttsVoiceName,
       ttsAudioDucking: _ttsAudioDucking,
       ttsAudioChannel: _ttsAudioChannel,
     );
@@ -1220,6 +1321,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _themeMode = ThemeModePref.light;
       _amoledBlack = false;
       _languagePref = AppLanguagePreference.system;
+      _unitSystem = UnitSystem.metric;
       _keepScreenOnMode = KeepScreenOnMode.never;
       _autoDimSeconds = 0;
       _preferredNavApp = PreferredNavApp.ask;
@@ -1239,6 +1341,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _secondaryLeadMin = 10;
       _nightBeforeAlertEnabled = false;
       _nightBeforeAlertHour = 21;
+      _nightQuietModeEnabled = false;
+      _nightQuietStartHour = 23;
+      _nightQuietEndHour = 7;
+      _snoozeMinutes = 10;
+      _pauseMusicOnAlarm = true;
+      _duringCallBehavior = DuringCallBehavior.vibrateOnly;
       _btCarDisconnectReminder = false;
       _btCarDeviceName = null;
       _promptParkingNotePhoto = false;
@@ -1246,6 +1354,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       _alertProfile = AlertProfile.medium;
       _alertProfiles = resolveAlertProfiles(null);
       _alarmTone = AlarmTone.defaultTone;
+      _alarmToneUri = null;
+      _alarmToneLabel = null;
+      _alarmVolume = 0.85;
+      _fadeInSeconds = 5;
       _vibrationPattern = VibrationPattern.rapidPulses;
       _vibrationOnly = false;
       _ttsAlerts = false;
@@ -3212,6 +3324,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         route: _activeRoute!,
                         loading: _routeLoading,
                         preferredNavApp: _preferredNavApp,
+                        unitSystem: _unitSystem,
                         lang: lang,
                         onOpenExternalNav: _handleOpenExternalUrl,
                         onChangeMode: (nextMode) {

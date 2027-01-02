@@ -146,4 +146,97 @@ void main() {
     await tester.pump();
     expect(openedAlarm, isTrue);
   });
+
+  testWidgets(
+      'BaquiaTonePickerTile, BaquiaChipGroupTile, BaquiaDualDropdownTile and BaquiaCloudBackupCard cover Alarm & Radar widgets',
+      (tester) async {
+    var ringtonePicked = false;
+    var audioPicked = false;
+    var toneReset = false;
+    var selectedChip = 10;
+    var startHour = 23;
+    var endHour = 7;
+    var backedUp = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              BaquiaSettingsCard(
+                children: [
+                  BaquiaTonePickerTile<String>(
+                    title: 'Tono de alarma',
+                    activeToneLabel: 'Mi canción.mp3',
+                    phoneTonesLabel: 'Tonos del teléfono',
+                    audioFileLabel: 'Canción / audio',
+                    defaultButtonLabel: 'Por defecto',
+                    hasCustomTone: true,
+                    onPickSystemRingtone: () => ringtonePicked = true,
+                    onPickLocalAudioFile: () => audioPicked = true,
+                    onResetDefaultTone: () => toneReset = true,
+                  ),
+                  BaquiaChipGroupTile<int>(
+                    icon: Icons.snooze_rounded,
+                    title: 'Posponer alarma',
+                    selectedValue: selectedChip,
+                    options: const [
+                      BaquiaChipOption(value: 5, label: '5 min'),
+                      BaquiaChipOption(value: 10, label: '10 min'),
+                      BaquiaChipOption(value: 15, label: '15 min'),
+                    ],
+                    onSelected: (v) => selectedChip = v,
+                  ),
+                  BaquiaDualDropdownTile<int>(
+                    icon: Icons.bedtime_outlined,
+                    title: 'Horas silenciosas',
+                    firstLabel: 'Desde',
+                    firstValue: startHour,
+                    firstItems: const [
+                      DropdownMenuItem(value: 22, child: Text('22:00')),
+                      DropdownMenuItem(value: 23, child: Text('23:00')),
+                    ],
+                    onFirstChanged: (v) {
+                      if (v != null) startHour = v;
+                    },
+                    secondLabel: 'Hasta',
+                    secondValue: endHour,
+                    secondItems: const [
+                      DropdownMenuItem(value: 6, child: Text('06:00')),
+                      DropdownMenuItem(value: 7, child: Text('07:00')),
+                    ],
+                    onSecondChanged: (v) {
+                      if (v != null) endHour = v;
+                    },
+                  ),
+                ],
+              ),
+              BaquiaCloudBackupCard(
+                title: 'Copia en la nube',
+                subtitle: 'Sincronizá tus ajustes',
+                signedIn: true,
+                backupLabel: 'Guardar copia',
+                onBackup: () => backedUp = true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Tonos del teléfono'));
+    await tester.tap(find.text('Canción / audio'));
+    await tester.tap(find.text('Por defecto'));
+    await tester.tap(find.text('15 min'));
+    await tester.tap(find.text('Guardar copia'));
+    await tester.pump();
+
+    expect(ringtonePicked, isTrue);
+    expect(audioPicked, isTrue);
+    expect(toneReset, isTrue);
+    expect(selectedChip, 15);
+    expect(startHour, 23);
+    expect(endHour, 7);
+    expect(backedUp, isTrue);
+  });
 }
