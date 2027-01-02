@@ -207,6 +207,7 @@ class ParkingAlarmService {
     required bool soundEnabled,
     required bool hapticEnabled,
     required int nowMs,
+    int clockSkewMs = 0,
     bool showOngoing = true,
     AppLang lang = AppLang.es,
     AlarmTone alarmTone = AlarmTone.defaultTone,
@@ -364,12 +365,15 @@ class ParkingAlarmService {
     final openBlinkayLabel = tr.s('openBlinkay');
     final snoozeActionLabel = tr.s('snoozeActionLabel', {'mins': snoozeMinutes});
 
+    final deviceTriggerAtMs =
+        triggerAtMs > 0 ? math.max(1, triggerAtMs - clockSkewMs) : 0;
+
     try {
       final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
         'scheduleParkingAlarm',
         <String, Object?>{
           'sessionId': session.id,
-          'triggerAtMs': triggerAtMs,
+          'triggerAtMs': deviceTriggerAtMs,
           'title': title,
           'body': body,
           'ongoingTitle': ongoingTitle,

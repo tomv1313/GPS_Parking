@@ -13,6 +13,7 @@ import android.location.LocationManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +31,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight foreground-only native Android bridge for Baquía Estacionar.
@@ -90,7 +92,27 @@ class ParkingNativeBridge(
             intent.data = null
             mainHandler.post {
                 runCatching {
-                    methodChannel.invokeMethod("onNativeAuthCode", code)
+                    methodChannel.invokeMethod(
+                        "onNativeAuthCode",
+                        code,
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {
+                                if (pendingAuthCode == code) pendingAuthCode = null
+                            }
+
+                            override fun error(
+                                errorCode: String,
+                                errorMessage: String?,
+                                errorDetails: Any?,
+                            ) {
+                                // Keep pendingAuthCode for pull-based retry if Flutter wasn't ready
+                            }
+
+                            override fun notImplemented() {
+                                // Keep pendingAuthCode until Flutter attaches its handler
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -375,11 +397,10 @@ class ParkingNativeBridge(
 
     private fun handleListTtsVoices(result: MethodChannel.Result) {
         val appCtx = activity.applicationContext
-        var finished = false
+        val finished = AtomicBoolean(false)
         var ttsRef: TextToSpeech? = null
         fun reply(voices: List<String>) {
-            if (finished) return
-            finished = true
+            if (!finished.compareAndSet(false, true)) return
             runCatching { ttsRef?.shutdown() }
             mainHandler.post { result.success(voices) }
         }
@@ -424,12 +445,14 @@ class ParkingNativeBridge(
 
     private fun handleOpenExternalUrl(call: MethodCall, result: MethodChannel.Result) {
         val url = (call.argument<String>("url") ?: "").trim()
-        if (url.isEmpty()) {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        if (parsed == null || scheme !in setOf("https", "http", "geo", "google.navigation", "waze")) {
             result.success(false)
             return
         }
         val ok = runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)
@@ -446,7 +469,7 @@ class ParkingNativeBridge(
             return
         }
         val ok = runCatching {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized")).apply {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", sanitized, null)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)
@@ -741,6 +764,13 @@ class ParkingNativeBridge(
                     mainHandler.removeCallbacks(timeoutRunnable)
                     finish(location)
                 }
+
+                @Deprecated("Required on Android API 24-28")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+                override fun onProviderEnabled(provider: String) {}
+
+                override fun onProviderDisabled(provider: String) {}
             }
             activeSingleFixListener = listener
             for (provider in providers) {
@@ -776,6 +806,13 @@ class ParkingNativeBridge(
             override fun onLocationChanged(location: Location) {
                 locationEventSink?.success(locationToMap(location))
             }
+
+            @Deprecated("Required on Android API 24-28")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+            override fun onProviderEnabled(provider: String) {}
+
+            override fun onProviderDisabled(provider: String) {}
         }
         streamListener = listener
         for (provider in preferredProviders()) {

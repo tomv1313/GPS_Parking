@@ -92,7 +92,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
   const [streetInput, setStreetInput] = useState(defaultAddr || draft.street);
   const [note, setNote] = useState(editingSession?.note ?? '');
   const [stayHours, setStayHours] = useState(
-    Math.max(1, Math.min(24, Math.round(editingSession?.stayHours ?? initialStayHours))),
+    Math.max(1, Math.min(72, Math.round(editingSession?.stayHours ?? initialStayHours))),
   );
   const [remEnabled, setRemEnabled] = useState(editingSession?.reminderEnabled ?? initialReminderEnabled);
   const [remLeadMin, setRemLeadMin] = useState(
@@ -128,14 +128,17 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
     [customAlarmDate, customAlarmTime],
   );
 
+  const fixedEndValid = Number.isFinite(fixedEndMs) && fixedEndMs > startMs;
+  const customAlarmValid = Number.isFinite(customAlarmMs) && customAlarmMs > liveNowMs;
+
   const effectiveStayHours = useMemo(() => {
-    if (useFixedEnd && fixedEndMs > startMs) {
+    if (useFixedEnd && fixedEndValid) {
       return Math.max(0.25, Math.min(72, (fixedEndMs - startMs) / 3600_000));
     }
     return stayHours;
-  }, [useFixedEnd, fixedEndMs, startMs, stayHours]);
+  }, [useFixedEnd, fixedEndValid, fixedEndMs, startMs, stayHours]);
 
-  const effectiveEndMs = useFixedEnd && fixedEndMs > startMs ? fixedEndMs : startMs + stayHours * 3600_000;
+  const effectiveEndMs = useFixedEnd && fixedEndValid ? fixedEndMs : startMs + stayHours * 3600_000;
   const stayDurationMins = Math.max(15, Math.round((effectiveEndMs - startMs) / 60_000));
 
   const ev = useMemo(
@@ -166,9 +169,9 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
           stayHours: effectiveStayHours,
           nextChangeMs: ev.nextChangeMs || 0,
           reminderLeadMin: remLeadMin,
-          plannedEndMs: useFixedEnd && fixedEndMs > startMs ? fixedEndMs : undefined,
+          plannedEndMs: useFixedEnd && fixedEndValid ? fixedEndMs : undefined,
           alarmMode,
-          customAlarmAtMs: alarmMode === 'custom_time' ? customAlarmMs : undefined,
+          customAlarmAtMs: alarmMode === 'custom_time' && customAlarmValid ? customAlarmMs : undefined,
         },
         liveNowMs,
       ),
@@ -179,8 +182,10 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
       ev.nextChangeMs,
       remLeadMin,
       useFixedEnd,
+      fixedEndValid,
       fixedEndMs,
       alarmMode,
+      customAlarmValid,
       customAlarmMs,
       liveNowMs,
     ],
@@ -188,8 +193,8 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
 
   const isMetered = draft.rule === 5 || draft.rule === 6;
   const blinkayCost = isMetered ? calcBlinkayCost(ev.paidMins) : null;
-  const fixedEndInvalid = useFixedEnd && fixedEndMs <= startMs;
-  const customAlarmInvalid = remEnabled && alarmMode === 'custom_time' && customAlarmMs <= liveNowMs;
+  const fixedEndInvalid = useFixedEnd && !fixedEndValid;
+  const customAlarmInvalid = remEnabled && alarmMode === 'custom_time' && !customAlarmValid;
   const hasLaterRuleChange =
     remEnabled &&
     alarmTarget !== null &&

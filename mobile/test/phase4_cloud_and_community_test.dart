@@ -404,11 +404,19 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       const fakeNow = 1798500000000;
       Map<String, dynamic>? commitBody;
+      final deletedPaths = <String>[];
 
       final client = MockClient((req) async {
-        expect(req.url.path, endsWith('/databases/gps-parking-db/documents:commit'));
-        commitBody = jsonDecode(req.body) as Map<String, dynamic>;
-        return http.Response('{"writeResults":[{},{}]}', 200);
+        if (req.method == 'POST' &&
+            req.url.path.endsWith('/databases/gps-parking-db/documents:commit')) {
+          commitBody = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response('{"writeResults":[{}]}', 200);
+        }
+        if (req.method == 'DELETE') {
+          deletedPaths.add(req.url.path);
+          return http.Response('{}', 200);
+        }
+        return http.Response('unexpected', 500);
       });
 
       final cloud = ParkingCloudService(
@@ -450,19 +458,17 @@ void main() {
         existingRemoteIds: const ['s-old-123', 'local_999'],
       );
       expect(synced.ownerId, 'uid-me');
-      expect(RegExp(r'^[a-zA-Z0-9-]{1,128}$').hasMatch(synced.id), isTrue);
+      expect(RegExp(r'^[a-zA-Z0-9-]{4,80}$').hasMatch(synced.id), isTrue);
 
       final writes = commitBody!['writes'] as List<dynamic>;
-      // Create new session + delete only remote 's-old-123' (never 'local_999')
-      expect(writes.length, 2);
+      expect(writes.length, 1);
       final fields = ((writes[0] as Map)['update'] as Map)['fields'] as Map<String, dynamic>;
       expect(fields['rule'], {'integerValue': '5'});
       expect(fields['reminderLeadMin'], {'integerValue': '30'});
       expect(fields['active'], {'booleanValue': true});
-      expect(
-        (writes[1] as Map)['delete'],
-        endsWith('/parkingSessions/s-old-123'),
-      );
+      // Best-effort delete only remote 's-old-123' (never 'local_999')
+      expect(deletedPaths.length, 1);
+      expect(deletedPaths.first, endsWith('/parkingSessions/s-old-123'));
     });
 
     test('mergeLocalAndCloudSession resolves offline-first merges cleanly', () {
@@ -527,6 +533,14 @@ void main() {
         uid: 'uid-1',
       );
       expect(d4.action, SessionMergeAction.keepLocal);
+
+      // 5. Account switch (Account A local, Account B has no remote) -> clearLocal (no leak)
+      final d5 = mergeLocalAndCloudSession(
+        local: newerRemote,
+        remoteSessions: const [],
+        uid: 'uid-2',
+      );
+      expect(d5.action, SessionMergeAction.clearLocal);
     });
   });
 

@@ -1371,7 +1371,6 @@ export function App() {
       !user ||
       user.isAnonymous ||
       mobileLinkCode ||
-      mobileLinkBusy ||
       mobileAutoRedirectedRef.current
     ) {
       return;
@@ -1387,12 +1386,13 @@ export function App() {
         }
       })
       .catch(() => {
-        mobileAutoRedirectedRef.current = false;
+        // Leave mobileAutoRedirectedRef=true to prevent infinite retry loops;
+        // user can tap the manual link button to retry.
       })
       .finally(() => {
         setMobileLinkBusy(false);
       });
-  }, [ensureFirebaseReady, mobileLinkBusy, mobileLinkCode, mobileLoginOpen, user]);
+  }, [ensureFirebaseReady, mobileLinkCode, mobileLoginOpen, user]);
 
   const loadCommunityReports = useCallback(
     async (force = false) => {
@@ -5739,18 +5739,21 @@ export function App() {
                   className="btn primary"
                   disabled={mobileLinkBusy}
                   onClick={async () => {
-                    const authCtx = await ensureSignedIn();
-                    if (!authCtx) return;
+                    if (mobileLinkBusy) return;
                     mobileAutoRedirectedRef.current = true;
                     setMobileLinkBusy(true);
                     try {
+                      const authCtx = await ensureSignedIn();
+                      if (!authCtx) {
+                        mobileAutoRedirectedRef.current = false;
+                        return;
+                      }
                       const res = await authCtx.fb.requestMobileLinkCode();
                       setMobileLinkCode(res.code);
                       if (typeof window !== 'undefined') {
                         window.location.href = `baquiaparking://auth?code=${encodeURIComponent(res.code)}`;
                       }
                     } catch (err) {
-                      mobileAutoRedirectedRef.current = false;
                       pushToast(
                         t(lang, 'accountSheetTitle'),
                         err instanceof Error

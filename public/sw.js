@@ -4,6 +4,7 @@ const BASEMAP_CACHE = 'baquia-openfreemap-v1';
 const PRESERVED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, BASEMAP_CACHE, 'baquia-pmtiles-v1']);
 const STATIC_ASSETS = ['/', '/manifest.webmanifest', '/icon.svg'];
 const MAX_BASEMAP_ENTRIES = 180;
+const MAX_ASSETS_ENTRIES = 80;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -21,11 +22,11 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-async function trimBasemapCache(cache) {
+async function trimCache(cache, maxEntries) {
   try {
     const keys = await cache.keys();
-    if (keys.length > MAX_BASEMAP_ENTRIES) {
-      const excess = keys.length - MAX_BASEMAP_ENTRIES;
+    if (keys.length > maxEntries) {
+      const excess = keys.length - maxEntries;
       await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
     }
   } catch {
@@ -48,15 +49,20 @@ self.addEventListener('fetch', (event) => {
         const netPromise = fetch(request)
           .then((res) => {
             if (res.ok && res.status === 200) {
-              cache
+              const write = cache
                 .put(request, res.clone())
-                .then(() => trimBasemapCache(cache))
+                .then(() => trimCache(cache, MAX_BASEMAP_ENTRIES))
                 .catch(() => {});
+              event.waitUntil(write);
             }
             return res;
           })
           .catch(() => cached || new Response('', { status: 504 }));
-        return cached || netPromise;
+        if (cached) {
+          event.waitUntil(netPromise);
+          return cached;
+        }
+        return netPromise;
       }),
     );
     return;
@@ -71,17 +77,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Content-hashed Vite bundles (/assets/*): persistent cache-first across app deploys
+  // Content-hashed Vite bundles (/assets/*): persistent cache-first with bounded eviction & offline fallback
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.open(ASSETS_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
-        const res = await fetch(request);
-        if (res.ok && res.status === 200) {
-          cache.put(request, res.clone()).catch(() => {});
+        try {
+          const res = await fetch(request);
+          if (res.ok && res.status === 200) {
+            event.waitUntil(
+              cache
+                .put(request, res.clone())
+                .then(() => trimCache(cache, MAX_ASSETS_ENTRIES))
+                .catch(() => {}),
+            );
+          }
+          return res;
+        } catch {
+          return new Response('', { status: 504 });
         }
-        return res;
       }),
     );
     return;
@@ -99,12 +114,16 @@ self.addEventListener('fetch', (event) => {
         const net = fetch(request)
           .then((res) => {
             if (res.ok && res.status === 200) {
-              cache.put(request, res.clone()).catch(() => {});
+              event.waitUntil(cache.put(request, res.clone()).catch(() => {}));
             }
             return res;
           })
           .catch(() => cached || new Response('', { status: 504 }));
-        return cached || net;
+        if (cached) {
+          event.waitUntil(net);
+          return cached;
+        }
+        return net;
       }),
     );
     return;
@@ -117,7 +136,9 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res.ok && res.status === 200) {
             const clone = res.clone();
-            caches.open(SHELL_CACHE).then((c) => c.put(request, clone)).catch(() => {});
+            event.waitUntil(
+              caches.open(SHELL_CACHE).then((c) => c.put(request, clone)).catch(() => {}),
+            );
           }
           return res;
         })

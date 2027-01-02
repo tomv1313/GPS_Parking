@@ -1,3 +1,4 @@
+import { holidayNameForIsoDate } from '@baquia/kit/core/holidays';
 import type { HolidayItem, LayerVisibility, RuleCode, SelectedFeature } from '../types/parking';
 
 export const BA_TZ = 'America/Argentina/Buenos_Aires';
@@ -79,11 +80,24 @@ export function buildHolidayMap(items: HolidayItem[]): Map<string, string> {
   return map;
 }
 
+export function resolveHolidayName(
+  isoDate: string,
+  holidays: Map<string, string>,
+): string | null {
+  const fromMap = holidays.get(isoDate);
+  if (fromMap) return fromMap;
+  const year = Number(isoDate.slice(0, 4));
+  if (Number.isFinite(year) && year >= 2028) {
+    return holidayNameForIsoDate(isoDate);
+  }
+  return null;
+}
+
 function getDayKindFromParts(
   p: ArtParts,
   holidays: Map<string, string>,
 ): 'weekday' | 'saturday' | 'holiday' {
-  if (p.dow === 0 || holidays.has(p.isoDate)) return 'holiday';
+  if (p.dow === 0 || resolveHolidayName(p.isoDate, holidays) !== null) return 'holiday';
   if (p.dow === 6) return 'saturday';
   return 'weekday';
 }

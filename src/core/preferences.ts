@@ -471,7 +471,10 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
     out.alarmTone = p.alarmTone as AlarmTone;
   }
   if (typeof p.alarmToneUri === 'string' && p.alarmToneUri.trim().length > 0) {
-    out.alarmToneUri = p.alarmToneUri.trim().slice(0, 512);
+    const trimmedUri = p.alarmToneUri.trim().slice(0, 512);
+    if (!trimmedUri.toLowerCase().startsWith('blob:')) {
+      out.alarmToneUri = trimmedUri;
+    }
   }
   if (typeof p.alarmToneLabel === 'string' && p.alarmToneLabel.trim().length > 0) {
     out.alarmToneLabel = p.alarmToneLabel.trim().slice(0, 120);
@@ -569,7 +572,17 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
     out.wifiOnlyHeavyDownloads = p.wifiOnlyHeavyDownloads;
   }
   if (typeof p.cacheMaxMb === 'number' && Number.isFinite(p.cacheMaxMb)) {
-    out.cacheMaxMb = Math.max(50, Math.min(500, Math.round(p.cacheMaxMb / 50) * 50));
+    const presets = [50, 100, 150, 250, 500];
+    let best = presets[0];
+    let minDiff = Math.abs(p.cacheMaxMb - best);
+    for (const preset of presets) {
+      const diff = Math.abs(p.cacheMaxMb - preset);
+      if (diff < minDiff) {
+        best = preset;
+        minDiff = diff;
+      }
+    }
+    out.cacheMaxMb = best;
   }
   if (typeof p.escalatedReminders === 'boolean') out.escalatedReminders = p.escalatedReminders;
   if (typeof p.secondaryLeadMin === 'number' && Number.isFinite(p.secondaryLeadMin)) {
@@ -760,6 +773,7 @@ function normalizeCrossAppBackExit(raw: unknown): BackExitBehavior | undefined {
     case 'confirm_dialog':
       return 'confirmDialog';
     case 'instant':
+    case 'immediate':
       return 'instant';
     default:
       return undefined;
@@ -769,7 +783,9 @@ function normalizeCrossAppBackExit(raw: unknown): BackExitBehavior | undefined {
 function isPortableAlarmToneUri(uri: string | undefined): boolean {
   if (!uri) return false;
   const trimmed = uri.trim();
-  return trimmed.length > 0 && !trimmed.startsWith('web-audio://');
+  if (trimmed.length === 0) return false;
+  const lower = trimmed.toLowerCase();
+  return !lower.startsWith('web-audio://') && !lower.startsWith('blob:');
 }
 
 export function buildParkingSharedBackup(prefs: StoredPreferences): Record<string, unknown> {

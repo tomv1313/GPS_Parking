@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:baquia_core/baquia_core.dart' show BaquiaArgentinaHolidays;
+
 import 'models/parking_models.dart';
 
 export 'models/parking_models.dart';
@@ -204,8 +206,22 @@ Map<String, String> buildHolidayMap(Iterable<HolidayItem> items) {
   return map;
 }
 
+String? resolveHolidayName(String isoDate, Map<String, String> holidays) {
+  final fromMap = holidays[isoDate];
+  if (fromMap != null && fromMap.isNotEmpty) return fromMap;
+  if (isoDate.length >= 4) {
+    final year = int.tryParse(isoDate.substring(0, 4));
+    if (year != null && year >= 2028) {
+      return BaquiaArgentinaHolidays.holidayNameForIsoDate(isoDate);
+    }
+  }
+  return null;
+}
+
 DayKind _getDayKindFromParts(ArtParts p, Map<String, String> holidays) {
-  if (p.dow == 0 || holidays.containsKey(p.isoDate)) return DayKind.holiday;
+  if (p.dow == 0 || resolveHolidayName(p.isoDate, holidays) != null) {
+    return DayKind.holiday;
+  }
   if (p.dow == 6) return DayKind.saturday;
   return DayKind.weekday;
 }

@@ -2967,44 +2967,164 @@ export function localizeRuleLabel(rule: RuleCode, lang: AppLang): string {
  * `parkingRules.ts` deterministic for existing tests.
  */
 export function localizeParkingText(text: string, lang: AppLang): string {
-  if (lang === 'es' || !text) return text;
-  if (lang === 'en') {
-    return text
-      .replaceAll('PROHIBIDO ESTACIONAR', 'NO PARKING')
-      .replaceAll('ESTACIONAMIENTO MEDIDO', 'METERED PARKING')
-      .replaceAll('PERMITIDO (GRATIS)', 'ALLOWED (FREE)')
-      .replaceAll('PERMITIDO', 'ALLOWED')
-      .replaceAll('Permitido estacionar', 'Parking allowed')
-      .replaceAll('Prohibido estacionar', 'No parking')
-      .replaceAll('SOLO DÁRSENAS', 'BAYS ONLY')
-      .replaceAll('Calle de convivencia', 'Shared street')
-      .replaceAll('Peatonal', 'Pedestrian street')
-      .replaceAll('Prohibido 24 h', 'No parking 24h')
-      .replaceAll('días hábiles', 'weekdays')
-      .replaceAll('hábiles', 'weekdays')
-      .replaceAll('feriado', 'holiday')
-      .replaceAll('Tarifa Simple', 'Flat Rate')
-      .replaceAll('Tarifa Progresiva', 'Progressive Rate')
-      .replaceAll('hasta las', 'until')
-      .replaceAll('desde las', 'from')
-      .replaceAll('gratis', 'free');
+  if (!text) return text;
+  let pairs: ReadonlyArray<readonly [string, string]>;
+  switch (lang) {
+    case 'es':
+      return text;
+    case 'en':
+      pairs = [
+        ['PROHIBIDO 24 h · CALLE DE CONVIVENCIA (solo dársenas)', 'NO PARKING 24h · SHARED STREET (bays only)'],
+        ['PROHIBIDO 24 h · CALLE PEATONAL', 'NO PARKING 24h · PEDESTRIAN STREET'],
+        ['CALLE DE CONVIVENCIA · SOLO DÁRSENAS DEMARCADAS', 'SHARED STREET · MARKED BAYS ONLY'],
+        ['PROHIBIDO ESTACIONAR', 'NO PARKING'],
+        ['PROHIBIDO AHORA', 'NO PARKING NOW'],
+        ['PROHIBIDO 24 h', 'NO PARKING 24h'],
+        ['PROHIBIDO DESDE', 'NO PARKING FROM'],
+        ['LIBRE AHORA', 'FREE NOW'],
+        ['LIBRE TEMPORAL', 'TEMPORARILY FREE'],
+        ['MEDIDO AHORA', 'METERED NOW'],
+        ['ESTACIONAMIENTO MEDIDO', 'METERED PARKING'],
+        ['GRATIS EN TU VENTANA', 'FREE DURING YOUR STAY'],
+        ['GRATIS HASTA', 'FREE UNTIL'],
+        ['LUEGO BLINKAY', 'THEN BLINKAY'],
+        ['PERMITIDO 24 h (Gratis)', 'ALLOWED 24h (Free)'],
+        ['PERMITIDO 24 h (45°/90°/paralelo)', 'ALLOWED 24h (45°/90°/parallel)'],
+        ['PERMITIDO (GRATIS)', 'ALLOWED (FREE)'],
+        ['PERMITIDO 24 h', 'ALLOWED 24h'],
+        ['PERMITIDO', 'ALLOWED'],
+        ['PROHIBIDO', 'NO PARKING'],
+        ['SOLO DÁRSENAS', 'BAYS ONLY'],
+        ['Permitido estacionar', 'Parking allowed'],
+        ['Prohibido estacionar', 'No parking'],
+        ['Prohibido 24 h', 'No parking 24h'],
+        ['Prohibición permanente las 24 h (riesgo de multa o acarreo).', 'Permanent 24h no-parking restriction (fine or towing risk).'],
+        ['Sin vencimiento horario ni tarifa medida (revisá entradas de garaje, esquinas y paradas).', 'No time limit or meter fee (check driveways, corners, and bus stops).'],
+        ['Prohibido durante toda tu estadía.', 'No parking for your entire stay.'],
+        ['Se libera a las', 'Free starting at'],
+        ['el próximo día hábil', 'next weekday'],
+        ['Tu estadía (', 'Your stay ('],
+        ['supera la ventana libre:', 'exceeds the free window:'],
+        ['pasa a', 'becomes'],
+        ['(riesgo de grúa)', '(tow-away risk)'],
+        ['Cubierto durante tus', 'Covered during your'],
+        ['pero vuelve a prohibirse', 'but no parking resumes'],
+        ['Tiempo pago:', 'Paid time:'],
+        ['estimado', 'est.'],
+        ['cruza el inicio del medido', 'crosses into metered hours'],
+        ['pagos (', 'paid ('],
+        ['Sin costo durante tus', 'No charge during your'],
+        ['Si extendés después de', 'If you stay past'],
+        ['debés activar Blinkay.', 'you must activate Blinkay.'],
+        ['Calle de convivencia: estacioná únicamente dentro de las dársenas/sector demarcado.', 'Shared street: park only inside marked bays/zones.'],
+        ['Calle de convivencia', 'Shared street'],
+        ['Peatonal', 'Pedestrian street'],
+        ['Tarifa Simple', 'Flat Rate'],
+        ['Tarifa Progresiva', 'Progressive Rate'],
+        ['(Gratis)', '(Free)'],
+        ['Gratis', 'Free'],
+        ['gratis desde', 'free from'],
+        ['gratis', 'free'],
+        ['(Medido ', '(Metered '],
+        ['Medido', 'Metered'],
+        ['días hábiles', 'weekdays'],
+        ['hábiles', 'weekdays'],
+        ['feriado', 'holiday'],
+        ['Feriado', 'Holiday'],
+        ['hasta las', 'until'],
+        ['(hasta ', '(until '],
+        ['hasta ', 'until '],
+        ['desde las', 'from'],
+        ['desde ', 'from '],
+        ['las 08:00', '08:00'],
+        ['Mañana ', 'Tomorrow '],
+        ['Hoy ', 'Today '],
+        ['Dom ', 'Sun '],
+        ['Lun ', 'Mon '],
+        ['Mar ', 'Tue '],
+        ['Mié ', 'Wed '],
+        ['Jue ', 'Thu '],
+        ['Vie ', 'Fri '],
+        ['Sáb ', 'Sat '],
+        [' hs.', ' h.'],
+      ];
+      break;
+    case 'pt':
+      pairs = [
+        ['PROHIBIDO 24 h · CALLE DE CONVIVENCIA (solo dársenas)', 'PROIBIDO 24h · RUA COMPARTILHADA (somente baias)'],
+        ['PROHIBIDO 24 h · CALLE PEATONAL', 'PROIBIDO 24h · CALÇADÃO DE PEDESTRES'],
+        ['CALLE DE CONVIVENCIA · SOLO DÁRSENAS DEMARCADAS', 'RUA COMPARTILHADA · SOMENTE BAIAS DEMARCADAS'],
+        ['PROHIBIDO ESTACIONAR', 'PROIBIDO ESTACIONAR'],
+        ['PROHIBIDO AHORA', 'PROIBIDO AGORA'],
+        ['PROHIBIDO 24 h', 'PROIBIDO 24h'],
+        ['PROHIBIDO DESDE', 'PROIBIDO A PARTIR DE'],
+        ['LIBRE AHORA', 'LIVRE AGORA'],
+        ['LIBRE TEMPORAL', 'LIVRE TEMPORARIAMENTE'],
+        ['MEDIDO AHORA', 'ROTATIVO AGORA'],
+        ['ESTACIONAMIENTO MEDIDO', 'ESTACIONAMENTO ROTATIVO'],
+        ['GRATIS EN TU VENTANA', 'GRÁTIS NO SEU PERÍODO'],
+        ['GRATIS HASTA', 'GRÁTIS ATÉ'],
+        ['LUEGO BLINKAY', 'DEPOIS BLINKAY'],
+        ['PERMITIDO 24 h (Gratis)', 'PERMITIDO 24h (Grátis)'],
+        ['PERMITIDO 24 h (45°/90°/paralelo)', 'PERMITIDO 24h (45°/90°/paralelo)'],
+        ['PERMITIDO (GRATIS)', 'PERMITIDO (GRÁTIS)'],
+        ['PERMITIDO 24 h', 'PERMITIDO 24h'],
+        ['PROHIBIDO', 'PROIBIDO'],
+        ['SOLO DÁRSENAS', 'SOMENTE BAIAS'],
+        ['Permitido estacionar', 'Estacionamento permitido'],
+        ['Prohibido estacionar', 'Proibido estacionar'],
+        ['Prohibido 24 h', 'Proibido 24h'],
+        ['Prohibición permanente las 24 h (riesgo de multa o acarreo).', 'Proibição permanente 24h (risco de multa ou guincho).'],
+        ['Sin vencimiento horario ni tarifa medida (revisá entradas de garaje, esquinas y paradas).', 'Sem limite de horário nem tarifa (verifique garagens, esquinas e pontos de ônibus).'],
+        ['Prohibido durante toda tu estadía.', 'Proibido durante toda a sua permanência.'],
+        ['Se libera a las', 'Libera às'],
+        ['el próximo día hábil', 'no próximo dia útil'],
+        ['Tu estadía (', 'Sua permanência ('],
+        ['supera la ventana libre:', 'ultrapassa o período livre:'],
+        ['pasa a', 'passa a'],
+        ['(riesgo de grúa)', '(risco de guincho)'],
+        ['Cubierto durante tus', 'Coberto durante suas'],
+        ['pero vuelve a prohibirse', 'mas volta a ser proibido em'],
+        ['Tiempo pago:', 'Tempo pago:'],
+        ['estimado', 'estimado'],
+        ['cruza el inicio del medido', 'cruza o início do rotativo'],
+        ['pagos (', 'pagos ('],
+        ['Sin costo durante tus', 'Sem custo durante suas'],
+        ['Si extendés después de', 'Se estender após'],
+        ['debés activar Blinkay.', 'ative o Blinkay.'],
+        ['Calle de convivencia: estacioná únicamente dentro de las dársenas/sector demarcado.', 'Rua compartilhada: estacione apenas nas baias/áreas demarcadas.'],
+        ['Calle de convivencia', 'Rua compartilhada'],
+        ['Peatonal', 'Calçadão de pedestres'],
+        ['Tarifa Simple', 'Tarifa Simples'],
+        ['Tarifa Progresiva', 'Tarifa Progressiva'],
+        ['(Gratis)', '(Grátis)'],
+        ['Gratis', 'Grátis'],
+        ['gratis desde', 'grátis a partir das'],
+        ['gratis', 'grátis'],
+        ['(Medido ', '(Rotativo '],
+        ['Medido', 'Rotativo'],
+        ['días hábiles', 'dias úteis'],
+        ['hábiles', 'dias úteis'],
+        ['hasta las', 'até as'],
+        ['(hasta ', '(até '],
+        ['hasta ', 'até '],
+        ['desde las', 'a partir das'],
+        ['desde ', 'a partir de '],
+        ['las 08:00', '08:00'],
+        ['Mañana ', 'Amanhã '],
+        ['Hoy ', 'Hoje '],
+        ['Lun ', 'Seg '],
+        ['Mar ', 'Ter '],
+        ['Mié ', 'Qua '],
+        ['Jue ', 'Qui '],
+        ['Vie ', 'Sex '],
+        [' hs.', ' h.'],
+      ];
+      break;
   }
-  return text
-    .replaceAll('PROHIBIDO ESTACIONAR', 'PROIBIDO ESTACIONAR')
-    .replaceAll('ESTACIONAMIENTO MEDIDO', 'ESTACIONAMENTO ROTATIVO')
-    .replaceAll('PERMITIDO (GRATIS)', 'PERMITIDO (GRÁTIS)')
-    .replaceAll('Permitido estacionar', 'Estacionamento permitido')
-    .replaceAll('Prohibido estacionar', 'Proibido estacionar')
-    .replaceAll('SOLO DÁRSENAS', 'SOMENTE BAIAS')
-    .replaceAll('Calle de convivencia', 'Rua compartilhada')
-    .replaceAll('Peatonal', 'Calçadão de pedestres')
-    .replaceAll('Prohibido 24 h', 'Proibido 24h')
-    .replaceAll('días hábiles', 'dias úteis')
-    .replaceAll('hábiles', 'dias úteis')
-    .replaceAll('feriado', 'feriado')
-    .replaceAll('Tarifa Simple', 'Tarifa Simples')
-    .replaceAll('Tarifa Progresiva', 'Tarifa Progressiva')
-    .replaceAll('hasta las', 'até as')
-    .replaceAll('desde las', 'a partir das')
-    .replaceAll('gratis', 'grátis');
+  let out = text;
+  for (const [src, dst] of pairs) {
+    out = out.replaceAll(src, dst);
+  }
+  return out;
 }

@@ -112,10 +112,19 @@ enum BackExitBehavior {
   final String value;
 
   static BackExitBehavior? tryFromString(String? raw) {
-    for (final v in BackExitBehavior.values) {
-      if (v.value == raw) return v;
+    switch (raw) {
+      case 'doubleTap':
+      case 'double_tap':
+        return BackExitBehavior.doubleTap;
+      case 'confirmDialog':
+      case 'confirm_dialog':
+        return BackExitBehavior.confirmDialog;
+      case 'instant':
+      case 'immediate':
+        return BackExitBehavior.instant;
+      default:
+        return null;
     }
-    return null;
   }
 }
 
@@ -991,13 +1000,22 @@ StoredPreferences sanitizePreferences(Object? raw) {
   int? cacheMaxMb;
   final rawCache = raw['cacheMaxMb'];
   if (rawCache is num && rawCache.isFinite) {
-    final snapped = (rawCache / 50).round() * 50;
-    cacheMaxMb = math.max(50, math.min(500, snapped));
+    const presets = [50, 100, 150, 250, 500];
+    var best = presets.first;
+    var minDiff = (rawCache - best).abs();
+    for (final preset in presets) {
+      final diff = (rawCache - preset).abs();
+      if (diff < minDiff) {
+        best = preset;
+        minDiff = diff;
+      }
+    }
+    cacheMaxMb = best;
   }
 
   int? stayHours;
   final rawStay = raw['stayHours'];
-  if (rawStay is num && rawStay.isFinite && rawStay >= 1 && rawStay <= 24) {
+  if (rawStay is num && rawStay.isFinite && rawStay >= 1 && rawStay <= 72) {
     stayHours = rawStay.round();
   }
 
@@ -1091,7 +1109,7 @@ StoredPreferences sanitizePreferences(Object? raw) {
   String? alarmToneUri;
   if (raw['alarmToneUri'] is String) {
     final trimmed = (raw['alarmToneUri'] as String).trim();
-    if (trimmed.isNotEmpty) {
+    if (trimmed.isNotEmpty && !trimmed.toLowerCase().startsWith('blob:')) {
       alarmToneUri = trimmed.length > 512 ? trimmed.substring(0, 512) : trimmed;
     }
   }

@@ -283,7 +283,7 @@ export function SettingsModal({
     a.href = url;
     a.download = 'baquia-estacionar-config.json';
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify(t(lang, 'exportJsonBtn'), t(lang, 'jsonCopiedToast'), 'ok');
   };
 

@@ -55,11 +55,10 @@ export interface FirestoreErrorInfo {
   path: string | null;
   authInfo: {
     userId?: string | null;
-    email?: string | null;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
-    providerInfo?: { providerId?: string | null; email?: string | null }[];
+    providerIds?: (string | null)[];
   };
 }
 
@@ -74,13 +73,11 @@ export function handleFirestoreError(
     operationType,
     path,
     authInfo: {
-      userId: u?.uid,
-      email: u?.email,
-      emailVerified: u?.emailVerified,
-      isAnonymous: u?.isAnonymous,
-      tenantId: u?.tenantId,
-      providerInfo:
-        u?.providerData?.map((p) => ({ providerId: p.providerId, email: p.email })) || [],
+      userId: u?.uid ?? null,
+      emailVerified: u?.emailVerified ?? null,
+      isAnonymous: u?.isAnonymous ?? null,
+      tenantId: u?.tenantId ?? null,
+      providerIds: u?.providerData?.map((p) => p.providerId ?? null) || [],
     },
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
@@ -241,7 +238,7 @@ export async function fetchUserSessionsOnce(
 
   let work!: Promise<ParkingSession[]>;
   work = (async (): Promise<ParkingSession[]> => {
-    const q = query(collection(db, 'parkingSessions'), where('ownerId', '==', uid), limit(15));
+    const q = query(collection(db, 'parkingSessions'), where('ownerId', '==', uid), limit(50));
     try {
       const snap = await getDocs(q);
       const items: ParkingSession[] = snap.docs.map((d) => {
@@ -304,7 +301,7 @@ export async function saveParkingSession(
   const cleanAltura = input.altura.slice(0, 40);
   const cleanBarrio = input.barrio.slice(0, 60);
   const cleanBlinkay = input.blinkayAddress.slice(0, 120);
-  const cleanStay = Math.max(1, Math.min(24, Math.round(input.stayHours)));
+  const cleanStay = Math.max(1, Math.min(72, Math.round(input.stayHours)));
   const cleanLead = Math.max(5, Math.min(720, Math.round(input.reminderLeadMin)));
   const cleanNextChange = Math.round(input.nextChangeMs || 0);
   const cleanNote = input.note.slice(0, 200);
@@ -512,8 +509,12 @@ export async function createSignReport(input: {
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
 
-  // Never store email or '@' in public report — sanitized first name or generic alias only
-  const rawToken = (u.displayName || '').trim().split(/\s+/)[0] || '';
+  // Never store email, '@', or newlines in public report — sanitized first name or generic alias only
+  const rawDisplay = (u.displayName || '').trim();
+  const cleanDisplay = rawDisplay.includes('@')
+    ? ''
+    : rawDisplay.replace(/[\r\n\t]+/g, ' ').trim();
+  const rawToken = cleanDisplay.split(/\s+/)[0] || '';
   const safeAuthor =
     rawToken && !rawToken.includes('@') ? rawToken.slice(0, 40) : 'Conductor';
 
@@ -764,7 +765,8 @@ export async function savePreferencesBackupToCloud(preferencesJson: string): Pro
   const u = auth.currentUser;
   if (!u) throw new Error('AUTH_REQUIRED');
   const trimmed = preferencesJson.trim();
-  if (trimmed.length < 2 || trimmed.length > 16384) {
+  const byteLength = new TextEncoder().encode(trimmed).length;
+  if (byteLength < 2 || byteLength > 16384) {
     throw new Error('PREFERENCES_SIZE_INVALID');
   }
   const ref = doc(db, 'userPreferences', u.uid);

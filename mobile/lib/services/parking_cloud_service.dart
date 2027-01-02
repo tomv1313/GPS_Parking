@@ -40,7 +40,7 @@ class ParkingAuthSession {
 
   bool isValidAt(int nowMs) {
     if (uid.trim().isEmpty || idToken.trim().isEmpty) return false;
-    if (expiresAtMs <= 0) return true;
+    if (expiresAtMs <= 0) return false;
     // 30-second safety margin before token expiration.
     return nowMs < (expiresAtMs - 30000);
   }
@@ -57,13 +57,17 @@ class ParkingAuthSession {
   }
 
   /// Sanitized public author name guaranteed to satisfy `firestore.rules`:
-  /// non-blank, <= 40 chars, never contains `@` / email PII.
+  /// non-blank, <= 40 chars, never contains `@` / newlines / email PII.
   String get safePublicAuthorName {
-    final rawName = (displayName ?? alias ?? '').trim();
-    final firstWord =
-        rawName.isNotEmpty ? rawName.split(RegExp(r'\s+')).first : '';
-    if (firstWord.isNotEmpty && !firstWord.contains('@')) {
-      return firstWord.length > 40 ? firstWord.substring(0, 40) : firstWord;
+    for (final candidate in [displayName, alias]) {
+      final raw = (candidate ?? '').trim();
+      if (raw.isEmpty || raw.contains('@')) continue;
+      final cleaned = raw.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+      if (cleaned.isEmpty) continue;
+      final firstWord = cleaned.split(RegExp(r'\s+')).first;
+      if (firstWord.isNotEmpty && !firstWord.contains('@')) {
+        return firstWord.length > 40 ? firstWord.substring(0, 40) : firstWord;
+      }
     }
     return 'Conductor';
   }
@@ -293,17 +297,15 @@ SessionMergeDecision mergeLocalAndCloudSession({
     );
   }
 
-  // Local session belonged to a different account -> prefer the signed-in account's remote session.
+  // Local session belonged to a different account -> never leak Account A's
+  // parked location or private note to Account B.
   if (newestRemote != null) {
     return SessionMergeDecision(
       action: SessionMergeAction.adoptRemote,
       session: newestRemote,
     );
   }
-  return SessionMergeDecision(
-    action: SessionMergeAction.keepLocal,
-    session: local,
-  );
+  return const SessionMergeDecision(action: SessionMergeAction.clearLocal);
 }
 
 /// Validates CABA coordinate bounds matching `firestore.rules` `isCabaCoords()`.
@@ -438,6 +440,13 @@ class ParkingCloudService {
 
   /// Public Privacy Policy URL hosted by `server.js` (`/privacy`).
   String buildPrivacyPolicyUrl() => '$baseUrl/privacy';
+
+  /// Clears locally cached community sign reports and vote summaries without
+  /// touching user search history or saved auth session.
+  Future<void> clearCommunityCaches() async {
+    await _removeKey(reportsCacheKey);
+    await _removeKey(votesCacheKey);
+  }
 
   /// Public Terms & Legal Disclaimer URL hosted by `server.js` (`/terms`).
   String buildTermsUrl() => '$baseUrl/terms';
@@ -578,6 +587,15 @@ class ParkingCloudService {
         throw const ParkingCloudException(
           'NETWORK_ERROR',
           'Sin conexión para renovar tu sesión de Google.',
+        );
+      }
+      if (!e.isAuthFailure) {
+        throw ParkingCloudException(
+          e.code,
+          e.message.isNotEmpty
+              ? e.message
+              : 'Servicio de autenticación temporalmente no disponible.',
+          statusCode: e.statusCode,
         );
       }
       throw ParkingCloudException(
@@ -1223,9 +1241,13 @@ class ParkingCloudService {
       }
     }
 
-    final prevMine = currentSummary?.mine;
-    var confirm = currentSummary?.confirm ?? 0;
-    var gone = currentSummary?.gone ?? 0;
+    if (currentSummary == null) {
+      return fetchVotesForReport(report.id, force: true);
+    }
+
+    final prevMine = currentSummary.mine;
+    var confirm = currentSummary.confirm;
+    var gone = currentSummary.gone;
     if (prevMine == SignReportVoteKind.confirm) {
       confirm = math.max(0, confirm - 1);
     } else if (prevMine == SignReportVoteKind.gone) {
@@ -1305,7 +1327,7 @@ class ParkingCloudService {
                 'value': <String, dynamic>{'stringValue': s.uid},
               },
             },
-            'limit': 15,
+            'limit': 50,
           },
         }),
       ),
@@ -1359,7 +1381,7 @@ class ParkingCloudService {
                 input.parkedAtMs <= now + thirtyDaysMs - 60000)
             ? input.parkedAtMs
             : now;
-    final cleanStayHours = input.stayHours.round().clamp(1, 24);
+    final cleanStayHours = input.stayHours.round().clamp(1, 72);
     final cleanLeadMin = input.reminderLeadMin.clamp(5, 720);
     final rawNext = input.nextChangeMs;
     final cleanNextChangeMs = (rawNext >= safeParkedAtMs &&
@@ -1404,14 +1426,6 @@ class ParkingCloudService {
           },
         ],
       },
-      for (final oldId in existingRemoteIds)
-        if (oldId.isNotEmpty &&
-            oldId != safeSessionId &&
-            !oldId.startsWith('local_') &&
-            !oldId.startsWith('local-'))
-          <String, dynamic>{
-            'delete': '$firestoreDocumentPrefix/parkingSessions/$oldId',
-          },
     ];
 
     final resp = await _authedRequest(
@@ -1427,6 +1441,36 @@ class ParkingCloudService {
         'FIRESTORE_ERROR',
         'No se pudo sincronizar la sesión en la nube (HTTP ${resp.statusCode}).',
         statusCode: resp.statusCode,
+      );
+    }
+
+    // Best-effort cleanup of superseded remote session docs (matches Web client.ts):
+    // if another device already deleted one, ignore 403/404 instead of failing the new save.
+    final staleIds = existingRemoteIds
+        .where(
+          (oldId) =>
+              oldId.isNotEmpty &&
+              oldId != safeSessionId &&
+              !oldId.startsWith('local_') &&
+              !oldId.startsWith('local-'),
+        )
+        .toList(growable: false);
+    if (staleIds.isNotEmpty) {
+      await Future.wait(
+        staleIds.map((oldId) async {
+          try {
+            await _authedRequest(
+              (s) => _client.delete(
+                Uri.parse(
+                  '$firestoreRestBase/parkingSessions/${Uri.encodeComponent(oldId)}',
+                ),
+                headers: _firestoreHeaders(s.idToken),
+              ),
+            );
+          } catch (_) {
+            // Ignore best-effort cleanup failure
+          }
+        }),
       );
     }
 
@@ -1606,7 +1650,8 @@ class ParkingCloudService {
   /// (owner-only, strictly validated by `firestore.rules`).
   Future<void> savePreferencesBackupToCloud(String preferencesJson) async {
     final trimmed = preferencesJson.trim();
-    if (trimmed.length < 2 || trimmed.length > 16384) {
+    final byteLen = utf8.encode(trimmed).length;
+    if (byteLen < 2 || byteLen > 16384) {
       throw const ParkingCloudException(
         'INVALID_PREFS',
         'El tamaño del backup de configuración no es válido.',

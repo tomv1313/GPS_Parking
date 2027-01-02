@@ -52,6 +52,45 @@ function ensurePmtilesProtocol(archiveHttpUrl: string) {
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
 
+function buildOfflineFallbackStyle(dark: boolean): maplibregl.StyleSpecification {
+  return {
+    version: 8,
+    sources: {},
+    layers: [
+      {
+        id: 'baquia-offline-background',
+        type: 'background',
+        paint: {
+          'background-color': dark ? '#0f172a' : '#f1f5f9',
+        },
+      },
+    ],
+  };
+}
+
+async function resolveBasemapStyle(
+  dark: boolean,
+): Promise<string | maplibregl.StyleSpecification> {
+  const url = dark ? STYLE_DARK : STYLE_LIGHT;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      if (typeof caches !== 'undefined') {
+        const cached = await caches.match(url);
+        if (cached && cached.ok) {
+          const parsed = (await cached.json()) as maplibregl.StyleSpecification;
+          if (parsed && typeof parsed === 'object' && parsed.version === 8) {
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // Fall through to offline solid background style
+    }
+    return buildOfflineFallbackStyle(dark);
+  }
+  return url;
+}
+
 export interface ParkingMapHandle {
   flyTo: (lng: number, lat: number, zoom?: number) => void;
   resetNorth?: () => void;
@@ -2549,6 +2588,15 @@ export const ParkingMap = memo(function ParkingMap({
       }
     });
 
+    // Switch basemap style cleanly on light/dark toggle without blanking offline
+    let fallbackApplied = false;
+    map.on('error', () => {
+      if (!styleReadyRef.current && !fallbackApplied) {
+        fallbackApplied = true;
+        map.setStyle(buildOfflineFallbackStyle(propsRef.current.darkMode));
+      }
+    });
+
     mapHandleRef.current = {
       flyTo: (lng: number, lat: number, zoom = 16) => {
         map.flyTo({ center: [lng, lat], zoom, duration: propsRef.current.reducedMotion ? 0 : 750 });
@@ -2575,15 +2623,22 @@ export const ParkingMap = memo(function ParkingMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch basemap style cleanly on light/dark toggle
+  // Switch basemap style cleanly on light/dark toggle (offline-safe: falls back to local style if uncached)
   const prevDarkRef = useRef(darkMode);
   useEffect(() => {
     if (prevDarkRef.current === darkMode) return;
     prevDarkRef.current = darkMode;
     const map = mapRef.current;
     if (!map) return;
+    let cancelled = false;
     styleReadyRef.current = false;
-    map.setStyle(darkMode ? STYLE_DARK : STYLE_LIGHT);
+    void resolveBasemapStyle(darkMode).then((nextStyle) => {
+      if (cancelled || mapRef.current !== map) return;
+      map.setStyle(nextStyle);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [darkMode]);
 
   // 1a. Update regime paint/filters ONLY when regime booleans, alert filter, palette, or nearby radius change

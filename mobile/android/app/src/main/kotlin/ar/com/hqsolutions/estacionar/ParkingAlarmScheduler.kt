@@ -21,6 +21,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -31,6 +33,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Native Android AlarmManager + Notification + MediaPlayer + Vibration + TTS
@@ -219,6 +222,7 @@ object ParkingAlarmScheduler {
         ttsAudioDucking: Boolean = true,
         ttsAudioChannel: String = "navigation",
         customTonePlayed: Boolean = false,
+        customVibrationPlayed: Boolean = false,
         alarmToneUri: String? = null,
         alarmVolume: Float = 0.85f,
         fadeInSeconds: Int = 5,
@@ -256,8 +260,9 @@ object ParkingAlarmScheduler {
             else -> null
         }
         val effectiveVib = timings != null
-        val channelSound = effectiveSound && !(shouldPlayCustomTone && customTonePlayed)
-        val channelId = selectAlertChannelId(sound = channelSound, haptic = effectiveVib)
+        val channelSound = effectiveSound && !customTonePlayed
+        val channelHaptic = effectiveVib && !customVibrationPlayed
+        val channelId = selectAlertChannelId(sound = channelSound, haptic = channelHaptic)
         val normalizedChannel = when (ttsAudioChannel) {
             "alarm", "media", "navigation" -> ttsAudioChannel
             else -> "navigation"
@@ -397,9 +402,9 @@ object ParkingAlarmScheduler {
     }
 
     @SuppressLint("MissingPermission")
-    private fun triggerVibration(context: Context, timings: LongArray?) {
-        if (timings == null) return
-        runCatching {
+    private fun triggerVibration(context: Context, timings: LongArray?): Boolean {
+        if (timings == null) return false
+        return runCatching {
             val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
                 vm?.defaultVibrator
@@ -407,14 +412,31 @@ object ParkingAlarmScheduler {
                 @Suppress("DEPRECATION")
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
-            if (vibrator == null || !vibrator.hasVibrator()) return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
+            if (vibrator == null || !vibrator.hasVibrator()) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .build()
+                vibrator.vibrate(VibrationEffect.createWaveform(timings, -1), attrs)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(VibrationEffect.createWaveform(timings, -1), audioAttrs)
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(timings, -1)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(timings, -1, audioAttrs)
             }
-        }
+            true
+        }.getOrDefault(false)
     }
 
     fun stopActiveAudio() {
@@ -497,7 +519,7 @@ object ParkingAlarmScheduler {
         val appCtx = context.applicationContext
         val targetUri: Uri? = when {
             !alarmToneUri.isNullOrBlank() -> runCatching { Uri.parse(alarmToneUri) }.getOrNull()
-            isTestPreview && alarmTone == "default" ->
+            alarmTone == "default" ->
                 RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             else -> null
@@ -543,11 +565,12 @@ object ParkingAlarmScheduler {
 
         val maxPlayMs = if (isTestPreview) 5_000L else 7_500L
         val targetVol = plan.effectiveVolume.coerceIn(0.1f, 1.0f)
-        val fadeSec = if (isTestPreview) minOf(plan.clampedFadeInSeconds, 4) else plan.clampedFadeInSeconds
+        val fadeSec = minOf(plan.clampedFadeInSeconds, if (isTestPreview) 4 else 5)
         val fadeMs = fadeSec * 1_000L
 
+        var createdPlayer: MediaPlayer? = null
         val mediaStarted = runCatching {
-            val mp = MediaPlayer().apply {
+            val mp = MediaPlayer().also { createdPlayer = it }.apply {
                 setAudioAttributes(attrs)
                 setDataSource(appCtx, targetUri)
                 isLooping = !isTestPreview
@@ -567,13 +590,13 @@ object ParkingAlarmScheduler {
                 activeMediaPlayer = mp
             }
             if (fadeMs > 0L) {
-                val startedAt = System.currentTimeMillis()
+                val startedAt = SystemClock.elapsedRealtime()
                 val stepMs = 200L
                 val fadeRunnable = object : Runnable {
                     override fun run() {
                         val currentPlayer = synchronized(audioLock) { activeMediaPlayer }
                         if (currentPlayer !== mp) return
-                        val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                        val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
                         val progress = (elapsed.toFloat() / fadeMs.toFloat()).coerceIn(0f, 1f)
                         val vol = startVol + (targetVol - startVol) * progress
                         runCatching { mp.setVolume(vol, vol) }
@@ -593,7 +616,10 @@ object ParkingAlarmScheduler {
             }
             mainHandler.postDelayed(stopRunnable, maxPlayMs)
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            runCatching { createdPlayer?.release() }
+            false
+        }
 
         if (mediaStarted) return true
 
@@ -665,7 +691,9 @@ object ParkingAlarmScheduler {
         }
         var ttsRef: TextToSpeech? = null
         val utteranceId = "baquia_parking_tts_${System.currentTimeMillis()}"
+        val cleanedUp = AtomicBoolean(false)
         fun cleanup() {
+            if (!cleanedUp.compareAndSet(false, true)) return
             val req = focusReq
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null && am != null) {
                 runCatching { am.abandonAudioFocusRequest(req) }
@@ -860,8 +888,10 @@ object ParkingAlarmScheduler {
             nightQuietActive = false,
         )
 
-        if (initialPlan.effectiveVibration) {
+        val vibrationTriggered = if (initialPlan.effectiveVibration) {
             triggerVibration(context, initialPlan.vibrationTimings)
+        } else {
+            false
         }
         var customTonePlayed = false
         if (initialPlan.effectiveSound) {
@@ -897,6 +927,7 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = ttsAudioDucking,
             ttsAudioChannel = ttsAudioChannel,
             customTonePlayed = customTonePlayed,
+            customVibrationPlayed = vibrationTriggered,
             alarmToneUri = alarmToneUri,
             alarmVolume = alarmVolume,
             fadeInSeconds = fadeInSeconds,
@@ -908,13 +939,7 @@ object ParkingAlarmScheduler {
 
         if (hasNotificationPermission(context)) {
             val openAppPi = buildOpenAppPendingIntent(context)
-            // When test preview audio already played (including default tone), avoid duplicate channel ringtone.
-            val channelId = if (customTonePlayed) {
-                selectAlertChannelId(sound = false, haptic = finalPlan.effectiveVibration)
-            } else {
-                finalPlan.notificationChannelId
-            }
-            val builder = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -1053,11 +1078,13 @@ object ParkingAlarmScheduler {
             nightQuietActive = nightQuietActive,
         )
 
-        if (initialPlan.effectiveVibration) {
+        val vibrationTriggered = if (initialPlan.effectiveVibration) {
             triggerVibration(context, initialPlan.vibrationTimings)
+        } else {
+            false
         }
         var customTonePlayed = false
-        if (initialPlan.shouldPlayCustomTone) {
+        if (initialPlan.effectiveSound) {
             customTonePlayed = playAlarmAudio(
                 context = context,
                 alarmTone = payload.alarmTone,
@@ -1079,6 +1106,7 @@ object ParkingAlarmScheduler {
             ttsAudioDucking = payload.ttsAudioDucking,
             ttsAudioChannel = payload.ttsAudioChannel,
             customTonePlayed = customTonePlayed,
+            customVibrationPlayed = vibrationTriggered,
             alarmToneUri = payload.alarmToneUri,
             alarmVolume = payload.alarmVolume,
             fadeInSeconds = payload.fadeInSeconds,
@@ -1116,7 +1144,7 @@ object ParkingAlarmScheduler {
                 if (finalPlan.effectiveSound && !customTonePlayed) {
                     defaults = defaults or Notification.DEFAULT_SOUND
                 }
-                if (finalPlan.effectiveVibration) {
+                if (finalPlan.effectiveVibration && !vibrationTriggered) {
                     defaults = defaults or Notification.DEFAULT_VIBRATE
                 }
                 builder.setDefaults(defaults)
@@ -1137,7 +1165,8 @@ object ParkingAlarmScheduler {
                 onComplete = onFeedbackFinished,
             )
         } else if (customTonePlayed) {
-            val delayMs = if (finalPlan.useMediaPlayer) 6_000L else 900L
+            val usedMediaOrDefault = finalPlan.useMediaPlayer || payload.alarmTone == "default"
+            val delayMs = if (usedMediaOrDefault) 7_800L else 900L
             mainHandler.postDelayed({ onFeedbackFinished?.invoke() }, delayMs)
         } else {
             onFeedbackFinished?.invoke()

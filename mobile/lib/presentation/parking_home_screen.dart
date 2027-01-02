@@ -188,7 +188,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   ParkingAuthSession? _authSession;
   List<SignReport> _reports = const [];
   bool _loadingReports = false;
-  Map<String, ReportVoteSummary> _votesByReport = const {};
+  Map<String, ReportVoteSummary> _votesByReport = <String, ReportVoteSummary>{};
+  String? _inFlightAuthCode;
+  final Set<String> _consumedAuthCodes = <String>{};
   bool _reportPickMode = false;
   bool _accountSheetOpen = false;
   Future<void> Function()? _pendingAuthAction;
@@ -470,16 +472,33 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   }
 
   void _handleIncomingAuthCode(String code) {
-    unawaited(_exchangeAuthCode(code, fromDeepLink: true));
+    final normalized = code.trim().toUpperCase();
+    if (normalized.isEmpty) return;
+    if (_inFlightAuthCode == normalized ||
+        _consumedAuthCodes.contains(normalized)) {
+      return;
+    }
+    unawaited(_exchangeAuthCode(normalized, fromDeepLink: true));
   }
 
   Future<String?> _exchangeAuthCode(
     String code, {
     bool fromDeepLink = false,
   }) async {
+    final normalized = code.trim().toUpperCase();
+    if (normalized.isEmpty) return null;
+    if (_inFlightAuthCode == normalized ||
+        _consumedAuthCodes.contains(normalized)) {
+      return null;
+    }
+    _inFlightAuthCode = normalized;
     final cloud = ref.read(parkingCloudServiceProvider);
     try {
-      final session = await cloud.exchangeLinkCode(code);
+      final session = await cloud.exchangeLinkCode(normalized);
+      _consumedAuthCodes.add(normalized);
+      if (_consumedAuthCodes.length > 16) {
+        _consumedAuthCodes.remove(_consumedAuthCodes.first);
+      }
       if (!mounted) return null;
       setState(() => _authSession = session);
 
@@ -512,6 +531,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _showSnack(msg);
       }
       return msg;
+    } finally {
+      if (_inFlightAuthCode == normalized) {
+        _inFlightAuthCode = null;
+      }
     }
   }
 
@@ -927,11 +950,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   }
 
   Future<void> _handleClearTempCache() async {
-    await _prefsRepo?.clearSearchHistory();
+    await ref.read(parkingCloudServiceProvider).clearCommunityCaches();
     if (mounted) {
       setState(() {
-        _searchHistory = const [];
-        _votesByReport.clear();
+        _reports = const [];
+        _votesByReport = <String, ReportVoteSummary>{};
       });
     }
   }
@@ -1355,11 +1378,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         (mounted
             ? _resolvedLang(context)
             : resolveAppLang(_languagePref));
+    final clockSkewMs = ref.read(officialClockServiceProvider).status.skewMs;
     return alarmSvc.scheduleForSession(
       session,
       soundEnabled: _soundAlerts,
       hapticEnabled: _hapticAlerts,
       nowMs: _liveNowMs,
+      clockSkewMs: clockSkewMs,
       showOngoing: showOngoing,
       lang: resolvedLang,
       alarmTone: _alarmTone,
@@ -1666,7 +1691,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     setState(() {
       _authSession = null;
       _runtimeAdminKey = null;
-      _votesByReport = const {};
+      _votesByReport = <String, ReportVoteSummary>{};
       _reportPickMode = false;
       _pendingAuthAction = null;
       if (_selectedFeature is SelectedReport) {

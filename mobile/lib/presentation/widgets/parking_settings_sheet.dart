@@ -916,7 +916,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     onPressed: () async {
                       final picked =
                           await BaquiaAndroidEngine().openJsonDocument();
-                      if (picked == null || picked.content.trim().isEmpty) {
+                      if (!ctx.mounted ||
+                          picked == null ||
+                          picked.content.trim().isEmpty) {
                         return;
                       }
                       controller.text = picked.content;

@@ -38,6 +38,9 @@ class ClockStatus {
 }
 
 class OfficialClockService {
+  static const String defaultApiBaseUrl =
+      'https://gps-parking-lhoazz2k7q-ue.a.run.app';
+
   OfficialClockService({
     String? apiBaseUrl,
     http.Client? httpClient,
@@ -45,7 +48,10 @@ class OfficialClockService {
     int Function()? wallClockNowMs,
     this.requestTimeout = const Duration(seconds: 6),
   })  : apiBaseUrl = (apiBaseUrl ??
-                const String.fromEnvironment('PARKING_API_BASE_URL'))
+                const String.fromEnvironment(
+                  'PARKING_API_BASE_URL',
+                  defaultValue: defaultApiBaseUrl,
+                ))
             .trim(),
         _httpClient = httpClient ?? http.Client(),
         _ownsClient = httpClient == null,

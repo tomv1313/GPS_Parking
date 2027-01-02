@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection parkingSessions (ID: auto-generated ^[a-zA-Z0-9-]{1,128}$) ->
+// - Collection parkingSessions (ID: auto-generated ^[a-zA-Z0-9-]{4,80}$) ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
 //   lat: number (required, immutable, -34.72..-34.51), lng: number (required, immutable, -58.55..-58.32),
 //   street: string (required, immutable, <= 120), altura: string (required, immutable, <= 40),
@@ -9,7 +9,7 @@ rules_version = '2';
 //   rule: int (required, immutable, 0..6), tarifa: string (required, immutable, in ['','simple','progresiva']),
 //   blinkayAddress: string (required, immutable, <= 120),
 //   parkedAtMs: number (required, immutable, within +/- 30 days of request.time on create),
-//   stayHours: number (required, 1..24), reminderEnabled: bool (required),
+//   stayHours: number (required, 1..72), reminderEnabled: bool (required),
 //   reminderLeadMin: int (required, 5..720),
 //   nextChangeMs: number (required, 0 or >= parkedAtMs within +30 days),
 //   note: string (required, <= 200), active: bool (required, true on create; cannot reactivate once false),
@@ -18,10 +18,10 @@ rules_version = '2';
 // - Collection userReportLimits (ID: "{uid}") ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
 //   lastReportAt: timestamp (required, == request.time, >= prev + 60s on update),
-//   lastReportId: string (required, matches ^[a-zA-Z0-9-]{1,128}$, coupled atomically to /signReports/{lastReportId})
-// - Collection signReports (ID: auto-generated ^[a-zA-Z0-9-]{1,128}$) ->
+//   lastReportId: string (required, matches ^[a-zA-Z0-9-]{4,80}$, coupled atomically to /signReports/{lastReportId})
+// - Collection signReports (ID: auto-generated ^[a-zA-Z0-9-]{4,80}$) ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
-//   authorName: string (required, 1..40, non-blank, must not contain '@' / PII),
+//   authorName: string (required, 1..40, non-blank, must not contain '@', CR/LF, or email PII),
 //   isPublic: bool (required, immutable, == true),
 //   lat: number (required, -34.72..-34.51), lng: number (required, -58.55..-58.32),
 //   street: string (required, 1..120, non-blank), altura: string (required, <= 40),
@@ -38,7 +38,7 @@ rules_version = '2';
 //   updatedAt: timestamp (required, == request.time on create/update)
 // - Collection userPreferences (ID: "{uid}") ->
 //   ownerId: string (required, immutable, == auth.uid, 1..128),
-//   preferencesJson: string (required, 2..16384 chars),
+//   preferencesJson: string (required, 2..16384 UTF-8 bytes),
 //   version: int (required, 1..10),
 //   updatedAt: timestamp (required, == request.time on create/update)
 //
@@ -71,7 +71,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     function isOwner(userId) {
@@ -91,7 +92,7 @@ service cloud.firestore {
     }
 
     function isValidDocId(id) {
-      return id is string && id.matches('^[a-zA-Z0-9-]{1,128}$');
+      return id is string && id.matches('^[a-zA-Z0-9-]{4,80}$');
     }
 
     function isCabaCoords(lat, lng) {
@@ -100,7 +101,7 @@ service cloud.firestore {
     }
 
     function hasNonWhitespace(text) {
-      return text is string && text.matches('.*\\S.*');
+      return text is string && text.matches('(?s).*\\S.*');
     }
 
     function isValidParkingSession(data) {
@@ -126,7 +127,7 @@ service cloud.firestore {
         && data.tarifa is string && data.tarifa in ['', 'simple', 'progresiva']
         && data.blinkayAddress is string && data.blinkayAddress.size() <= 120
         && data.parkedAtMs is number && data.parkedAtMs >= 1700000000000 && data.parkedAtMs <= 4102444800000
-        && data.stayHours is number && data.stayHours >= 1 && data.stayHours <= 24
+        && data.stayHours is number && data.stayHours >= 1 && data.stayHours <= 72
         && data.reminderEnabled is bool
         && data.reminderLeadMin is int && data.reminderLeadMin >= 5 && data.reminderLeadMin <= 720
         && data.nextChangeMs is number
@@ -156,7 +157,8 @@ service cloud.firestore {
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && hasNonWhitespace(data.authorName) && data.authorName.size() <= 40
-        && !data.authorName.matches('.*@.*')
+        && !data.authorName.matches('(?s).*@.*')
+        && !data.authorName.matches('(?s).*[\\r\\n].*')
         && data.isPublic is bool && data.isPublic == true
         && isCabaCoords(data.lat, data.lng)
         && hasNonWhitespace(data.street) && data.street.size() <= 120
@@ -195,26 +197,29 @@ service cloud.firestore {
       return hasRequiredFields(['ownerId', 'preferencesJson', 'version', 'updatedAt'])
         && hasOnlyAllowedFields(['ownerId', 'preferencesJson', 'version', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.preferencesJson is string && data.preferencesJson.size() >= 2 && data.preferencesJson.size() <= 16384
+        && data.preferencesJson is string
+        && data.preferencesJson.toUtf8().size() >= 2
+        && data.preferencesJson.toUtf8().size() <= 16384
         && data.version is int && data.version >= 1 && data.version <= 10
         && data.updatedAt is timestamp;
     }
 
     match /parkingSessions/{sessionId} {
-      allow get: if isOwner(resource.data.ownerId);
+      allow get: if resource != null && isOwner(resource.data.ownerId);
       allow list: if isOwner(resource.data.ownerId)
         && request.query.limit is int && request.query.limit >= 1 && request.query.limit <= 50;
       allow create: if isSignedIn()
         && isValidDocId(sessionId)
+        && isValidParkingSession(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.active == true
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.parkedAtMs >= request.time.toMillis() - 2592000000
-        && request.resource.data.parkedAtMs <= request.time.toMillis() + 2592000000
-        && isValidParkingSession(request.resource.data);
+        && request.resource.data.parkedAtMs <= request.time.toMillis() + 2592000000;
       allow update: if isOwner(resource.data.ownerId)
         && resource.data.active == true
+        && isValidParkingSession(request.resource.data)
         && areImmutableFieldsUnchanged([
           'ownerId', 'lat', 'lng', 'street', 'altura', 'lado', 'barrio',
           'rule', 'tarifa', 'blinkayAddress', 'parkedAtMs', 'createdAt'
@@ -223,9 +228,8 @@ service cloud.firestore {
           'active', 'note', 'stayHours', 'reminderEnabled', 'reminderLeadMin',
           'nextChangeMs', 'updatedAt'
         ])
-        && request.resource.data.updatedAt == request.time
-        && isValidParkingSession(request.resource.data);
-      allow delete: if isOwner(resource.data.ownerId);
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if resource != null && isOwner(resource.data.ownerId);
     }
 
     match /userReportLimits/{userId} {
@@ -257,15 +261,15 @@ service cloud.firestore {
         && request.query.limit is int && request.query.limit >= 1 && request.query.limit <= 200;
       allow create: if isSignedIn()
         && isValidDocId(reportId)
+        && isValidSignReport(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.isPublic == true
         && request.resource.data.createdAt == request.time
-        && isValidSignReport(request.resource.data)
         && existsAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid))
         && getAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid)).data.lastReportAt == request.time
         && getAfter(/databases/$(database)/documents/userReportLimits/$(request.auth.uid)).data.lastReportId == reportId;
       allow update: if false;
-      allow delete: if isOwner(resource.data.ownerId);
+      allow delete: if resource != null && isOwner(resource.data.ownerId);
     }
 
     match /signReportVotes/{voteId} {
@@ -283,15 +287,15 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/signReports/$(request.resource.data.reportId)).data.isPublic == true
         && get(/databases/$(database)/documents/signReports/$(request.resource.data.reportId)).data.ownerId != request.auth.uid;
       allow update: if isOwner(resource.data.ownerId)
+        && isValidSignReportVote(request.resource.data)
         && voteId == resource.data.reportId + '_' + request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'reportId', 'isPublic', 'createdAt'])
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vote', 'updatedAt'])
         && request.resource.data.updatedAt == request.time
         && exists(/databases/$(database)/documents/signReports/$(resource.data.reportId))
         && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.isPublic == true
-        && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.ownerId != request.auth.uid
-        && isValidSignReportVote(request.resource.data);
-      allow delete: if isOwner(resource.data.ownerId);
+        && get(/databases/$(database)/documents/signReports/$(resource.data.reportId)).data.ownerId != request.auth.uid;
+      allow delete: if resource != null && isOwner(resource.data.ownerId);
     }
 
     match /userPreferences/{userId} {

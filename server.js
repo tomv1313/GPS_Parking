@@ -4,6 +4,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  createFirebaseTokenVerifier,
+  createRateLimiter,
+  getClientIp,
+  registerMobileAuthRoutes,
+} from '@baquia/kit/server-kit';
 import { validateParkingReportWithMapillary } from './server/mapillaryValidator.mjs';
 import { createMobileAuthBridge } from './server/mobileAuthBridge.mjs';
 
@@ -36,89 +42,23 @@ const ADMIN_EMAILS = new Set(
 );
 
 const mobileAuthBridge = createMobileAuthBridge();
+const adminRateLimiter = createRateLimiter({ maxBuckets: 4096 });
 
-function getClientIp(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
-    .split(',')[0]
-    .trim();
-}
-
-const adminRateBuckets = new Map();
 function rateLimitAdmin(req, res, next) {
   const ip = getClientIp(req);
-  const now = Date.now();
-  const windowMs = 60 * 1000;
-  const maxReqs = 30;
-  let bucket = adminRateBuckets.get(ip);
-  if (!bucket || now > bucket.resetAtMs) {
-    bucket = { count: 0, resetAtMs: now + windowMs };
-    adminRateBuckets.set(ip, bucket);
-    if (adminRateBuckets.size > 1000) {
-      for (const [k, v] of adminRateBuckets) {
-        if (now > v.resetAtMs) adminRateBuckets.delete(k);
-      }
-    }
-  }
-  bucket.count += 1;
-  if (bucket.count > maxReqs) {
-    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAtMs - now) / 1000))));
+  const rl = adminRateLimiter.check('admin', ip, 30, 60 * 1000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({ error: 'RATE_LIMITED', message: 'Demasiadas solicitudes de moderación.' });
   }
   return next();
 }
 
-const verifiedTokenCache = new Map();
-const VERIFIED_TOKEN_TTL_MS = 5 * 60 * 1000;
-
-async function verifyFirebaseUser(req) {
-  const authHeader = String(req.header('authorization') || '');
-  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const apiKey = firebaseCfg.apiKey || process.env.FIREBASE_API_KEY || '';
-  if (!idToken || !apiKey) return { ok: false };
-
-  const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
-  const now = Date.now();
-  const cached = verifiedTokenCache.get(tokenHash);
-  if (cached && cached.expiresAtMs > now) {
-    return { ok: true, ...cached.user, idToken };
-  }
-
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7000);
-    const resp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-        signal: ctrl.signal,
-      },
-    );
-    clearTimeout(timer);
-    if (!resp.ok) return { ok: false };
-    const data = await resp.json();
-    const user = Array.isArray(data?.users) ? data.users[0] : null;
-    const uid = String(user?.localId || '').trim();
-    const email = String(user?.email || '').trim().toLowerCase();
-    const displayName = String(user?.displayName || '').trim();
-    if (uid && user?.emailVerified) {
-      const verified = { uid, email, displayName };
-      if (verifiedTokenCache.size >= 500) {
-        const oldest = verifiedTokenCache.keys().next().value;
-        if (oldest) verifiedTokenCache.delete(oldest);
-      }
-      verifiedTokenCache.set(tokenHash, {
-        user: verified,
-        expiresAtMs: now + VERIFIED_TOKEN_TTL_MS,
-      });
-      return { ok: true, ...verified, idToken };
-    }
-  } catch {
-    return { ok: false };
-  }
-  return { ok: false };
-}
+const verifyFirebaseUser = createFirebaseTokenVerifier({
+  apiKey: () => firebaseCfg.apiKey || process.env.FIREBASE_API_KEY || '',
+  requireVerifiedEmail: true,
+  rejectAnonymous: true,
+});
 
 async function verifyAdminRequest(req) {
   const adminKeyEnv = String(process.env.ADMIN_API_KEY || '').trim();
@@ -145,9 +85,9 @@ async function getCloudRunAccessToken() {
   if (cachedServiceToken.token && Date.now() < cachedServiceToken.expiresAtMs - 60_000) {
     return cachedServiceToken.token;
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -155,7 +95,6 @@ async function getCloudRunAccessToken() {
         signal: ctrl.signal,
       },
     );
-    clearTimeout(timer);
     if (!resp.ok) return '';
     const data = await resp.json();
     const token = String(data?.access_token || '');
@@ -166,6 +105,8 @@ async function getCloudRunAccessToken() {
     return token;
   } catch {
     return '';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -193,6 +134,7 @@ const MIME_BY_EXT = {
 };
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use('/api', express.json({ limit: '64kb' }));
 
@@ -291,114 +233,12 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, serverTimeMs: Date.now() });
 });
 
-// One-time 6-character link code bridge so Flutter Android can link a verified Google account via baquiaparking://auth
-app.post('/api/auth/mobile-code', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const ip = getClientIp(req);
-  const ipRl = mobileAuthBridge.checkRateLimit(`mobile_code_ip:${ip}`, 15, 10 * 60 * 1000);
-  if (!ipRl.ok) {
-    res.setHeader('Retry-After', String(ipRl.retryAfterSec));
-    return res.status(429).json({ error: 'Demasiados intentos. Esperá unos minutos.' });
-  }
-
-  const authUser = await verifyFirebaseUser(req);
-  if (!authUser.ok) {
-    return res.status(401).json({
-      code: 'AUTH_REQUIRED',
-      error: 'Iniciá sesión con Google primero para vincular la app Android.',
-    });
-  }
-
-  const uidRl = mobileAuthBridge.checkRateLimit(`mobile_code_uid:${authUser.uid}`, 10, 60 * 60 * 1000);
-  if (!uidRl.ok) {
-    res.setHeader('Retry-After', String(uidRl.retryAfterSec));
-    return res.status(429).json({
-      error: 'Demasiados códigos generados en la última hora. Intentá más tarde.',
-    });
-  }
-
-  const rawRefresh = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
-  const issued = mobileAuthBridge.issueCode({
-    uid: authUser.uid,
-    email: authUser.email,
-    displayName: authUser.displayName,
-    idToken: authUser.idToken,
-    refreshToken: rawRefresh,
-  });
-  return res.json(issued);
-});
-
-app.post('/api/auth/exchange-code', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const ip = getClientIp(req);
-  const ipRl = mobileAuthBridge.checkRateLimit(`exchange_code_ip:${ip}`, 15, 10 * 60 * 1000);
-  if (!ipRl.ok) {
-    res.setHeader('Retry-After', String(ipRl.retryAfterSec));
-    return res.status(429).json({ error: 'Demasiados intentos. Esperá unos minutos.' });
-  }
-
-  const result = mobileAuthBridge.consumeCode(req.body?.code);
-  if (!result.ok) {
-    if (result.reason === 'BAD_FORMAT') {
-      return res.status(400).json({ error: 'Ingresá un código de vinculación de 6 caracteres.' });
-    }
-    return res.status(401).json({
-      code: 'INVALID_CODE',
-      error: 'El código es inválido o expiró (dura 5 minutos). Generá uno nuevo desde la Web.',
-    });
-  }
-
-  return res.json(result.session);
-});
-
-app.post('/api/auth/refresh', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const ip = getClientIp(req);
-  const ipRl = mobileAuthBridge.checkRateLimit(`refresh_ip:${ip}`, 30, 10 * 60 * 1000);
-  if (!ipRl.ok) {
-    res.setHeader('Retry-After', String(ipRl.retryAfterSec));
-    return res.status(429).json({ error: 'Demasiados intentos de renovación.' });
-  }
-
-  const refreshToken = String(req.body?.refreshToken || '').trim();
-  const apiKey = firebaseCfg.apiKey || process.env.FIREBASE_API_KEY || '';
-  if (!refreshToken || refreshToken.length > 2048 || !apiKey) {
-    return res.status(400).json({ code: 'INVALID_REFRESH_TOKEN', error: 'Token de renovación inválido.' });
-  }
-
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7000);
-    const resp = await fetch(
-      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(refreshToken)}`,
-        signal: ctrl.signal,
-      },
-    );
-    clearTimeout(timer);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.id_token) {
-      return res.status(401).json({
-        code: 'REFRESH_FAILED',
-        error: 'Tu sesión venció. Volvé a iniciar sesión con Google.',
-      });
-    }
-    const expiresInSec = Math.max(60, Number(data.expires_in) || 3600);
-    return res.json({
-      uid: String(data.user_id || '').trim(),
-      idToken: String(data.id_token),
-      refreshToken: String(data.refresh_token || refreshToken),
-      expiresAtMs: Date.now() + Math.max(60, expiresInSec - 300) * 1000,
-    });
-  } catch {
-    return res.status(502).json({
-      code: 'REFRESH_UNAVAILABLE',
-      error: 'No se pudo renovar la sesión en este momento.',
-    });
-  }
+// One-time 6-character link code bridge + silent /api/auth/refresh via @baquia/kit/server-kit
+registerMobileAuthRoutes(app, {
+  bridge: mobileAuthBridge,
+  verifyUser: verifyFirebaseUser,
+  apiKey: () => firebaseCfg.apiKey || process.env.FIREBASE_API_KEY || '',
+  getIp: getClientIp,
 });
 
 // Cached CABA weather snapshot (Open-Meteo, no API key) for flood/storm & tree branch warnings
@@ -409,15 +249,14 @@ app.get('/api/clima', async (_req, res) => {
   if (climaCache.data && now < climaCache.expiresAtMs) {
     return res.json(climaCache.data);
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
     const url =
       'https://api.open-meteo.com/v1/forecast?latitude=-34.6037&longitude=-58.3816' +
       '&current=precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m' +
       '&hourly=precipitation,wind_gusts_10m&forecast_hours=6&timezone=America%2FArgentina%2FBuenos_Aires';
     const resp = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(timer);
     if (!resp.ok) throw new Error(`Open-Meteo HTTP ${resp.status}`);
     const raw = await resp.json();
     const cur = raw?.current || {};
@@ -460,6 +299,8 @@ app.get('/api/clima', async (_req, res) => {
       stormActive: false,
       source: 'offline',
     });
+  } finally {
+    clearTimeout(timer);
   }
 });
 
@@ -476,12 +317,11 @@ app.get('/api/cortes', async (_req, res) => {
   if (!clientId || !clientSecret) {
     return res.json({ live: false, fetchedAtMs: now, features: [], note: 'Modo offline OSM (sin credenciales API Transporte GCBA)' });
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6000);
     const url = `https://apitransporte.buenosaires.gob.ar/transito/v1/cortes?client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}`;
     const resp = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(timer);
     if (!resp.ok) throw new Error(`GCBA Transporte HTTP ${resp.status}`);
     const raw = await resp.json();
     const rawList = Array.isArray(raw?.features) ? raw.features : Array.isArray(raw) ? raw : [];
@@ -508,6 +348,8 @@ app.get('/api/cortes', async (_req, res) => {
     return res.json(payload);
   } catch {
     return res.json({ live: false, fetchedAtMs: now, features: [], note: 'API Transporte GCBA no disponible temporalmente' });
+  } finally {
+    clearTimeout(timer);
   }
 });
 
@@ -556,10 +398,13 @@ app.delete('/api/admin/reports/:id', rateLimitAdmin, async (req, res) => {
   if (!accessToken || !FIRESTORE_DOC_BASE) {
     return res.status(503).json({ ok: false, error: 'SERVICE_UNAVAILABLE', message: 'Token de servicio Firestore no disponible en este entorno.' });
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
     const resp = await fetch(`${FIRESTORE_DOC_BASE}/signReports/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: ctrl.signal,
     });
     if (!resp.ok && resp.status !== 404) {
       throw new Error(`Firestore DELETE HTTP ${resp.status}`);
@@ -568,6 +413,8 @@ app.delete('/api/admin/reports/:id', rateLimitAdmin, async (req, res) => {
   } catch (err) {
     console.warn('Admin signReport delete failed:', err?.message || err);
     return res.status(502).json({ ok: false, error: 'FIRESTORE_ERROR', message: 'No se pudo eliminar el reporte.' });
+  } finally {
+    clearTimeout(timer);
   }
 });
 
