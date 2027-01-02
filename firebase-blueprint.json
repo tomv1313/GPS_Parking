@@ -58,7 +58,7 @@
         },
         "stayHours": {
           "type": "number",
-          "description": "Planned stay duration in hours (1 to 24)."
+          "description": "Planned stay duration in hours (1 to 72)."
         },
         "reminderEnabled": {
           "type": "boolean",
@@ -124,7 +124,7 @@
         },
         "authorName": {
           "type": "string",
-          "description": "Public display first name or alias (no email/PII, must not contain '@').",
+          "description": "Public display first name or alias (no email/PII, must not contain '@' or CR/LF).",
           "maxLength": 40
         },
         "isPublic": {
@@ -162,12 +162,12 @@
         "category": {
           "type": "string",
           "description": "Sign/issue category.",
-          "pattern": "^(no_parking|no_stopping|bus_bay|ciclovia|metered_change|garage_closed|allowed_change|other)$"
+          "pattern": "^(no_parking|no_stopping|yellow_curb|reserved_5m|bus_bay|ciclovia|metered_change|garage_closed|allowed_change|other)$"
         },
         "schedule": {
           "type": "string",
           "description": "Applicable schedule for the reported sign.",
-          "pattern": "^(24h|weekdays_7_21|metered|other)$"
+          "pattern": "^(24h|weekdays_7_21|weekdays_8_20|weekdays_7_19|metered|other)$"
         },
         "note": {
           "type": "string",
@@ -251,6 +251,32 @@
         }
       },
       "required": ["ownerId", "lastReportAt", "lastReportId"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Private per-user cloud backup of app settings (JSON envelope, max 16384 UTF-8 bytes).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "preferencesJson": {
+          "type": "string",
+          "description": "Serialized JSON preferences payload (2..16384 UTF-8 bytes).",
+          "maxLength": 16384
+        },
+        "version": {
+          "type": "integer",
+          "description": "Schema version (1..10)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of last backup update."
+        }
+      },
+      "required": ["ownerId", "preferencesJson", "version", "updatedAt"]
     }
   },
   "firestore": {
@@ -269,6 +295,10 @@
     "/signReportVotes/{voteId}": {
       "schema": "SignReportVote",
       "description": "Community votes confirming or flagging outdated SignReports (one doc per non-author user per report)."
+    },
+    "/userPreferences/{userId}": {
+      "schema": "UserPreferences",
+      "description": "Private per-user cloud preferences backup document."
     }
   }
 }

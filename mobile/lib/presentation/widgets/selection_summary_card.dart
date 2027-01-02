@@ -1475,16 +1475,27 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
   }
 }
 
-void _copyWithFeedback(BuildContext context, String text, String label) {
+void _copyWithFeedback(
+  BuildContext context,
+  String text,
+  String label, {
+  AppLang? lang,
+}) {
   final clean = text.trim();
   if (clean.isEmpty) return;
+  final effectiveLang = lang ??
+      resolveAppLang(
+        AppLanguagePreference.system,
+        Localizations.maybeLocaleOf(context)?.languageCode,
+      );
+  final tr = ParkingStrings(effectiveLang);
   Clipboard.setData(ClipboardData(text: clean));
   HapticFeedback.mediumImpact();
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.hideCurrentSnackBar();
   messenger?.showSnackBar(
     SnackBar(
-      content: Text('$label copiada: $clean'),
+      content: Text(tr.s('copiedToast', {'label': label, 'value': clean})),
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 2),
     ),

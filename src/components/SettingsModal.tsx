@@ -1271,6 +1271,7 @@ export function SettingsModal({
                   </div>
                   <input
                     type="range"
+                    aria-label={t(lang, 'alarmVolumeTitle')}
                     min={0.1}
                     max={1}
                     step={0.05}
@@ -1297,6 +1298,7 @@ export function SettingsModal({
                   </div>
                   <input
                     type="range"
+                    aria-label={t(lang, 'fadeInTitle')}
                     min={0}
                     max={60}
                     step={5}
@@ -1449,6 +1451,7 @@ export function SettingsModal({
                 <div>
                   <span className="field-label">{t(lang, 'ttsVoiceTitle')}</span>
                   <select
+                    aria-label={t(lang, 'ttsVoiceTitle')}
                     className="input"
                     style={{ width: '100%' }}
                     value={settings.ttsVoiceName ?? ''}
@@ -1545,6 +1548,7 @@ export function SettingsModal({
                 <div>
                   <span className="field-label">{t(lang, 'nightQuietFromLabel')}</span>
                   <select
+                    aria-label={t(lang, 'nightQuietFromLabel')}
                     className="input"
                     style={{ width: '100%' }}
                     value={settings.nightQuietStartHour}
@@ -1560,6 +1564,7 @@ export function SettingsModal({
                 <div>
                   <span className="field-label">{t(lang, 'nightQuietToLabel')}</span>
                   <select
+                    aria-label={t(lang, 'nightQuietToLabel')}
                     className="input"
                     style={{ width: '100%' }}
                     value={settings.nightQuietEndHour}
@@ -1649,8 +1654,10 @@ export function SettingsModal({
 
             {settings.btCarDisconnectReminder && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label className="field-label">{t(lang, 'btCarDeviceLabel')}</label>
+                <label htmlFor="bt-car-device-input" className="field-label">{t(lang, 'btCarDeviceLabel')}</label>
                 <input
+                  id="bt-car-device-input"
+                  aria-label={t(lang, 'btCarDeviceLabel')}
                   type="text"
                   className="input"
                   maxLength={80}

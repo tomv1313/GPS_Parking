@@ -106,8 +106,10 @@ export function ReportModal({
 
         <form onSubmit={handleForm} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div>
-            <label className="field-label">{t(lang, 'reportCategoryLabel')}</label>
+            <label htmlFor="report-category" className="field-label">{t(lang, 'reportCategoryLabel')}</label>
             <select
+              id="report-category"
+              aria-label={t(lang, 'reportCategoryLabel')}
               className="select"
               style={{ width: '100%' }}
               value={category}
@@ -123,8 +125,10 @@ export function ReportModal({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
             <div>
-              <label className="field-label">{t(lang, 'reportStreetLabel')}</label>
+              <label htmlFor="report-street" className="field-label">{t(lang, 'reportStreetLabel')}</label>
               <input
+                id="report-street"
+                aria-label={t(lang, 'reportStreetLabel')}
                 className="input"
                 style={{ width: '100%' }}
                 maxLength={120}
@@ -134,8 +138,10 @@ export function ReportModal({
               />
             </div>
             <div>
-              <label className="field-label">{t(lang, 'reportAlturaLabel')}</label>
+              <label htmlFor="report-altura" className="field-label">{t(lang, 'reportAlturaLabel')}</label>
               <input
+                id="report-altura"
+                aria-label={t(lang, 'reportAlturaLabel')}
                 className="input"
                 style={{ width: '100%' }}
                 maxLength={40}
@@ -148,8 +154,10 @@ export function ReportModal({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
             <div>
-              <label className="field-label">{t(lang, 'reportSideLabel')}</label>
+              <label htmlFor="report-side" className="field-label">{t(lang, 'reportSideLabel')}</label>
               <select
+                id="report-side"
+                aria-label={t(lang, 'reportSideLabel')}
                 className="select"
                 style={{ width: '100%' }}
                 value={lado}
@@ -161,8 +169,10 @@ export function ReportModal({
               </select>
             </div>
             <div>
-              <label className="field-label">{t(lang, 'reportScheduleLabel')}</label>
+              <label htmlFor="report-schedule" className="field-label">{t(lang, 'reportScheduleLabel')}</label>
               <select
+                id="report-schedule"
+                aria-label={t(lang, 'reportScheduleLabel')}
                 className="select"
                 style={{ width: '100%' }}
                 value={schedule}
@@ -176,8 +186,10 @@ export function ReportModal({
               </select>
             </div>
             <div>
-              <label className="field-label">{t(lang, 'reportBarrioLabel')}</label>
+              <label htmlFor="report-barrio" className="field-label">{t(lang, 'reportBarrioLabel')}</label>
               <input
+                id="report-barrio"
+                aria-label={t(lang, 'reportBarrioLabel')}
                 className="input"
                 style={{ width: '100%' }}
                 maxLength={60}
@@ -189,8 +201,10 @@ export function ReportModal({
           </div>
 
           <div>
-            <label className="field-label">{t(lang, 'reportNoteLabel')}</label>
+            <label htmlFor="report-note" className="field-label">{t(lang, 'reportNoteLabel')}</label>
             <textarea
+              id="report-note"
+              aria-label={t(lang, 'reportNoteLabel')}
               className="input"
               style={{ width: '100%', minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }}
               maxLength={280}

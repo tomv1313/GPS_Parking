@@ -1812,8 +1812,20 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       }
       _layers = _layers.copyWith(community: false);
     });
-    _showSnack('Sesión cerrada. El mapa offline y tus alarmas siguen activos.');
+    _showSnack(
+      _t3(
+        'Sesión cerrada. El mapa offline y tus alarmas siguen activos.',
+        'Signed out. Your offline map and alarms remain active.',
+        'Sessão encerrada. O mapa offline e seus alarmes continuam ativos.',
+      ),
+    );
   }
+
+  String _t3(String es, String en, String pt) => switch (_resolvedLang(context)) {
+        AppLang.en => en,
+        AppLang.pt => pt,
+        AppLang.es => es,
+      };
 
   void _handleAuthExpired(ParkingCloudException err, {Future<void> Function()? retry}) {
     if (!mounted) return;
@@ -1828,7 +1840,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     if (_loadingReports) return;
     if (_offlineMode) {
       if (force) {
-        _showSnack('Desactivá el Modo sin conexión para actualizar Comunidad.');
+        _showSnack(
+          _t3(
+            'Desactivá el Modo sin conexión para actualizar Comunidad.',
+            'Turn off Offline Mode to refresh Community reports.',
+            'Desative o Modo offline para atualizar os relatos da Comunidade.',
+          ),
+        );
       }
       return;
     }
@@ -1840,8 +1858,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       if (!mounted) return;
       setState(() => _reports = res.items);
       if (force || !res.fromCache) {
+        final n = res.items.length;
         _showSnack(
-          '${res.items.length} reporte${res.items.length == 1 ? '' : 's'} de Comunidad cargado${res.items.length == 1 ? '' : 's'}.',
+          _t3(
+            '$n reporte${n == 1 ? '' : 's'} de Comunidad cargado${n == 1 ? '' : 's'}.',
+            '$n Community report${n == 1 ? '' : 's'} loaded.',
+            '$n relato${n == 1 ? '' : 's'} da Comunidade carregado${n == 1 ? '' : 's'}.',
+          ),
         );
       }
     } on ParkingCloudException catch (err) {
@@ -1854,7 +1877,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _showSnack(err.message);
       }
     } catch (_) {
-      _showSnack('No se pudieron cargar los reportes de Comunidad.');
+      _showSnack(
+        _t3(
+          'No se pudieron cargar los reportes de Comunidad.',
+          'Could not load Community reports.',
+          'Não foi possível carregar os relatos da Comunidade.',
+        ),
+      );
     } finally {
       if (mounted) setState(() => _loadingReports = false);
     }
@@ -1933,18 +1962,34 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     SignReportVoteKind vote,
   ) async {
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para votar reportes.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para votar reportes.',
+          'Turn off Offline Mode to vote on reports.',
+          'Desative o Modo offline para votar nos relatos.',
+        ),
+      );
       return;
     }
     if (_authSession == null) {
       await _openAccountSheet(
-        reason: 'Iniciá sesión con Google para votar este reporte comunitario.',
+        reason: _t3(
+          'Iniciá sesión con Google para votar este reporte comunitario.',
+          'Sign in with Google to vote on this community report.',
+          'Faça login com o Google para votar neste relato da comunidade.',
+        ),
         afterLogin: () => _handleVoteReport(report, vote),
       );
       return;
     }
     if (_authSession!.uid == report.ownerId) {
-      _showSnack('No podés votar tu propio reporte.');
+      _showSnack(
+        _t3(
+          'No podés votar tu propio reporte.',
+          'You cannot vote on your own report.',
+          'Você não pode votar no seu próprio relato.',
+        ),
+      );
       return;
     }
 
@@ -1965,8 +2010,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       });
       _showSnack(
         vote == SignReportVoteKind.confirm
-            ? 'Confirmación registrada. ¡Gracias por aportar!'
-            : 'Reporte marcado como desactualizado.',
+            ? _t3(
+                'Confirmación registrada. ¡Gracias por aportar!',
+                'Confirmation saved. Thanks for contributing!',
+                'Confirmação registrada. Obrigado por contribuir!',
+              )
+            : _t3(
+                'Reporte marcado como desactualizado.',
+                'Report marked as outdated.',
+                'Relato marcado como desatualizado.',
+              ),
       );
     } on ParkingCloudException catch (err) {
       if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
@@ -1978,30 +2031,47 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _showSnack(err.message);
       }
     } catch (_) {
-      _showSnack('No se pudo registrar tu voto. Intentá nuevamente.');
+      _showSnack(
+        _t3(
+          'No se pudo registrar tu voto. Intentá nuevamente.',
+          'Could not save your vote. Please try again.',
+          'Não foi possível registrar seu voto. Tente novamente.',
+        ),
+      );
     }
   }
 
   Future<void> _handleDeleteReport(SignReport report) async {
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para borrar tu reporte.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para borrar tu reporte.',
+          'Turn off Offline Mode to delete your report.',
+          'Desative o Modo offline para excluir seu relato.',
+        ),
+      );
       return;
     }
+    final addr = formatCabaAddress(report.street, report.altura);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Borrar reporte'),
+        title: Text(_t3('Borrar reporte', 'Delete report', 'Excluir relato')),
         content: Text(
-          '¿Querés eliminar tu reporte "${report.category.label}" en ${formatCabaAddress(report.street, report.altura)}?',
+          _t3(
+            '¿Querés eliminar tu reporte "${report.category.label}" en $addr?',
+            'Delete your report "${report.category.label}" at $addr?',
+            'Deseja excluir seu relato "${report.category.label}" em $addr?',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(_t3('Cancelar', 'Cancel', 'Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Borrar'),
+            child: Text(_t3('Borrar', 'Delete', 'Excluir')),
           ),
         ],
       ),
@@ -2017,7 +2087,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _selectedFeatureIndex = 0;
         _selectionCardExpanded = false;
       });
-      _showSnack('Tu reporte fue eliminado del mapa.');
+      _showSnack(
+        _t3(
+          'Tu reporte fue eliminado del mapa.',
+          'Your report was removed from the map.',
+          'Seu relato foi removido do mapa.',
+        ),
+      );
     } on ParkingCloudException catch (err) {
       if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
         _handleAuthExpired(err);
@@ -2025,7 +2101,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _showSnack(err.message);
       }
     } catch (_) {
-      _showSnack('No se pudo eliminar el reporte.');
+      _showSnack(
+        _t3(
+          'No se pudo eliminar el reporte.',
+          'Could not delete the report.',
+          'Não foi possível excluir o relato.',
+        ),
+      );
     }
   }
 
@@ -2035,13 +2117,22 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       return;
     }
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para reportar un cartel.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para reportar un cartel.',
+          'Turn off Offline Mode to report a street sign.',
+          'Desative o Modo offline para relatar uma placa.',
+        ),
+      );
       return;
     }
     if (_authSession == null) {
       await _openAccountSheet(
-        reason:
-            'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+        reason: _t3(
+          'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+          'Sign in with Google (1 tap) to post a street sign report to the Community.',
+          'Faça login com o Google (1 toque) para publicar um relato de placa na Comunidade.',
+        ),
         afterLogin: () async {
           if (!mounted) return;
           setState(() {
@@ -2070,7 +2161,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     if (!mounted) return;
     setState(() => _reportPickMode = false);
     if (!isWithinCabaFirestoreBounds(point.lat, point.lng)) {
-      _showSnack('Elegí un punto dentro de la Ciudad de Buenos Aires (CABA).');
+      _showSnack(
+        _t3(
+          'Elegí un punto dentro de la Ciudad de Buenos Aires (CABA).',
+          'Choose a point inside the City of Buenos Aires (CABA).',
+          'Escolha um ponto dentro da Cidade de Buenos Aires (CABA).',
+        ),
+      );
       return;
     }
     await _openReportSignSheet(
@@ -2173,13 +2270,25 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       switch (decision.action) {
         case SessionMergeAction.keepLocal:
           if (!silent) {
-            _showSnack('Tu estacionamiento ya está sincronizado con la nube.');
+            _showSnack(
+              _t3(
+                'Tu estacionamiento ya está sincronizado con la nube.',
+                'Your parked spot is already synced with the cloud.',
+                'Seu estacionamento já está sincronizado com a nuvem.',
+              ),
+            );
           }
         case SessionMergeAction.uploadLocal:
           final local = decision.session!;
           if (!isWithinCabaFirestoreBounds(local.lat, local.lng)) {
             if (!silent) {
-              _showSnack('Tu ubicación local está fuera de CABA; se mantiene solo local.');
+              _showSnack(
+                _t3(
+                  'Tu ubicación local está fuera de CABA; se mantiene solo local.',
+                  'Your local spot is outside CABA; kept locally only.',
+                  'Sua localização está fora de CABA; mantida apenas localmente.',
+                ),
+              );
             }
             return;
           }
@@ -2196,7 +2305,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           if (!mounted) return;
           setState(() => _activeSession = synced);
           if (!silent) {
-            _showSnack('Sesión local sincronizada con la nube.');
+            _showSnack(
+              _t3(
+                'Sesión local sincronizada con la nube.',
+                'Local parking session synced to the cloud.',
+                'Sessão local sincronizada com a nuvem.',
+              ),
+            );
           }
         case SessionMergeAction.adoptRemote:
           final remote = decision.session!;
@@ -2208,8 +2323,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           if (!mounted) return;
           setState(() => _activeSession = remote);
           if (!silent) {
+            final addr = formatCabaAddress(remote.street, remote.altura);
             _showSnack(
-              'Auto recuperado desde la nube: ${formatCabaAddress(remote.street, remote.altura)}.',
+              _t3(
+                'Auto recuperado desde la nube: $addr.',
+                'Parked car restored from cloud: $addr.',
+                'Carro recuperado da nuvem: $addr.',
+              ),
             );
           }
         case SessionMergeAction.clearLocal:
@@ -2218,7 +2338,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           if (!mounted) return;
           setState(() => _activeSession = null);
           if (!silent) {
-            _showSnack('Sesión sincronizada (finalizada en otro dispositivo).');
+            _showSnack(
+              _t3(
+                'Sesión sincronizada (finalizada en otro dispositivo).',
+                'Session synced (finished on another device).',
+                'Sessão sincronizada (encerrada em outro dispositivo).',
+              ),
+            );
           }
       }
     } on ParkingCloudException catch (err) {
@@ -2236,7 +2362,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       }
     } catch (_) {
       if (!silent) {
-        _showSnack('No se pudo sincronizar la sesión en la nube.');
+        _showSnack(
+          _t3(
+            'No se pudo sincronizar la sesión en la nube.',
+            'Could not sync parking session to the cloud.',
+            'Não foi possível sincronizar a sessão na nuvem.',
+          ),
+        );
       }
     }
   }
@@ -2244,13 +2376,22 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   Future<void> _handleSyncActiveSessionToCloud() async {
     if (_activeSession == null) return;
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para guardar en la nube.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para guardar en la nube.',
+          'Turn off Offline Mode to save to the cloud.',
+          'Desative o Modo offline para salvar na nuvem.',
+        ),
+      );
       return;
     }
     if (_authSession == null) {
       await _openAccountSheet(
-        reason:
-            'Iniciá sesión con Google (1 toque) para guardar tu estacionamiento en la nube.',
+        reason: _t3(
+          'Iniciá sesión con Google (1 toque) para guardar tu estacionamiento en la nube.',
+          'Sign in with Google (1 tap) to back up your parked spot to the cloud.',
+          'Faça login com o Google (1 toque) para salvar seu estacionamento na nuvem.',
+        ),
         afterLogin: () => _syncSessionsWithCloud(silent: false),
       );
       return;
@@ -2263,18 +2404,30 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     final opened = await alarmSvc.openExternalUrl(url);
     if (!opened) {
       await Clipboard.setData(ClipboardData(text: url));
-      _showSnack('No se pudo abrir $label. Enlace copiado al portapapeles.');
+      _showSnack(
+        _t3(
+          'No se pudo abrir $label. Enlace copiado al portapapeles.',
+          'Could not open $label. Link copied to clipboard.',
+          'Não foi possível abrir $label. Link copiado para a área de transferência.',
+        ),
+      );
     }
   }
 
   void _handleOpenPrivacyPolicy() {
     final url = ref.read(parkingCloudServiceProvider).buildPrivacyPolicyUrl();
-    unawaited(_handleOpenExternalUrl(url, 'Política de Privacidad'));
+    final label = _t3('Política de Privacidad', 'Privacy Policy', 'Política de Privacidade');
+    unawaited(_handleOpenExternalUrl(url, label));
   }
 
   void _handleOpenTerms() {
     final url = ref.read(parkingCloudServiceProvider).buildTermsUrl();
-    unawaited(_handleOpenExternalUrl(url, 'Términos y Exención Legal'));
+    final label = _t3(
+      'Términos y Exención Legal',
+      'Terms & Legal Disclaimer',
+      'Termos e Isenção Legal',
+    );
+    unawaited(_handleOpenExternalUrl(url, label));
   }
 
   void _acceptLegalDisclaimer() {
@@ -2333,10 +2486,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       label = anchor.label;
     } else if (_userLocation != null) {
       target = _userLocation!;
-      label = 'Mi ubicación GPS';
+      label = _t3('Mi ubicación GPS', 'My GPS location', 'Minha localização GPS');
     } else {
       target = _mapCenter;
-      label = 'Centro del mapa';
+      label = _t3('Centro del mapa', 'Map center', 'Centro do mapa');
     }
     final feat = SelectedPoint(target, label: label);
     setState(() {
@@ -2348,13 +2501,22 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
 
   Future<void> _handleReportAtPoint(SelectedPoint point) async {
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para reportar un cartel.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para reportar un cartel.',
+          'Turn off Offline Mode to report a street sign.',
+          'Desative o Modo offline para relatar uma placa.',
+        ),
+      );
       return;
     }
     if (_authSession == null) {
       await _openAccountSheet(
-        reason:
-            'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+        reason: _t3(
+          'Iniciá sesión con Google (1 toque) para publicar un reporte de cartel en la Comunidad.',
+          'Sign in with Google (1 tap) to post a street sign report to the Community.',
+          'Faça login com o Google (1 toque) para publicar um relato de placa na Comunidade.',
+        ),
         afterLogin: () => _handlePickReportLocation(point.lngLat, null),
       );
       return;
@@ -2369,8 +2531,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     setState(() => _runtimeAdminKey = clean.isEmpty ? null : clean);
     _showSnack(
       clean.isEmpty
-          ? 'Clave admin local eliminada.'
-          : 'Clave admin guardada localmente para esta sesión.',
+          ? _t3(
+              'Clave admin local eliminada.',
+              'Local admin key cleared.',
+              'Chave admin local removida.',
+            )
+          : _t3(
+              'Clave admin guardada localmente para esta sesión.',
+              'Admin key saved locally for this session.',
+              'Chave admin salva localmente para esta sessão.',
+            ),
     );
   }
 
@@ -2380,15 +2550,23 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     String? adminApiKey,
   }) async {
     if (_offlineMode) {
-      throw const ParkingCloudException(
+      throw ParkingCloudException(
         'OFFLINE',
-        'Desactivá el Modo sin conexión para validar con Mapillary.',
+        _t3(
+          'Desactivá el Modo sin conexión para validar con Mapillary.',
+          'Turn off Offline Mode to validate with Mapillary.',
+          'Desative o Modo offline para validar com o Mapillary.',
+        ),
       );
     }
     if (!(_authSession?.isAdmin ?? false)) {
-      throw const ParkingCloudException(
+      throw ParkingCloudException(
         'FORBIDDEN',
-        'Acceso restringido a administradores.',
+        _t3(
+          'Acceso restringido a administradores.',
+          'Access restricted to administrators.',
+          'Acesso restrito a administradores.',
+        ),
       );
     }
     try {
@@ -2410,11 +2588,23 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     String? adminApiKey,
   }) async {
     if (_offlineMode) {
-      _showSnack('Desactivá el Modo sin conexión para moderar reportes.');
+      _showSnack(
+        _t3(
+          'Desactivá el Modo sin conexión para moderar reportes.',
+          'Turn off Offline Mode to moderate reports.',
+          'Desative o Modo offline para moderar relatos.',
+        ),
+      );
       return;
     }
     if (!(_authSession?.isAdmin ?? false)) {
-      _showSnack('Acceso restringido a administradores.');
+      _showSnack(
+        _t3(
+          'Acceso restringido a administradores.',
+          'Access restricted to administrators.',
+          'Acesso restrito a administradores.',
+        ),
+      );
       return;
     }
     try {
@@ -2430,7 +2620,13 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _selectedFeatureIndex = 0;
         _selectionCardExpanded = false;
       });
-      _showSnack('Reporte quitado tras moderación (Admin).');
+      _showSnack(
+        _t3(
+          'Reporte quitado tras moderación (Admin).',
+          'Report removed by admin moderation.',
+          'Relato removido após moderação (Admin).',
+        ),
+      );
     } on ParkingCloudException catch (err) {
       if (err.code == 'AUTH_REQUIRED' || err.code == 'AUTH_EXPIRED') {
         _handleAuthExpired(err);
@@ -2452,18 +2648,28 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     final alarmSvc = ref.read(parkingAlarmServiceProvider);
     final result = await alarmSvc.openBlinkay(normalizedAddress: normalizedAddr);
     final addrInfo = normalizedAddr.isNotEmpty
-        ? 'Dirección "$normalizedAddr" copiada. '
+        ? _t3(
+            'Dirección "$normalizedAddr" copiada. ',
+            'Address "$normalizedAddr" copied. ',
+            'Endereço "$normalizedAddr" copiado. ',
+          )
         : '';
     switch (result) {
       case BlinkayLaunchResult.app:
-        _showSnack('${addrInfo}Abriendo app Blinkay…');
+        _showSnack(
+          '$addrInfo${_t3('Abriendo app Blinkay…', 'Opening Blinkay app…', 'Abrindo app Blinkay…')}',
+        );
       case BlinkayLaunchResult.web:
-        _showSnack('${addrInfo}Abriendo Blinkay Web…');
+        _showSnack(
+          '$addrInfo${_t3('Abriendo Blinkay Web…', 'Opening Blinkay Web…', 'Abrindo Blinkay Web…')}',
+        );
       case BlinkayLaunchResult.store:
-        _showSnack('${addrInfo}Abriendo Blinkay en Google Play…');
+        _showSnack(
+          '$addrInfo${_t3('Abriendo Blinkay en Google Play…', 'Opening Blinkay on Google Play…', 'Abrindo Blinkay no Google Play…')}',
+        );
       case BlinkayLaunchResult.failed:
         _showSnack(
-          '${addrInfo}Abrí Blinkay manualmente (webapp.blinkay.app).',
+          '$addrInfo${_t3('Abrí Blinkay manualmente (webapp.blinkay.app).', 'Open Blinkay manually (webapp.blinkay.app).', 'Abra o Blinkay manualmente (webapp.blinkay.app).')}',
         );
     }
   }

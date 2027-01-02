@@ -757,8 +757,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
                     _ttsVoiceName == null
-                        ? Icons.radio_button_checked_rounded
-                        : Icons.radio_button_off_rounded,
+                        ? BaquiaIcons.radioChecked
+                        : BaquiaIcons.radioUnchecked,
                   ),
                   title: Text(tr.s('ttsVoiceSystemDefault')),
                   onTap: () => Navigator.of(ctx).pop(''),
@@ -778,8 +778,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(
                             selected
-                                ? Icons.radio_button_checked_rounded
-                                : Icons.radio_button_off_rounded,
+                                ? BaquiaIcons.radioChecked
+                                : BaquiaIcons.radioUnchecked,
                           ),
                           title: Text(v, overflow: TextOverflow.ellipsis),
                           onTap: () => Navigator.of(ctx).pop(v),
@@ -954,7 +954,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                       controller.text = picked.content;
                       setDialogState(() => errorText = null);
                     },
-                    icon: const Icon(Icons.folder_open_outlined, size: 18),
+                    icon: const Icon(BaquiaIcons.folderOpen, size: 18),
                     label: Text(shared.importJsonAction),
                   ),
                   const SizedBox(height: 8),
@@ -1221,7 +1221,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: tr.s('cloudBackupTitle'),
         categoryLabel: tr.s('catCloudOffline'),
-        icon: Icons.cloud_done_outlined,
+        icon: BaquiaIcons.cloudSignedIn,
         keywords:
             'google cuenta conta login account nube cloud backup restaurar restore',
         section: _ParkingSettingsSection.cloudOffline,
@@ -1229,7 +1229,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('offlineModeTitle')} · ${tr.s('wifiOnlyTitle')}',
         categoryLabel: tr.s('catCloudOffline'),
-        icon: Icons.wifi_off_outlined,
+        icon: BaquiaIcons.wifiOff,
         keywords:
             'offline sin conexion wifi datos ahorro reloj clock art historial history',
         section: _ParkingSettingsSection.cloudOffline,
@@ -1238,7 +1238,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         title:
             '${tr.s('storageCacheTitle')} · ${tr.s('quickDiagnosticsTitle')}',
         categoryLabel: tr.s('catCloudOffline'),
-        icon: Icons.cleaning_services_outlined,
+        icon: BaquiaIcons.clearCache,
         keywords:
             'cache almacenamiento storage limpiar clear diagnostico diagnostics permisos json exportar importar reset',
         section: _ParkingSettingsSection.cloudOffline,
@@ -1247,7 +1247,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('alertProfileTitle')} · ${tr.s('alarmToneTitle')}',
         categoryLabel: tr.s('catAlerts'),
-        icon: Icons.tune_rounded,
+        icon: BaquiaIcons.alertProfiles,
         keywords:
             'perfil profile suave medio intenso probar test testar tono tone ringtone cancion song audio volumen volume fade progresivo vibracion vibration continua continuous sonido sound alarma alarme pausar musica llamada call',
         section: _ParkingSettingsSection.alerts,
@@ -1256,7 +1256,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         title:
             '${tr.s('autoReminderTitle')} · ${tr.s('nightQuietModeTitle')} · ${tr.s('snoozeDurationTitle')}',
         categoryLabel: tr.s('catAlerts'),
-        icon: Icons.notifications_active_outlined,
+        icon: BaquiaIcons.notifications,
         keywords:
             'recordatorio reminder preaviso doble alarma alarme estadia stay horas minutos posponer snooze silencio nocturno quiet night noche feria fiab avenida',
         section: _ParkingSettingsSection.alerts,
@@ -1264,7 +1264,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('ttsAlertsTitle')} · ${tr.s('ttsVoiceTitle')}',
         categoryLabel: tr.s('catAlerts'),
-        icon: Icons.record_voice_over_outlined,
+        icon: BaquiaIcons.ttsVoice,
         keywords:
             'tts voz voice elegir selector velocidad speech rate ducking atenuar musica canal channel audio',
         section: _ParkingSettingsSection.alerts,
@@ -1272,7 +1272,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('btCarReminderTitle')} · ${tr.s('promptNotePhotoTitle')}',
         categoryLabel: tr.s('catAlerts'),
-        icon: Icons.bluetooth_connected_rounded,
+        icon: BaquiaIcons.bluetoothConnected,
         keywords:
             'bluetooth auto carro desconectar nota foto photo calendario ics confirmar salir permisos android',
         section: _ParkingSettingsSection.alerts,
@@ -1282,7 +1282,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         title:
             '${tr.s('vehicleProfileTitle')} · ${tr.s('preferredNavAppTitle')}',
         categoryLabel: tr.s('catVehicleMap'),
-        icon: Icons.directions_car_outlined,
+        icon: BaquiaIcons.vehicleCar,
         keywords:
             'vehiculo vehicle auto moto utilitario carga navegador navigation google maps waze organic osmand',
         section: _ParkingSettingsSection.vehicleMap,
@@ -1290,7 +1290,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('idealParkingTitle')} · ${tr.s('blinkayBudgetTitle')}',
         categoryLabel: tr.s('catVehicleMap'),
-        icon: Icons.shield_outlined,
+        icon: BaquiaIcons.shield,
         keywords:
             'gratis free medido blinkay presupuesto budget tope delito crime noche clima lluvia rain viento wind',
         section: _ParkingSettingsSection.vehicleMap,
@@ -1298,7 +1298,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('residentMibaTitle')} · ${tr.s('nearbyFilterTitle')}',
         categoryLabel: tr.s('catVehicleMap'),
-        icon: Icons.home_outlined,
+        icon: BaquiaIcons.homePlace,
         keywords:
             'residente miba 300m domicilio radio cercano nearby coordenadas decimal dms brujula orientacion norte',
         section: _ParkingSettingsSection.vehicleMap,
@@ -1308,7 +1308,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         title:
             '${tr.s('languageTitle')} · ${tr.s('unitSystemTitle')} · ${tr.s('themeModeTitle')}',
         categoryLabel: tr.s('catAppearance'),
-        icon: Icons.palette_outlined,
+        icon: BaquiaIcons.mapPalette,
         keywords:
             'idioma language espanol english portugues unidades units metrico metric imperial km millas miles pies feet tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
         section: _ParkingSettingsSection.appearance,
@@ -1316,7 +1316,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('keepScreenOnTitle')} · ${tr.s('autoDimTitle')}',
         categoryLabel: tr.s('catAppearance'),
-        icon: Icons.brightness_6_outlined,
+        icon: BaquiaIcons.themeMode,
         keywords:
             'pantalla screen encendida wake lock oled dim atenuar completa fullscreen atras back salir movimiento',
         section: _ParkingSettingsSection.appearance,
@@ -1324,7 +1324,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: tr.s('visibleChipsTitle'),
         categoryLabel: tr.s('catAppearance'),
-        icon: Icons.layers_outlined,
+        icon: BaquiaIcons.mapLayers,
         keywords:
             'chips capas layers orden order arrastrar drag spotify ochavas portones driveways reservas resaltar highlight',
         section: _ParkingSettingsSection.appearance,
@@ -1333,7 +1333,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: tr.s('cabaUsefulTitle'),
         categoryLabel: tr.s('catContactsLegal'),
-        icon: Icons.emergency_outlined,
+        icon: BaquiaIcons.emergency,
         keywords:
             '147 911 107 103 grua acarreo whatsapp same policia defensa civil emergencia telefono',
         section: _ParkingSettingsSection.contactsPrivacy,
@@ -1341,7 +1341,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('privacySectionTitle')} · ${tr.s('legalSectionTitle')}',
         categoryLabel: tr.s('catContactsLegal'),
-        icon: Icons.privacy_tip_outlined,
+        icon: BaquiaIcons.privacy,
         keywords:
             'privacidad privacy politica fuentes legal mapillary gcba osm atribucion',
         section: _ParkingSettingsSection.contactsPrivacy,
@@ -1350,7 +1350,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       entry(
         title: '${tr.s('rateUsTitle')} · ${tr.s('ecosystemAppsTitle')}',
         categoryLabel: tr.s('catAboutEcosystem'),
-        icon: Icons.apps_rounded,
+        icon: BaquiaIcons.ecosystemApps,
         keywords:
             'valorar valoranos rate review play store baquia radar alarma estacionar ecosistema guia guide tutorial licencias',
         section: _ParkingSettingsSection.aboutEcosystem,
@@ -1371,7 +1371,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'cloud',
           tileKey: const ValueKey('settings-hub-cloud'),
-          icon: Icons.cloud_outlined,
+          icon: BaquiaIcons.cloudSignedOut,
           title: tr.s('catCloudOffline'),
           subtitle: _cloudOfflineSummary(tr),
           onTap: () =>
@@ -1380,7 +1380,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'alerts',
           tileKey: const ValueKey('settings-hub-alerts'),
-          icon: Icons.notifications_active_outlined,
+          icon: BaquiaIcons.notifications,
           title: tr.s('catAlerts'),
           subtitle: _alertsSummary(tr),
           onTap: () => _openSection(context, _ParkingSettingsSection.alerts),
@@ -1388,7 +1388,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'vehicle',
           tileKey: const ValueKey('settings-hub-vehicle'),
-          icon: Icons.directions_car_outlined,
+          icon: BaquiaIcons.vehicleCar,
           title: tr.s('catVehicleMap'),
           subtitle: _vehicleMapSummary(tr),
           onTap: () =>
@@ -1397,7 +1397,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'appearance',
           tileKey: const ValueKey('settings-hub-appearance'),
-          icon: Icons.palette_outlined,
+          icon: BaquiaIcons.mapPalette,
           title: tr.s('catAppearance'),
           subtitle: _appearanceSummary(tr),
           onTap: () =>
@@ -1406,7 +1406,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'contacts',
           tileKey: const ValueKey('settings-hub-contacts'),
-          icon: Icons.emergency_outlined,
+          icon: BaquiaIcons.emergency,
           title: tr.s('catContactsLegal'),
           subtitle: _contactsPrivacySummary(tr),
           onTap: () =>
@@ -1415,7 +1415,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'about',
           tileKey: const ValueKey('settings-hub-about'),
-          icon: Icons.info_outline_rounded,
+          icon: BaquiaIcons.info,
           title: tr.s('catAboutEcosystem'),
           subtitle: tr.s('catAboutEcosystemSub'),
           onTap: () =>
@@ -1438,7 +1438,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsDropdownTile<AppLanguagePreference>(
-            icon: Icons.translate_rounded,
+            icon: BaquiaIcons.language,
             title: tr.s('languageTitle'),
             dropdownKey: const ValueKey('settings-language-dropdown'),
             value: _languagePref,
@@ -1467,7 +1467,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<UnitSystem>(
-            icon: Icons.straighten_rounded,
+            icon: BaquiaIcons.units,
             title: tr.s('unitSystemTitle'),
             dropdownKey: const ValueKey('settings-unit-system-dropdown'),
             value: _unitSystem,
@@ -1488,7 +1488,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSegmentedTile<ThemeModePref>(
-            icon: Icons.dark_mode_outlined,
+            icon: BaquiaIcons.amoledDark,
             title: tr.s('themeModeTitle'),
             selected: _themeMode,
             segments: [
@@ -1519,7 +1519,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-amoled-tile'),
-            icon: Icons.contrast_rounded,
+            icon: BaquiaIcons.highContrast,
             title: tr.s('amoledTitle'),
             subtitle: tr.s('amoledSub'),
             value: _amoledBlack,
@@ -1529,7 +1529,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<KeepScreenOnMode>(
-            icon: Icons.screen_lock_portrait_outlined,
+            icon: BaquiaIcons.keepScreenOn,
             title: tr.s('keepScreenOnTitle'),
             helperText: tr.s('keepScreenOnSub'),
             dropdownKey: const ValueKey('settings-keep-screen-dropdown'),
@@ -1559,7 +1559,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<int>(
-            icon: Icons.brightness_low_outlined,
+            icon: BaquiaIcons.screenDim,
             title: tr.s('autoDimTitle'),
             helperText: tr.s('autoDimSub'),
             dropdownKey: const ValueKey('settings-autodim-dropdown'),
@@ -1592,7 +1592,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsSegmentedTile<UiScale>(
-            icon: Icons.text_fields_rounded,
+            icon: BaquiaIcons.textSize,
             title: tr.s('uiScaleTitle'),
             selected: _uiScale,
             segments: [
@@ -1616,7 +1616,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-high-contrast-tile'),
-            icon: Icons.tonality_rounded,
+            icon: BaquiaIcons.colorFilter,
             title: tr.s('highContrastTitle'),
             subtitle: tr.s('highContrastSub'),
             value: _highContrast,
@@ -1626,7 +1626,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.remove_red_eye_outlined,
+            icon: BaquiaIcons.visualClarity,
             title: tr.s('colorblindTitle'),
             subtitle: tr.s('colorblindSub'),
             value: _colorblindFriendly,
@@ -1636,7 +1636,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.highlight_alt_rounded,
+            icon: BaquiaIcons.highlightArea,
             title: tr.s('highlightSelectedTitle'),
             subtitle: tr.s('highlightSelectedSub'),
             value: _highlightSelected,
@@ -1646,7 +1646,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.motion_photos_off_outlined,
+            icon: BaquiaIcons.reduceMotion,
             title: tr.s('reducedMotionTitle'),
             subtitle: tr.s('reducedMotionSub'),
             value: _reducedMotion,
@@ -1658,7 +1658,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (widget.onToggleFullscreen != null)
             BaquiaSettingsSwitchTile(
               key: const ValueKey('settings-fullscreen-tile'),
-              icon: Icons.fullscreen_rounded,
+              icon: BaquiaIcons.fullscreenHud,
               title: tr.s('fullscreenSettingTitle'),
               subtitle: tr.s('fullscreenSettingSub'),
               value: _isFullscreen,
@@ -1671,7 +1671,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               },
             ),
           BaquiaSettingsOutlinedDropdownTile<BackExitBehavior>(
-            icon: Icons.exit_to_app_rounded,
+            icon: BaquiaIcons.backExit,
             title: tr.s('backExitTitle'),
             subtitle: tr.s('backExitSub'),
             dropdownKey: const ValueKey('settings-back-exit-dropdown'),
@@ -1716,6 +1716,16 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         onToggle: (chip, _) => _toggleVisibleChip(chip),
         onReorder: _reorderChip,
         dragHandleTooltip: tr.s('dragHandleTooltip'),
+        moveUpLabel: switch (_effectiveLang) {
+          AppLang.en => 'Move up',
+          AppLang.pt => 'Mover para cima',
+          AppLang.es => 'Subir',
+        },
+        moveDownLabel: switch (_effectiveLang) {
+          AppLang.en => 'Move down',
+          AppLang.pt => 'Mover para baixo',
+          AppLang.es => 'Bajar',
+        },
         resetButtonLabel: tr.s('resetChipOrderBtn'),
         resetButtonKey: const ValueKey('settings-layer-chips-reset-btn'),
         onResetOrder: _resetChipOrder,
@@ -1775,7 +1785,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 child: TextButton.icon(
                   key: const ValueKey('settings-stop-test-alarm-btn'),
                   onPressed: _handleStopTestAlarm,
-                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  icon: const Icon(BaquiaIcons.stopCircle, size: 18),
                   label: Text(tr.s('stopTestAlarmBtn')),
                 ),
               )
@@ -1837,7 +1847,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (!_vibrationOnly)
             BaquiaSettingsSliderTile(
-              icon: Icons.volume_up_outlined,
+              icon: BaquiaIcons.alarmVolume,
               title: tr.s('alarmVolumeTitle'),
               valueLabel: '${(_alarmVolume * 100).round()}%',
               sliderKey: const ValueKey('settings-alarm-volume-slider'),
@@ -1856,7 +1866,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           if (!_vibrationOnly)
             BaquiaSettingsSliderTile(
-              icon: Icons.trending_up_rounded,
+              icon: BaquiaIcons.volumeFadeIn,
               title: tr.s('fadeInTitle'),
               valueLabel: _fadeInSeconds == 0
                   ? '0 s'
@@ -1871,7 +1881,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                   _patchAlertProfileField(fadeInSeconds: v.round()),
             ),
           BaquiaSettingsDropdownTile<VibrationPattern>(
-            icon: Icons.vibration_rounded,
+            icon: BaquiaIcons.vibration,
             title: tr.s('vibrationPatternTitle'),
             dropdownKey: const ValueKey('settings-vibration-pattern-dropdown'),
             value: _vibrationPattern,
@@ -1905,7 +1915,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-vibration-only-tile'),
-            icon: Icons.do_not_disturb_on_outlined,
+            icon: BaquiaIcons.doNotDisturb,
             title: tr.s('vibrationOnlyTitle'),
             subtitle: tr.s('vibrationOnlySub'),
             value: _vibrationOnly,
@@ -1913,7 +1923,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-sound-alerts-tile'),
-            icon: Icons.volume_up_outlined,
+            icon: BaquiaIcons.alarmVolume,
             title: tr.s('soundAlertsTitle'),
             subtitle: tr.s('soundAlertsSub'),
             value: _soundAlerts,
@@ -1922,7 +1932,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-haptic-alerts-tile'),
-            icon: Icons.smartphone_rounded,
+            icon: BaquiaIcons.devicePhone,
             title: tr.s('hapticAlertsTitle'),
             subtitle: tr.s('hapticAlertsSub'),
             value: _hapticAlerts,
@@ -1930,7 +1940,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-pause-music-tile'),
-            icon: Icons.music_off_outlined,
+            icon: BaquiaIcons.muteSound,
             title: tr.s('pauseMusicTitle'),
             subtitle: tr.s('pauseMusicSub'),
             value: _pauseMusicOnAlarm,
@@ -1941,7 +1951,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<DuringCallBehavior>(
-            icon: Icons.phone_in_talk_outlined,
+            icon: BaquiaIcons.duringCall,
             title: tr.s('duringCallTitle'),
             dropdownKey: const ValueKey('settings-during-call-dropdown'),
             value: _duringCallBehavior,
@@ -1967,7 +1977,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-tts-tile'),
-            icon: Icons.record_voice_over_outlined,
+            icon: BaquiaIcons.ttsVoice,
             title: tr.s('ttsAlertsTitle'),
             subtitle: tr.s('ttsAlertsSub'),
             value: _ttsAlerts,
@@ -1975,7 +1985,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_ttsAlerts)
             BaquiaSettingsSliderTile(
-              icon: Icons.slow_motion_video_outlined,
+              icon: BaquiaIcons.ttsSpeechRate,
               title: tr.s('ttsSpeechRateTitle'),
               valueLabel: tr.s('ttsSpeechRateValue', {
                 'rate': _ttsSpeechRate.toStringAsFixed(2),
@@ -1994,7 +2004,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (_ttsAlerts)
             BaquiaSettingsActionTile(
               key: const ValueKey('settings-tts-voice-tile'),
-              icon: Icons.voice_chat_outlined,
+              icon: BaquiaIcons.voiceChat,
               title: tr.s('ttsVoiceTitle'),
               subtitle: _ttsVoiceName?.trim().isNotEmpty == true
                   ? _ttsVoiceName!.trim()
@@ -2004,7 +2014,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (_ttsAlerts)
             BaquiaSettingsSwitchTile(
               key: const ValueKey('settings-tts-ducking-tile'),
-              icon: Icons.spatial_audio_off_outlined,
+              icon: BaquiaIcons.spatialAudioOff,
               title: tr.s('ttsAudioDuckingTitle'),
               subtitle: tr.s('ttsAudioDuckingSub'),
               value: _ttsAudioDucking,
@@ -2015,7 +2025,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           if (_ttsAlerts)
             BaquiaSettingsDropdownTile<TtsAudioChannel>(
-              icon: Icons.surround_sound_outlined,
+              icon: BaquiaIcons.speakerOutput,
               title: tr.s('ttsAudioChannelTitle'),
               dropdownKey: const ValueKey('settings-tts-channel-dropdown'),
               value: _ttsAudioChannel,
@@ -2048,7 +2058,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsSwitchTile(
-            icon: Icons.alarm_add_rounded,
+            icon: BaquiaIcons.alarmAdd,
             title: tr.s('autoReminderTitle'),
             subtitle: tr.s('autoReminderSub'),
             value: _remEnabled,
@@ -2058,7 +2068,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<int>(
-            icon: Icons.schedule_rounded,
+            icon: BaquiaIcons.clockTime,
             title: tr.s('defaultStayTitle', {'hours': _stayHours}),
             dropdownKey: const ValueKey('settings-stay-hours-dropdown'),
             value: _stayPresets.contains(_stayHours) ? _stayHours : 3,
@@ -2073,7 +2083,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<int>(
-            icon: Icons.timer_outlined,
+            icon: BaquiaIcons.timer,
             title: tr.s('defaultLeadTitle', {'min': _remLeadMin}),
             dropdownKey: const ValueKey('settings-lead-min-dropdown'),
             value: _leadPresets.contains(_remLeadMin) ? _remLeadMin : 30,
@@ -2088,7 +2098,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaChipGroupTile<int>(
-            icon: Icons.snooze_rounded,
+            icon: BaquiaIcons.snooze,
             title: tr.s('snoozeDurationTitle'),
             subtitle: tr.s('snoozeDurationSub'),
             selectedValue: _snoozePresets.contains(_snoozeMinutes)
@@ -2109,7 +2119,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-night-quiet-tile'),
-            icon: Icons.bedtime_outlined,
+            icon: BaquiaIcons.nightQuietHours,
             title: tr.s('nightQuietModeTitle'),
             subtitle: tr.s('nightQuietModeSub'),
             value: _nightQuietModeEnabled,
@@ -2120,7 +2130,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_nightQuietModeEnabled)
             BaquiaDualDropdownTile<int>(
-              icon: Icons.schedule_outlined,
+              icon: BaquiaIcons.clockTime,
               title: tr.s('nightQuietRangeTitle'),
               firstLabel: tr.s('nightQuietFromLabel'),
               firstDropdownKey:
@@ -2151,7 +2161,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-escalated-reminders-tile'),
-            icon: Icons.repeat_rounded,
+            icon: BaquiaIcons.escalatedRepeat,
             title: tr.s('escalatedRemindersTitle'),
             subtitle: tr.s('escalatedRemindersSub'),
             value: _escalatedReminders,
@@ -2162,7 +2172,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_escalatedReminders)
             BaquiaSettingsDropdownTile<int>(
-              icon: Icons.av_timer_rounded,
+              icon: BaquiaIcons.stopwatch,
               title: tr.s('secondaryLeadTitle'),
               value: _secondaryLeadPresets.contains(_secondaryLeadMin)
                   ? _secondaryLeadMin
@@ -2179,7 +2189,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-night-before-tile'),
-            icon: Icons.nights_stay_outlined,
+            icon: BaquiaIcons.nightAheadAlert,
             title: tr.s('nightBeforeAlertTitle'),
             subtitle: tr.s('nightBeforeAlertSub'),
             value: _nightBeforeAlertEnabled,
@@ -2190,7 +2200,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_nightBeforeAlertEnabled)
             BaquiaSettingsDropdownTile<int>(
-              icon: Icons.access_time_rounded,
+              icon: BaquiaIcons.clockTime,
               title: tr.s('nightBeforeHourLabel'),
               value: _nightHourPresets.contains(_nightBeforeAlertHour)
                   ? _nightBeforeAlertHour
@@ -2207,7 +2217,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-bt-car-tile'),
-            icon: Icons.bluetooth_connected_rounded,
+            icon: BaquiaIcons.bluetoothConnected,
             title: tr.s('btCarReminderTitle'),
             subtitle: tr.s('btCarReminderSub'),
             value: _btCarDisconnectReminder,
@@ -2329,7 +2339,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                           );
                         }
                       },
-                      icon: const Icon(Icons.bluetooth_searching_rounded, size: 16),
+                      icon: const Icon(BaquiaIcons.bluetoothSearch, size: 16),
                       label: Text(
                         switch (_effectiveLang) {
                           AppLang.en => 'Pick paired Bluetooth device',
@@ -2344,7 +2354,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-note-photo-tile'),
-            icon: Icons.add_a_photo_outlined,
+            icon: BaquiaIcons.cameraPhoto,
             title: tr.s('promptNotePhotoTitle'),
             subtitle: tr.s('promptNotePhotoSub'),
             value: _promptParkingNotePhoto,
@@ -2355,7 +2365,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-auto-ics-tile'),
-            icon: Icons.calendar_month_outlined,
+            icon: BaquiaIcons.calendar,
             title: tr.s('autoCalendarIcsTitle'),
             subtitle: tr.s('autoCalendarIcsSub'),
             value: _autoOfferCalendarIcs,
@@ -2366,7 +2376,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-confirm-finish-tile'),
-            icon: Icons.check_circle_outline_rounded,
+            icon: BaquiaIcons.checkOk,
             title: tr.s('confirmFinishTitle'),
             subtitle: tr.s('confirmFinishSub'),
             value: _confirmFinishSession,
@@ -2383,8 +2393,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         rows: [
           BaquiaDiagnosticRow(
             icon: notifOk
-                ? Icons.check_circle_rounded
-                : Icons.warning_amber_rounded,
+                ? BaquiaIcons.checkOk
+                : BaquiaIcons.warning,
             label: tr.s('diagNotifLabel'),
             statusText:
                 notifOk ? tr.s('diagStatusOk') : tr.s('diagStatusPending'),
@@ -2399,7 +2409,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                   },
           ),
           BaquiaDiagnosticRow(
-            icon: exactOk ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            icon: exactOk ? BaquiaIcons.checkOk : BaquiaIcons.clockTime,
             label: tr.s('diagExactAlarmLabel'),
             statusText:
                 exactOk ? tr.s('diagStatusOk') : tr.s('diagStatusOptional'),
@@ -2431,7 +2441,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsSegmentedTile<VehicleProfile>(
-            icon: Icons.directions_car_outlined,
+            icon: BaquiaIcons.vehicleCar,
             title: tr.s('vehicleProfileTitle'),
             subtitle: tr.s('vehicleProfileSub'),
             selected: _vehicleProfile,
@@ -2456,7 +2466,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-apply-vehicle-tile'),
-            icon: Icons.filter_alt_outlined,
+            icon: BaquiaIcons.filter,
             title: tr.s('applyVehicleProfileTitle'),
             subtitle: tr.s('applyVehicleProfileSub'),
             value: _applyVehicleProfileToMap,
@@ -2466,7 +2476,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<PreferredNavApp>(
-            icon: Icons.navigation_outlined,
+            icon: BaquiaIcons.navigateExternal,
             title: tr.s('preferredNavAppTitle'),
             helperText: tr.s('preferredNavAppSub'),
             dropdownKey: const ValueKey('settings-navapp-dropdown'),
@@ -2509,7 +2519,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         children: [
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-prefer-free-tile'),
-            icon: Icons.savings_outlined,
+            icon: BaquiaIcons.savings,
             title: tr.s('preferFreeTitle'),
             subtitle: tr.s('preferFreeSub'),
             value: _preferFreeOverMetered,
@@ -2520,7 +2530,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-avoid-night-crime-tile'),
-            icon: Icons.shield_outlined,
+            icon: BaquiaIcons.shield,
             title: tr.s('avoidNightCrimeTitle'),
             subtitle: tr.s('avoidNightCrimeSub'),
             value: _avoidNightCrimeZones,
@@ -2531,7 +2541,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-weather-rain-tile'),
-            icon: Icons.water_drop_outlined,
+            icon: BaquiaIcons.weatherDrop,
             title: tr.s('weatherRainAlertTitle'),
             subtitle: tr.s('weatherRainMinLabel'),
             value: _weatherRainAlertEnabled,
@@ -2542,7 +2552,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_weatherRainAlertEnabled)
             BaquiaSettingsDropdownTile<int>(
-              icon: Icons.umbrella_outlined,
+              icon: BaquiaIcons.weatherRain,
               title: tr.s('weatherRainMinLabel'),
               value: _rainMmPresets.contains(_weatherRainMinMm)
                   ? _weatherRainMinMm
@@ -2559,7 +2569,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-weather-wind-tile'),
-            icon: Icons.air_rounded,
+            icon: BaquiaIcons.weatherWind,
             title: tr.s('weatherWindAlertTitle'),
             subtitle: tr.s('weatherWindMinLabel'),
             value: _weatherWindAlertEnabled,
@@ -2570,7 +2580,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_weatherWindAlertEnabled)
             BaquiaSettingsDropdownTile<int>(
-              icon: Icons.wind_power_outlined,
+              icon: BaquiaIcons.windTurbine,
               title: tr.s('weatherWindMinLabel'),
               value: _windKmhPresets.contains(_weatherWindMinKmh)
                   ? _weatherWindMinKmh
@@ -2587,7 +2597,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-blinkay-budget-tile'),
-            icon: Icons.payments_outlined,
+            icon: BaquiaIcons.paymentRates,
             title: tr.s('blinkayBudgetTitle'),
             subtitle: tr.s('blinkayBudgetSub'),
             value: _blinkayBudgetAlertEnabled,
@@ -2598,7 +2608,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_blinkayBudgetAlertEnabled)
             BaquiaSettingsDropdownTile<int>(
-              icon: Icons.attach_money_rounded,
+              icon: BaquiaIcons.moneyRate,
               title: tr.s('blinkayBudgetMaxLabel'),
               value: _budgetArsPresets.contains(_blinkayMaxBudgetArs)
                   ? _blinkayMaxBudgetArs
@@ -2623,7 +2633,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         children: [
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-resident-miba-tile'),
-            icon: Icons.home_outlined,
+            icon: BaquiaIcons.homePlace,
             title: tr.s('residentMibaTitle'),
             subtitle: tr.s('residentMibaSub'),
             value: _residentMibaEnabled,
@@ -2671,7 +2681,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                               _residentMibaLabel = pt.label;
                             });
                           },
-                          icon: const Icon(Icons.home_rounded, size: 16),
+                          icon: const Icon(BaquiaIcons.homePlace, size: 16),
                           label: Text(tr.s('residentMibaSetHereBtn')),
                         ),
                       if (_residentMibaLat != null)
@@ -2686,7 +2696,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                             });
                           },
                           icon: const Icon(
-                            Icons.delete_outline_rounded,
+                            BaquiaIcons.deleteItem,
                             size: 16,
                           ),
                           label: Text(tr.s('residentMibaClearBtn')),
@@ -2697,7 +2707,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ),
             ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.track_changes_rounded,
+            icon: BaquiaIcons.nearbyFilter,
             title: tr.s('nearbyFilterTitle'),
             subtitle: tr.s('nearbyFilterSub', {
               'radius': _fmtRadius(_nearbyRadiusMeters),
@@ -2710,7 +2720,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_nearbyEnabled)
             BaquiaSettingsSliderTile(
-              icon: Icons.adjust_rounded,
+              icon: BaquiaIcons.nearbyRadius,
               title: tr.s('nearbyRadiusLabel', {
                 'radius': _fmtRadius(_nearbyRadiusMeters),
               }),
@@ -2727,7 +2737,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           if (_nearbyEnabled)
             BaquiaSettingsDropdownTile<NearbyAnchorMode>(
-              icon: Icons.my_location_rounded,
+              icon: BaquiaIcons.centerGps,
               title: tr.s('nearbyOriginTitle'),
               value: _nearbyAnchor,
               items: [
@@ -2763,7 +2773,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               },
             ),
           BaquiaSettingsSegmentedTile<CoordinateFormat>(
-            icon: Icons.grid_3x3_rounded,
+            icon: BaquiaIcons.coordinateFormat,
             title: tr.s('coordFormatTitle'),
             selected: _coordinateFormat,
             segments: [
@@ -2782,7 +2792,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSegmentedTile<MapOrientation>(
-            icon: Icons.explore_outlined,
+            icon: BaquiaIcons.compassExplore,
             title: tr.s('mapOrientationTitle'),
             selected: _mapOrientation,
             segments: [
@@ -2822,8 +2832,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (widget.onOpenAccount != null)
             BaquiaSettingsActionTile(
               icon: session != null
-                  ? Icons.cloud_done_rounded
-                  : Icons.account_circle_outlined,
+                  ? BaquiaIcons.cloudSignedIn
+                  : BaquiaIcons.accountProfile,
               iconColor: session != null
                   ? const Color(0xFF10B981)
                   : theme.colorScheme.primary,
@@ -2876,7 +2886,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsSwitchTile(
-            icon: Icons.history_rounded,
+            icon: BaquiaIcons.resetAll,
             title: tr.s('searchHistoryTitle'),
             subtitle: tr.s('searchHistorySub', {'count': _searchHistoryCount}),
             value: _saveSearchHistory,
@@ -2888,7 +2898,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (widget.onClearSearchHistory != null && _searchHistoryCount > 0)
             BaquiaSettingsActionTile(
               key: const ValueKey('settings-clear-history-btn'),
-              icon: Icons.delete_sweep_outlined,
+              icon: BaquiaIcons.clearHistory,
               title: tr.s('clearSearchHistoryBtn'),
               onTap: () async {
                 await widget.onClearSearchHistory!();
@@ -2904,7 +2914,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-wifi-only-tile'),
-            icon: Icons.wifi_rounded,
+            icon: BaquiaIcons.wifi,
             title: tr.s('wifiOnlyTitle'),
             subtitle: tr.s('wifiOnlySub'),
             value: _wifiOnlyHeavyDownloads,
@@ -2914,7 +2924,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.wifi_off_rounded,
+            icon: BaquiaIcons.wifiOff,
             title: tr.s('offlineModeTitle'),
             subtitle: tr.s('offlineModeSub'),
             value: _offlineMode,
@@ -2924,7 +2934,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsActionTile(
-            icon: Icons.access_time_rounded,
+            icon: BaquiaIcons.clockTime,
             title: tr.s('officialClockTitle'),
             subtitle: switch (_clockStatus.source) {
               ClockSource.server => tr.s('clockSourceServer'),
@@ -2994,7 +3004,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         title: tr.s('quickDiagnosticsTitle'),
         rows: [
           BaquiaDiagnosticRow(
-            icon: Icons.gps_fixed_rounded,
+            icon: BaquiaIcons.centerGps,
             label: tr.s('diagGpsLabel'),
             statusText:
                 widget.hasGps ? tr.s('diagGpsReady') : tr.s('diagGpsIdle'),
@@ -3003,7 +3013,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 : BaquiaDiagnosticStatusTone.neutral,
           ),
           BaquiaDiagnosticRow(
-            icon: Icons.schedule_rounded,
+            icon: BaquiaIcons.clockTime,
             label: tr.s('diagClockLabel'),
             statusText: clockSynced
                 ? tr.s('diagClockSynced')
@@ -3013,13 +3023,13 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                 : BaquiaDiagnosticStatusTone.warning,
           ),
           BaquiaDiagnosticRow(
-            icon: Icons.layers_outlined,
+            icon: BaquiaIcons.mapLayers,
             label: tr.s('diagLayersLabel'),
             statusText: tr.s('diagLayersCount'),
             tone: BaquiaDiagnosticStatusTone.ok,
           ),
           BaquiaDiagnosticRow(
-            icon: Icons.tune_rounded,
+            icon: BaquiaIcons.alertProfiles,
             label: tr.s('diagActiveProfileLabel'),
             statusText: _alertProfileName(tr, _alertProfile),
             tone: BaquiaDiagnosticStatusTone.ok,
@@ -3033,17 +3043,17 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsActionTile(
-            icon: Icons.file_download_outlined,
+            icon: BaquiaIcons.exportLocalFile,
             title: tr.s('exportJsonBtn'),
             onTap: () => _handleExportJson(tr),
           ),
           BaquiaSettingsActionTile(
-            icon: Icons.file_open_outlined,
+            icon: BaquiaIcons.importLocalFile,
             title: tr.s('importJsonBtn'),
             onTap: () => _handleImportJson(tr),
           ),
           BaquiaSettingsActionTile(
-            icon: Icons.restart_alt_rounded,
+            icon: BaquiaIcons.resetProfile,
             iconColor: theme.colorScheme.error,
             titleColor: theme.colorScheme.error,
             title: tr.s('resetDefaultsBtn'),
@@ -3086,8 +3096,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     children: [
                       Icon(
                         contact.isWhatsApp
-                            ? Icons.chat_rounded
-                            : Icons.call_rounded,
+                            ? BaquiaIcons.chatBubble
+                            : BaquiaIcons.phoneDial,
                         size: 20,
                         color: contact.isWhatsApp
                             ? const Color(0xFF16A34A)
@@ -3136,8 +3146,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                         ),
                         icon: Icon(
                           contact.isWhatsApp
-                              ? Icons.open_in_new_rounded
-                              : Icons.call_rounded,
+                              ? BaquiaIcons.openExternal
+                              : BaquiaIcons.phoneDial,
                           size: 16,
                         ),
                         label: Text(
@@ -3167,7 +3177,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                         ),
-                        icon: const Icon(Icons.content_copy_rounded, size: 15),
+                        icon: const Icon(BaquiaIcons.copyClipboard, size: 15),
                         label: Text(
                           '${tr.s('copyNumberAction')} (${contact.number})',
                         ),
@@ -3198,14 +3208,14 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (widget.onOpenPrivacyPolicy != null)
             BaquiaSettingsActionTile(
               key: const ValueKey('settings-privacy-policy-btn'),
-              icon: Icons.privacy_tip_outlined,
+              icon: BaquiaIcons.privacy,
               title: tr.s('privacyPolicyBtn'),
               onTap: widget.onOpenPrivacyPolicy,
             ),
           if (widget.onOpenTerms != null)
             BaquiaSettingsActionTile(
               key: const ValueKey('settings-terms-btn'),
-              icon: Icons.gavel_rounded,
+              icon: BaquiaIcons.legalNotice,
               title: tr.s('termsBtn'),
               onTap: widget.onOpenTerms,
             ),
@@ -3326,7 +3336,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsActionTile(
-            icon: Icons.description_outlined,
+            icon: BaquiaIcons.document,
             title: tr.s('openLicensesBtn'),
             onTap: () => showLicensePage(
               context: context,

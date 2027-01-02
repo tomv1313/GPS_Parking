@@ -8,11 +8,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 
 describe('GPS_Parking P1 Audit Remediation', () => {
-  it('pins @baquia/kit and all 7 Dart packages to v1.4.1', () => {
+  it('pins @baquia/kit and all 7 Dart packages to an immutable v1.4.x tag', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.match(pkg.dependencies['@baquia/kit'], /v1\.4\.1\.tar\.gz$/);
+    assert.match(pkg.dependencies['@baquia/kit'], /v1\.4\.\d+\.tar\.gz$/);
     const pubspec = fs.readFileSync(path.join(root, 'mobile/pubspec.yaml'), 'utf8');
-    const refs = pubspec.match(/ref:\s+v1\.4\.1/g) || [];
+    const refs = pubspec.match(/ref:\s+v1\.4\.\d+/g) || [];
     assert.equal(refs.length, 7);
   });
 

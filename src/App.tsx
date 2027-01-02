@@ -2655,6 +2655,7 @@ export function App() {
                   ? t(lang, 'searchOfflineHint')
                   : t(lang, 'searchPlaceholder')
               }
+              aria-label={t(lang, 'searchPlaceholder')}
               list="caba-barrios-list"
             />
             <datalist id="caba-barrios-list">
@@ -2673,6 +2674,7 @@ export function App() {
               type="submit"
               disabled={searching}
               title={t(lang, 'searchPlaceholder')}
+              aria-label={t(lang, 'searchPlaceholder')}
             >
               <Search size={13} />
             </button>
@@ -2733,6 +2735,11 @@ export function App() {
                 setCustomStartMs(ms);
                 setTimeMode('custom');
               }}
+              aria-label={tr(lang, {
+                es: 'Hora de llegada (hora oficial Buenos Aires)',
+                en: 'Arrival time (Buenos Aires official time)',
+                pt: 'Horário de chegada (hora oficial de Buenos Aires)',
+              })}
               title={tr(lang, {
                 es: 'Hora de llegada (hora oficial Buenos Aires)',
                 en: 'Arrival time (Buenos Aires official time)',
@@ -2744,6 +2751,7 @@ export function App() {
               style={{ padding: '4px 6px' }}
               value={stayHours}
               onChange={(e) => setStayHours(Number(e.target.value))}
+              aria-label={t(lang, 'timeStayDuration')}
               title={t(lang, 'timeStayDuration')}
             >
               {[1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14].map((h) => (
@@ -4918,48 +4926,99 @@ export function App() {
                 const dp = selected.props;
                 const activeNiv = isNightTime ? Number(dp.niv_n || dp.niv || 1) : Number(dp.niv_d || dp.niv || 1);
                 const nivLabel =
-                  activeNiv >= 4 ? 'Incidencia muy alta' : activeNiv === 3 ? 'Incidencia alta' : activeNiv === 2 ? 'Incidencia moderada' : 'Incidencia baja';
+                  activeNiv >= 4
+                    ? tr(lang, { es: 'Incidencia muy alta', en: 'Very high incidence', pt: 'Incidência muito alta' })
+                    : activeNiv === 3
+                      ? tr(lang, { es: 'Incidencia alta', en: 'High incidence', pt: 'Incidência alta' })
+                      : activeNiv === 2
+                        ? tr(lang, { es: 'Incidencia moderada', en: 'Moderate incidence', pt: 'Incidência moderada' })
+                        : tr(lang, { es: 'Incidencia baja', en: 'Low incidence', pt: 'Incidência baixa' });
                 const badgeClass = activeNiv >= 4 ? 'danger' : activeNiv === 3 ? 'warn' : activeNiv === 2 ? 'warn' : 'ok';
                 const barrio = formatCabaBarrio(dp.barrio);
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>Zona de Robo / Hurto Automotor</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {tr(lang, {
+                            es: 'Zona de Robo / Hurto Automotor',
+                            en: 'Vehicle Theft Risk Zone',
+                            pt: 'Zona de Roubo / Furto de Veículos',
+                          })}
+                        </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {barrio ? `${barrio} · ` : ''}Grilla 200 m ({dp.per || '2024–2025'})
+                          {barrio ? `${barrio} · ` : ''}
+                          {tr(lang, {
+                            es: `Grilla 200 m (${dp.per || '2024–2025'})`,
+                            en: `200 m grid (${dp.per || '2024–2025'})`,
+                            pt: `Grade 200 m (${dp.per || '2024–2025'})`,
+                          })}
                         </div>
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                       <span className={`badge ${badgeClass}`}>
-                        {nivLabel} ({isNightTime ? 'horario nocturno' : 'horario diurno'})
+                        {nivLabel} (
+                        {isNightTime
+                          ? tr(lang, { es: 'horario nocturno', en: 'nighttime', pt: 'período noturno' })
+                          : tr(lang, { es: 'horario diurno', en: 'daytime', pt: 'período diurno' })}
+                        )
                       </span>
                       {appSettings.avoidNightCrimeZones && isNightTime && activeNiv >= 3 && (
                         <span className="badge danger">🌙 {t(lang, 'avoidNightCrimeTitle')}</span>
                       )}
                     </div>
                     <div className="kv-row">
-                      <span>Casos totales ({dp.per || '2024–2025'})</span>
-                      <strong>{dp.tot} hechos</strong>
-                    </div>
-                    <div className="kv-row">
-                      <span>Día (06–19 h) / Noche (20–05 h)</span>
+                      <span>
+                        {tr(lang, {
+                          es: `Casos totales (${dp.per || '2024–2025'})`,
+                          en: `Total cases (${dp.per || '2024–2025'})`,
+                          pt: `Casos totais (${dp.per || '2024–2025'})`,
+                        })}
+                      </span>
                       <strong>
-                        {dp.dia} día · {dp.noc} noche
+                        {tr(lang, {
+                          es: `${dp.tot} hechos`,
+                          en: `${dp.tot} incidents`,
+                          pt: `${dp.tot} ocorrências`,
+                        })}
                       </strong>
                     </div>
                     <div className="kv-row">
-                      <span>Modalidad</span>
+                      <span>
+                        {tr(lang, {
+                          es: 'Día (06–19 h) / Noche (20–05 h)',
+                          en: 'Day (06–19h) / Night (20–05h)',
+                          pt: 'Dia (06–19h) / Noite (20–05h)',
+                        })}
+                      </span>
                       <strong>
-                        {dp.hurto} hurtos · {dp.robo} robos
+                        {tr(lang, {
+                          es: `${dp.dia} día · ${dp.noc} noche`,
+                          en: `${dp.dia} day · ${dp.noc} night`,
+                          pt: `${dp.dia} dia · ${dp.noc} noite`,
+                        })}
+                      </strong>
+                    </div>
+                    <div className="kv-row">
+                      <span>{tr(lang, { es: 'Modalidad', en: 'Breakdown', pt: 'Modalidade' })}</span>
+                      <strong>
+                        {tr(lang, {
+                          es: `${dp.hurto} hurtos · ${dp.robo} robos`,
+                          en: `${dp.hurto} thefts · ${dp.robo} robberies`,
+                          pt: `${dp.hurto} furtos · ${dp.robo} roubos`,
+                        })}
                       </strong>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Fuente oficial: Mapa del Delito GCBA (Datos Abiertos 2024–2025). Dato estadístico histórico orientativo; evitá dejar objetos a la vista.
+                      {tr(lang, {
+                        es: 'Fuente oficial: Mapa del Delito GCBA (Datos Abiertos 2024–2025). Dato estadístico histórico orientativo; evitá dejar objetos a la vista.',
+                        en: 'Official source: GCBA Crime Map (Open Data 2024–2025). Historical reference only; avoid leaving valuables visible.',
+                        pt: 'Fonte oficial: Mapa do Delito GCBA (Dados Abertos 2024–2025). Dado estatístico histórico orientativo; evite deixar objetos à vista.',
+                      })}
                     </div>
                     <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={barrio || 'CABA'} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
@@ -4981,34 +5040,58 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{rp.nombre || 'Zona de Riesgo Hídrico'}</strong>
-                        {rp.comuna && <div style={{ fontSize: 11, color: 'var(--muted)' }}>Comuna {rp.comuna} · CABA</div>}
+                        <strong style={{ fontSize: 14 }}>
+                          {rp.nombre || tr(lang, { es: 'Zona de Riesgo Hídrico', en: 'Flood Risk Zone', pt: 'Zona de Risco Hídrico' })}
+                        </strong>
+                        {rp.comuna && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                            {tr(lang, {
+                              es: `Comuna ${rp.comuna} · CABA`,
+                              en: `District ${rp.comuna} · CABA`,
+                              pt: `Comuna ${rp.comuna} · CABA`,
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                       <span className={`badge ${isCrit ? 'danger' : 'warn'}`}>
-                        {isCrit ? 'Sector crítico de anegamiento' : 'Cuenca / zona inundable'}
+                        {isCrit
+                          ? tr(lang, { es: 'Sector crítico de anegamiento', en: 'Critical flooding sector', pt: 'Setor crítico de alagamento' })
+                          : tr(lang, { es: 'Cuenca / zona inundable', en: 'Flood-prone basin / zone', pt: 'Bacia / zona alagável' })}
                       </span>
                       {climaSnapshot?.ok && appSettings.weatherRainAlertEnabled && (
                         <span className={`badge ${customRainAlert ? 'danger' : 'ok'}`}>
                           {customRainAlert
-                            ? `🌧 Lluvia/alerta activa (${climaSnapshot.maxRain6h} mm/h ≥ ${appSettings.weatherRainMinMm} mm)`
-                            : `Clima CABA: sin lluvia intensa (${climaSnapshot.rainMm} mm)`}
+                            ? tr(lang, {
+                                es: `🌧 Lluvia/alerta activa (${climaSnapshot.maxRain6h} mm/h ≥ ${appSettings.weatherRainMinMm} mm)`,
+                                en: `🌧 Rain alert active (${climaSnapshot.maxRain6h} mm/h ≥ ${appSettings.weatherRainMinMm} mm)`,
+                                pt: `🌧 Alerta de chuva ativa (${climaSnapshot.maxRain6h} mm/h ≥ ${appSettings.weatherRainMinMm} mm)`,
+                              })
+                            : tr(lang, {
+                                es: `Clima CABA: sin lluvia intensa (${climaSnapshot.rainMm} mm)`,
+                                en: `CABA weather: no heavy rain (${climaSnapshot.rainMm} mm)`,
+                                pt: `Clima CABA: sem chuva forte (${climaSnapshot.rainMm} mm)`,
+                              })}
                         </span>
                       )}
                     </div>
                     <div style={{ fontSize: 12, lineHeight: 1.4 }}>{rp.detalle}</div>
                     {Number(rp.sup_m2 || 0) > 0 && (
                       <div className="kv-row">
-                        <span>Superficie de cuenca</span>
+                        <span>{tr(lang, { es: 'Superficie de cuenca', en: 'Basin area', pt: 'Área da bacia' })}</span>
                         <strong>{(Number(rp.sup_m2) / 10_000).toFixed(1)} ha</strong>
                       </div>
                     )}
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Evitá estacionar en zonas bajas o bocacalles anegables si hay pronóstico de tormenta o alerta del SMN.
+                      {tr(lang, {
+                        es: 'Evitá estacionar en zonas bajas o bocacalles anegables si hay pronóstico de tormenta o alerta del SMN.',
+                        en: 'Avoid parking in low-lying areas or flood-prone corners during storm forecasts or SMN alerts.',
+                        pt: 'Evite estacionar em áreas baixas ou esquinas alagáveis se houver previsão de tempestade ou alerta do SMN.',
+                      })}
                     </div>
                     <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={rp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
@@ -5023,27 +5106,35 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{isLive ? 'Corte de Tránsito en Vivo' : 'Obra Vial / Tramo en Construcción'}</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {isLive
+                            ? tr(lang, { es: 'Corte de Tránsito en Vivo', en: 'Live Road Closure', pt: 'Interdição de Trânsito ao Vivo' })
+                            : tr(lang, { es: 'Obra Vial / Tramo en Construcción', en: 'Roadwork / Construction Zone', pt: 'Obra Viária / Trecho em Construção' })}
+                        </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cleanStreet || cp.nombre}</div>
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
-                    <span className="badge danger">{isLive ? 'API Transporte GCBA (en vivo)' : 'Obra vial registrada (OSM)'}</span>
+                    <span className="badge danger">
+                      {isLive
+                        ? tr(lang, { es: 'API Transporte GCBA (en vivo)', en: 'GCBA Transport API (live)', pt: 'API Transporte GCBA (ao vivo)' })
+                        : tr(lang, { es: 'Obra vial registrada (OSM)', en: 'Recorded roadwork (OSM)', pt: 'Obra viária registrada (OSM)' })}
+                    </span>
                     {cp.detalle && (
                       <div className="kv-row">
-                        <span>Detalle</span>
+                        <span>{tr(lang, { es: 'Detalle', en: 'Details', pt: 'Detalhe' })}</span>
                         <strong>{cp.detalle}</strong>
                       </div>
                     )}
                     {cp.horario && (
                       <div className="kv-row">
-                        <span>Estado</span>
+                        <span>{tr(lang, { es: 'Estado', en: 'Status', pt: 'Estado' })}</span>
                         <strong>{cp.horario}</strong>
                       </div>
                     )}
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanStreet || cp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanStreet || cp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -5059,25 +5150,37 @@ export function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
-                          {isVerde ? 'Contenedor Verde (Reciclables)' : 'Contenedor de Residuos en Calzada'}
+                          {isVerde
+                            ? tr(lang, { es: 'Contenedor Verde (Reciclables)', en: 'Green Recycling Container', pt: 'Contêiner Verde (Recicláveis)' })
+                            : tr(lang, { es: 'Contenedor de Residuos en Calzada', en: 'Street Waste Container', pt: 'Contêiner de Resíduos na Via' })}
                         </strong>
                         {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
-                    <span className="badge warn">Ocupa ~2–3 m de cordón · no obstruir descarga</span>
+                    <span className="badge warn">
+                      {tr(lang, {
+                        es: 'Ocupa ~2–3 m de cordón · no obstruir descarga',
+                        en: 'Occupies ~2–3 m of curb · do not block pickup',
+                        pt: 'Ocupa ~2–3 m de meio-fio · não obstruir a coleta',
+                      })}
+                    </span>
                     {kp.eq && (
                       <div className="kv-row">
-                        <span>Tipo de carga</span>
+                        <span>{tr(lang, { es: 'Tipo de carga', en: 'Loader type', pt: 'Tipo de carga' })}</span>
                         <strong>{kp.eq}</strong>
                       </div>
                     )}
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Dejá margen suficiente para la maniobra del camión recolector y evitar roces o multas por obstrucción. Fuente: GCBA Higiene Urbana.
+                      {tr(lang, {
+                        es: 'Dejá margen suficiente para la maniobra del camión recolector y evitar roces o multas por obstrucción. Fuente: GCBA Higiene Urbana.',
+                        en: 'Leave enough clearance for the waste truck to avoid scratches or obstruction fines. Source: GCBA Urban Hygiene.',
+                        pt: 'Deixe margem suficiente para a manobra do caminhão de coleta e evite danos ou multas por obstrução. Fonte: GCBA Higiene Urbana.',
+                      })}
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || sub} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || sub} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -5091,21 +5194,29 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{pp.nombre || 'Playa Pública Concesionada'}</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {pp.nombre || tr(lang, { es: 'Playa Pública Concesionada', en: 'Public Concessioned Parking Lot', pt: 'Estacionamento Público Concedido' })}
+                        </strong>
                         {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
-                    <span className="badge ok">Playa pública concesionada GCBA</span>
+                    <span className="badge ok">
+                      {tr(lang, {
+                        es: 'Playa pública concesionada GCBA',
+                        en: 'GCBA concessioned public parking lot',
+                        pt: 'Estacionamento público concedido GCBA',
+                      })}
+                    </span>
                     {pp.tipo && (
                       <div className="kv-row">
-                        <span>Modalidad</span>
+                        <span>{tr(lang, { es: 'Modalidad', en: 'Type', pt: 'Modalidade' })}</span>
                         <strong>{pp.tipo}</strong>
                       </div>
                     )}
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || pp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || pp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -5117,24 +5228,36 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>Cámara Fija de Control Vehicular</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {tr(lang, {
+                            es: 'Cámara Fija de Control Vehicular',
+                            en: 'Fixed Traffic Enforcement Camera',
+                            pt: 'Câmera Fixa de Fiscalização Viária',
+                          })}
+                        </strong>
                         {cleanAddr && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{cleanAddr}</div>}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
-                    <span className="badge danger">{cm.tipo || 'Fiscalización electrónica'}</span>
+                    <span className="badge danger">
+                      {cm.tipo || tr(lang, { es: 'Fiscalización electrónica', en: 'Electronic enforcement', pt: 'Fiscalização eletrônica' })}
+                    </span>
                     {cm.id && (
                       <div className="kv-row">
-                        <span>Equipo GCBA</span>
+                        <span>{tr(lang, { es: 'Equipo GCBA', en: 'GCBA Unit', pt: 'Equipamento GCBA' })}</span>
                         <strong>{cm.id}</strong>
                       </div>
                     )}
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Punto oficial con fiscalización electrónica (mal estacionamiento, carriles exclusivos, senda peatonal o velocidad). Fuente: GCBA Tránsito.
+                      {tr(lang, {
+                        es: 'Punto oficial con fiscalización electrónica (mal estacionamiento, carriles exclusivos, senda peatonal o velocidad). Fuente: GCBA Tránsito.',
+                        en: 'Official electronic enforcement point (illegal parking, bus lanes, crosswalk, or speed). Source: GCBA Transit.',
+                        pt: 'Ponto oficial com fiscalização eletrônica (estacionamento irregular, faixas exclusivas, faixa de pedestres ou velocidade). Fonte: GCBA Trânsito.',
+                      })}
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || cm.id} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || cm.id} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -5148,39 +5271,45 @@ export function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>{evp.nombre || 'Cargador Eléctrico (EV)'}</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {evp.nombre || tr(lang, { es: 'Cargador Eléctrico (EV)', en: 'Electric Vehicle Charger (EV)', pt: 'Carregador Elétrico (EV)' })}
+                        </strong>
                         {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                      <span className="badge ok">⚡ {evp.op || 'Red EV'}</span>
+                      <span className="badge ok">⚡ {evp.op || tr(lang, { es: 'Red EV', en: 'EV Network', pt: 'Rede EV' })}</span>
                       {evp.acceso && <span className="badge temp">{evp.acceso}</span>}
                     </div>
                     {evp.conn && (
                       <div className="kv-row">
-                        <span>Conectores / Potencia</span>
+                        <span>{tr(lang, { es: 'Conectores / Potencia', en: 'Connectors / Power', pt: 'Conectores / Potência' })}</span>
                         <strong>{evp.conn}</strong>
                       </div>
                     )}
                     {evp.horas && (
                       <div className="kv-row">
-                        <span>Horario</span>
+                        <span>{tr(lang, { es: 'Horario', en: 'Hours', pt: 'Horário' })}</span>
                         <strong>{evp.horas}</strong>
                       </div>
                     )}
                     {evp.cap && (
                       <div className="kv-row">
-                        <span>Puestos de carga</span>
+                        <span>{tr(lang, { es: 'Puestos de carga', en: 'Charging bays', pt: 'Vagas de recarga' })}</span>
                         <strong>{evp.cap}</strong>
                       </div>
                     )}
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Catálogo EV Baquía extendido (OpenStreetMap + red pública CABA). Confirmá disponibilidad y conector en la app del operador.
+                      {tr(lang, {
+                        es: 'Catálogo EV Baquía extendido (OpenStreetMap + red pública CABA). Confirmá disponibilidad y conector en la app del operador.',
+                        en: 'Extended Baquía EV catalog (OpenStreetMap + CABA public network). Confirm live availability and plug in the operator app.',
+                        pt: 'Catálogo EV Baquía estendido (OpenStreetMap + rede pública CABA). Confirme disponibilidade e conector no app da operadora.',
+                      })}
                     </div>
-                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || evp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} onCopied={handleCopiedField} />
+                    <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={cleanAddr || evp.nombre} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
                 );
               })()
@@ -5198,24 +5327,35 @@ export function App() {
                   );
                 const nivLabel =
                   niv >= 5
-                    ? 'Nivel 5/5 · Arbolado extremo / gran porte'
+                    ? tr(lang, { es: 'Nivel 5/5 · Arbolado extremo / gran porte', en: 'Level 5/5 · Extreme / large canopy', pt: 'Nível 5/5 · Arborização extrema / grande porte' })
                     : niv === 4
-                      ? 'Nivel 4/5 · Arbolado muy denso'
+                      ? tr(lang, { es: 'Nivel 4/5 · Arbolado muy denso', en: 'Level 4/5 · Very dense trees', pt: 'Nível 4/5 · Arborização muito densa' })
                       : niv === 3
-                        ? 'Nivel 3/5 · Arbolado denso'
+                        ? tr(lang, { es: 'Nivel 3/5 · Arbolado denso', en: 'Level 3/5 · Dense trees', pt: 'Nível 3/5 · Arborização densa' })
                         : niv === 2
-                          ? 'Nivel 2/5 · Arbolado moderado'
-                          : 'Nivel 1/5 · Arbolado bajo';
+                          ? tr(lang, { es: 'Nivel 2/5 · Arbolado moderado', en: 'Level 2/5 · Moderate trees', pt: 'Nível 2/5 · Arborização moderada' })
+                          : tr(lang, { es: 'Nivel 1/5 · Arbolado bajo', en: 'Level 1/5 · Low tree density', pt: 'Nível 1/5 · Arborização baixa' });
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
-                        <strong style={{ fontSize: 14 }}>Arbolado Lineal de Gran Porte</strong>
+                        <strong style={{ fontSize: 14 }}>
+                          {tr(lang, {
+                            es: 'Arbolado Lineal de Gran Porte',
+                            en: 'Large Street Tree Canopy',
+                            pt: 'Arborização Viária de Grande Porte',
+                          })}
+                        </strong>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {ap.com ? `Comuna ${ap.com} · ` : ''}Celda 140 m (árboles ≥ 12 m o DAP ≥ 45 cm)
+                          {ap.com ? `${tr(lang, { es: `Comuna ${ap.com}`, en: `District ${ap.com}`, pt: `Comuna ${ap.com}` })} · ` : ''}
+                          {tr(lang, {
+                            es: 'Celda 140 m (árboles ≥ 12 m o DAP ≥ 45 cm)',
+                            en: '140 m cell (trees ≥ 12 m or DBH ≥ 45 cm)',
+                            pt: 'Célula 140 m (árvores ≥ 12 m ou DAP ≥ 45 cm)',
+                          })}
                         </div>
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
@@ -5224,23 +5364,37 @@ export function App() {
                       {climaSnapshot?.ok && appSettings.weatherWindAlertEnabled && (
                         <span className={`badge ${customWindAlert ? 'danger' : 'ok'}`}>
                           {customWindAlert
-                            ? `💨 Ráfagas fuertes (${climaSnapshot.gustKmh} km/h ≥ ${appSettings.weatherWindMinKmh} km/h) · riesgo de ramas`
-                            : `Viento CABA: ${climaSnapshot.windKmh} km/h (ráf. ${climaSnapshot.gustKmh} km/h)`}
+                            ? tr(lang, {
+                                es: `💨 Ráfagas fuertes (${climaSnapshot.gustKmh} km/h ≥ ${appSettings.weatherWindMinKmh} km/h) · riesgo de ramas`,
+                                en: `💨 Strong gusts (${climaSnapshot.gustKmh} km/h ≥ ${appSettings.weatherWindMinKmh} km/h) · falling branch risk`,
+                                pt: `💨 Rajadas fortes (${climaSnapshot.gustKmh} km/h ≥ ${appSettings.weatherWindMinKmh} km/h) · risco de galhos`,
+                              })
+                            : tr(lang, {
+                                es: `Viento CABA: ${climaSnapshot.windKmh} km/h (ráf. ${climaSnapshot.gustKmh} km/h)`,
+                                en: `CABA wind: ${climaSnapshot.windKmh} km/h (gusts ${climaSnapshot.gustKmh} km/h)`,
+                                pt: `Vento CABA: ${climaSnapshot.windKmh} km/h (raj. ${climaSnapshot.gustKmh} km/h)`,
+                              })}
                         </span>
                       )}
                     </div>
                     <div className="kv-row">
-                      <span>Ejemplares grandes</span>
-                      <strong>{ap.cnt} árboles</strong>
+                      <span>{tr(lang, { es: 'Ejemplares grandes', en: 'Large specimens', pt: 'Exemplares grandes' })}</span>
+                      <strong>
+                        {tr(lang, { es: `${ap.cnt} árboles`, en: `${ap.cnt} trees`, pt: `${ap.cnt} árvores` })}
+                      </strong>
                     </div>
                     <div className="kv-row">
-                      <span>Altura máxima / Especie</span>
+                      <span>{tr(lang, { es: 'Altura máxima / Especie', en: 'Max height / Species', pt: 'Altura máxima / Espécie' })}</span>
                       <strong>
                         {ap.max_h} m · {ap.esp}
                       </strong>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Útil para buscar sombra en días calurosos y evitar caída de ramas ante alertas de viento fuerte o granizo del SMN. Fuente: GCBA Arbolado.
+                      {tr(lang, {
+                        es: 'Útil para buscar sombra en días calurosos y evitar caída de ramas ante alertas de viento fuerte o granizo del SMN. Fuente: GCBA Arbolado.',
+                        en: 'Useful for finding shade on hot days and avoiding falling branches during strong wind or hail alerts (SMN). Source: GCBA Trees.',
+                        pt: 'Útil para buscar sombra em dias quentes e evitar queda de galhos em alertas de vento forte ou granizo do SMN. Fonte: GCBA Arborização.',
+                      })}
                     </div>
                     <StreetInspectBar lat={selected.lngLat[1]} lng={selected.lngLat[0]} address={`Arbolado ${ap.esp}`} lang={lang} coordinateFormat={appSettings.coordinateFormat} preferredNavApp={appSettings.preferredNavApp} onCopied={handleCopiedField} />
                   </div>
@@ -5258,26 +5412,44 @@ export function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 14 }}>
-                          {isPlaya ? ea.nombre : ea.kind === 'estadio_zona' ? ea.nombre : `Estadio / Polo de Eventos: ${ea.nombre}`}
+                          {isPlaya
+                            ? ea.nombre
+                            : ea.kind === 'estadio_zona'
+                              ? ea.nombre
+                              : tr(lang, {
+                                  es: `Estadio / Polo de Eventos: ${ea.nombre}`,
+                                  en: `Stadium / Event Venue: ${ea.nombre}`,
+                                  pt: `Estádio / Polo de Eventos: ${ea.nombre}`,
+                                })}
                         </strong>
                         {sub && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{sub}</div>}
                       </div>
-                      <button type="button" className="btn chip" onClick={() => setSelected(null)}>
+                      <button type="button" className="btn chip" onClick={() => setSelected(null)} aria-label={t(lang, 'close')}>
                         <X size={13} />
                       </button>
                     </div>
                     <span className={`badge ${isPlaya ? 'danger' : 'warn'}`}>
-                      {isPlaya ? 'Playa Oficial de Acarreo GCBA (24 h)' : 'Zona de eventos masivos (±320 m)'}
+                      {isPlaya
+                        ? tr(lang, { es: 'Playa Oficial de Acarreo GCBA (24 h)', en: 'Official GCBA Impound Lot (24h)', pt: 'Pátio Oficial de Reboque GCBA (24h)' })
+                        : tr(lang, { es: 'Zona de eventos masivos (±320 m)', en: 'Mass event zone (±320 m)', pt: 'Zona de eventos massivos (±320 m)' })}
                     </span>
                     {ea.horario && (
                       <div className="kv-row">
-                        <span>{isPlaya ? 'Atención y contacto' : 'Operativos'}</span>
+                        <span>
+                          {isPlaya
+                            ? tr(lang, { es: 'Atención y contacto', en: 'Hours & contact', pt: 'Atendimento e contato' })
+                            : tr(lang, { es: 'Operativos', en: 'Operations', pt: 'Operações' })}
+                        </span>
                         <strong>{ea.horario}</strong>
                       </div>
                     )}
                     {isPlaya && (
                       <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                        Para retirar un vehículo acarreado llevá DNI, licencia, cédula (o autorizado) y seguro al día. Consultá primero por patente en &ldquo;Dónde está mi auto&rdquo; (buenosaires.gob.ar) o WhatsApp +54 11 4025-9298.
+                        {tr(lang, {
+                          es: 'Para retirar un vehículo acarreado llevá DNI, licencia, cédula (o autorizado) y seguro al día. Consultá primero por patente en “Dónde está mi auto” (buenosaires.gob.ar) o WhatsApp +54 11 4025-9298.',
+                          en: 'To retrieve a towed vehicle bring ID, driver license, registration card (or authorization), and active insurance. Check by plate first at buenosaires.gob.ar or WhatsApp +54 11 4025-9298.',
+                          pt: 'Para retirar um veículo rebocado leve documento, CNH, registro do veículo (ou autorização) e seguro em dia. Consulte primeiro pela placa em buenosaires.gob.ar ou WhatsApp +54 11 4025-9298.',
+                        })}
                       </div>
                     )}
                     <StreetInspectBar
@@ -5534,6 +5706,11 @@ export function App() {
                   max={720}
                   className="input"
                   style={{ width: 58, padding: '3px 6px', textAlign: 'center' }}
+                  aria-label={tr(lang, {
+                    es: 'Minutos de anticipación del recordatorio',
+                    en: 'Reminder lead time in minutes',
+                    pt: 'Minutos de antecedência do lembrete',
+                  })}
                   value={remLeadMin}
                   onChange={(e) => setRemLeadMin(Math.max(5, Math.min(720, Number(e.target.value) || 30)))}
                 />
