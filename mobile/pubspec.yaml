@@ -23,12 +23,22 @@ dependencies:
     git:
       url: https://github.com/tomv1313/baquia-kit.git
       path: packages/dart/baquia_core
-      ref: v1.0.0
+      ref: v1.1.0
+  baquia_geo_services:
+    git:
+      url: https://github.com/tomv1313/baquia-kit.git
+      path: packages/dart/baquia_geo_services
+      ref: v1.1.0
+  baquia_cloud:
+    git:
+      url: https://github.com/tomv1313/baquia-kit.git
+      path: packages/dart/baquia_cloud
+      ref: v1.1.0
   baquia_settings_ui:
     git:
       url: https://github.com/tomv1313/baquia-kit.git
       path: packages/dart/baquia_settings_ui
-      ref: v1.0.0
+      ref: v1.1.0
 
 dev_dependencies:
   flutter_test:

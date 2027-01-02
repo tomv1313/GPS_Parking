@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:baquia_cloud/baquia_cloud.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -316,18 +317,11 @@ bool isWithinCabaFirestoreBounds(double lat, double lng) {
 }
 
 /// Generates a Firestore document ID strictly matching `^[a-zA-Z0-9-]{1,128}$`.
-String generateSafeFirestoreDocId({String prefix = '', math.Random? random}) {
-  const chars =
-      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  final rng = random ?? math.Random.secure();
-  final cleanPrefix = prefix.replaceAll(RegExp(r'[^a-zA-Z0-9-]'), '');
-  final buf = StringBuffer(cleanPrefix);
-  for (var i = 0; i < 20; i += 1) {
-    buf.write(chars[rng.nextInt(chars.length)]);
-  }
-  final out = buf.toString();
-  return out.length > 128 ? out.substring(0, 128) : out;
-}
+String generateSafeFirestoreDocId({String prefix = '', math.Random? random}) =>
+    BaquiaCommunityRules.generateSafeFirestoreDocId(
+      prefix: prefix,
+      random: random,
+    );
 
 /// Cloud authentication (1-tap browser + `baquiaparking://auth` deep-link) and
 /// direct Firestore REST v1 client targeting `booming-nimbus-45v9p` /
@@ -353,7 +347,44 @@ class ParkingCloudService {
         ),
         _prefsCache = prefs,
         _nowMs = nowMsProvider ?? (() => DateTime.now().millisecondsSinceEpoch),
-        _random = random ?? math.Random.secure();
+        _random = random ?? math.Random.secure() {
+    _authClient = BaquiaAuthClient(
+      baseUrl: this.baseUrl,
+      httpClient: _client,
+      nowMsProvider: _nowMs,
+      requestTimeout: requestTimeout,
+      store: CallbackBaquiaSessionStore(
+        onLoad: () async {
+          final s = await loadSession();
+          return s == null ? null : _toBaquiaSession(s);
+        },
+        onSave: (s) => saveSession(_fromBaquiaSession(s)),
+        onClear: signOut,
+      ),
+    );
+  }
+
+  static BaquiaCloudSession _toBaquiaSession(ParkingAuthSession s) =>
+      BaquiaCloudSession(
+        uid: s.uid,
+        email: s.email,
+        displayName: s.displayName,
+        alias: s.alias,
+        idToken: s.idToken,
+        expiresAtMs: s.expiresAtMs,
+        refreshToken: s.refreshToken,
+      );
+
+  static ParkingAuthSession _fromBaquiaSession(BaquiaCloudSession s) =>
+      ParkingAuthSession(
+        uid: s.uid,
+        email: s.email,
+        displayName: s.displayName,
+        alias: s.alias,
+        idToken: s.idToken,
+        expiresAtMs: s.expiresAtMs,
+        refreshToken: s.refreshToken,
+      );
 
   static const String defaultBaseUrl =
       'https://gps-parking-lhoazz2k7q-ue.a.run.app';
@@ -386,6 +417,7 @@ class ParkingCloudService {
   final int Function() _nowMs;
   final math.Random _random;
   final Duration requestTimeout;
+  late final BaquiaAuthClient _authClient;
   final Map<String, String> _memoryFallback = <String, String>{};
   bool _prefsLookupFailed = false;
 
@@ -496,148 +528,64 @@ class ParkingCloudService {
   }
 
   /// Exchanges a 6-character single-use link code received from
-  /// `baquiaparking://auth?code=...` (or pasted manually as fallback).
+  /// `baquiaparking://auth?code=...` (or pasted manually as fallback) via
+  /// `baquia_cloud` ([BaquiaAuthClient]).
   Future<ParkingAuthSession> exchangeLinkCode(String rawCode) async {
-    final code =
-        rawCode.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '').trim();
-    if (code.length != 6) {
+    try {
+      final session = await _authClient.exchangeLinkCode(rawCode);
+      return _fromBaquiaSession(session);
+    } on BaquiaCloudException catch (e) {
+      if (e.code == 'NETWORK_ERROR') {
+        throw const ParkingCloudException(
+          'NETWORK_ERROR',
+          'Sin conexión para validar el código de inicio de sesión.',
+        );
+      }
+      if (e.statusCode != null) {
+        throw ParkingCloudException(
+          'INVALID_CODE',
+          e.message.isNotEmpty
+              ? e.message
+              : 'El código es inválido o expiró. Generá uno nuevo.',
+          statusCode: e.statusCode,
+        );
+      }
       throw const ParkingCloudException(
         'INVALID_CODE',
         'Ingresá un código de vinculación de 6 caracteres.',
       );
     }
-
-    final http.Response response;
-    try {
-      response = await _client
-          .post(
-            Uri.parse('$baseUrl/api/auth/exchange-code'),
-            headers: const <String, String>{
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode(<String, dynamic>{'code': code}),
-          )
-          .timeout(requestTimeout);
-    } catch (_) {
-      throw const ParkingCloudException(
-        'NETWORK_ERROR',
-        'Sin conexión para validar el código de inicio de sesión.',
-      );
-    }
-
-    final decoded = _tryDecodeJsonMap(response.body);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final msg = _extractErrorMessage(decoded) ??
-          'El código es inválido o expiró. Generá uno nuevo.';
-      throw ParkingCloudException(
-        'INVALID_CODE',
-        msg,
-        statusCode: response.statusCode,
-      );
-    }
-    if (decoded == null) {
-      throw const ParkingCloudException(
-        'INVALID_CODE',
-        'Respuesta inválida del servidor de autenticación.',
-      );
-    }
-
-    final sessionMap = decoded['session'] is Map<String, dynamic>
-        ? decoded['session'] as Map<String, dynamic>
-        : decoded;
-    var session = ParkingAuthSession.fromJson(sessionMap);
-    if (session.expiresAtMs <= 0) {
-      session = session.copyWith(expiresAtMs: _nowMs() + 50 * 60 * 1000);
-    }
-    if (session.uid.isEmpty || session.idToken.isEmpty) {
-      throw const ParkingCloudException(
-        'INVALID_CODE',
-        'Sesión incompleta recibida del servidor.',
-      );
-    }
-
-    await saveSession(session);
-    return session;
   }
 
   /// Ensures a valid Firebase ID token, silently refreshing via `/api/auth/refresh`
-  /// when a refresh token is available.
+  /// (with concurrent refresh coalescing) through [BaquiaAuthClient].
   Future<ParkingAuthSession> requireValidSession({
     bool forceRefresh = false,
   }) async {
-    final session = await loadSession();
-    if (session == null) {
-      throw const ParkingCloudException(
-        'AUTH_REQUIRED',
-        'Iniciá sesión con Google para continuar.',
-      );
-    }
-    if (!forceRefresh && session.isValidAt(_nowMs())) {
-      return session;
-    }
-    if (!session.canRefresh) {
-      await signOut();
-      throw const ParkingCloudException(
-        'AUTH_EXPIRED',
-        'Tu sesión venció. Volvé a iniciar sesión con Google.',
-      );
-    }
-
     try {
-      final resp = await _client
-          .post(
-            Uri.parse('$baseUrl/api/auth/refresh'),
-            headers: const <String, String>{
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode(<String, dynamic>{
-              'refreshToken': session.refreshToken,
-            }),
-          )
-          .timeout(requestTimeout);
-
-      final decoded = _tryDecodeJsonMap(resp.body);
-      if (resp.statusCode == 200 && decoded != null) {
-        final nextToken = (decoded['idToken'] as String? ?? '').trim();
-        final nextRefresh =
-            (decoded['refreshToken'] as String? ?? session.refreshToken ?? '')
-                .trim();
-        final rawExp = decoded['expiresAtMs'];
-        final nextExp = rawExp is num
-            ? rawExp.toInt()
-            : (_nowMs() + 55 * 60 * 1000);
-        if (nextToken.isNotEmpty) {
-          final updated = session.copyWith(
-            idToken: nextToken,
-            refreshToken: nextRefresh,
-            expiresAtMs: nextExp,
-          );
-          await saveSession(updated);
-          return updated;
-        }
-      }
-      if (resp.statusCode == 401 || resp.statusCode == 400) {
-        await signOut();
+      final session = await _authClient.ensureValidSession(
+        forceRefresh: forceRefresh,
+      );
+      return _fromBaquiaSession(session);
+    } on BaquiaCloudException catch (e) {
+      if (e.code == 'AUTH_REQUIRED') {
         throw const ParkingCloudException(
-          'AUTH_EXPIRED',
-          'Tu sesión venció. Volvé a iniciar sesión con Google.',
+          'AUTH_REQUIRED',
+          'Iniciá sesión con Google para continuar.',
         );
       }
-    } on ParkingCloudException {
-      rethrow;
-    } catch (_) {
-      throw const ParkingCloudException(
-        'NETWORK_ERROR',
-        'Sin conexión para renovar tu sesión de Google.',
+      if (e.code == 'NETWORK_ERROR') {
+        throw const ParkingCloudException(
+          'NETWORK_ERROR',
+          'Sin conexión para renovar tu sesión de Google.',
+        );
+      }
+      throw ParkingCloudException(
+        'AUTH_EXPIRED',
+        'Tu sesión venció. Volvé a iniciar sesión con Google.',
+        statusCode: e.statusCode,
       );
     }
-
-    throw const ParkingCloudException(
-      'AUTH_EXPIRED',
-      'No se pudo renovar tu sesión. Volvé a iniciar sesión con Google.',
-    );
   }
 
   Future<http.Response> _authedRequest(

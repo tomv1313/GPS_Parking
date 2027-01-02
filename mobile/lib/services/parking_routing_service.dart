@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:baquia_geo_services/baquia_geo_services.dart';
 import 'package:http/http.dart' as http;
 
 import '../data/preferences_repository.dart';
@@ -62,14 +62,9 @@ class ParkingRouteResult {
   }
 }
 
-class _CachedRoute {
-  const _CachedRoute(this.result, this.savedAtMs);
-  final ParkingRouteResult result;
-  final int savedAtMs;
-}
-
-/// Free OSM-backed in-app routing service for Baquía Estacionar (OSRM -> Valhalla
-/// cascade with instant offline straight-line fallback).
+/// Free OSM-backed in-app routing service for Baquía Estacionar, delegating
+/// OSRM -> Valhalla cascade, quantized LRU cache, in-flight coalescing,
+/// HTTP 429/5xx circuit breaker, and offline fallback to [BaquiaRoutingEngine].
 class ParkingRoutingService {
   ParkingRoutingService({
     http.Client? httpClient,
@@ -77,30 +72,59 @@ class ParkingRoutingService {
     this.valhallaBaseUrl = 'https://valhalla1.openstreetmap.de',
     this.timeout = const Duration(seconds: 8),
     int Function()? nowMsProvider,
-  })  : _client = httpClient ?? http.Client(),
-        _ownsClient = httpClient == null,
-        _nowMs = nowMsProvider ?? (() => DateTime.now().millisecondsSinceEpoch);
+  }) : _engine = BaquiaRoutingEngine(
+          httpClient: httpClient,
+          osrmBaseUrl: osrmBaseUrl,
+          valhallaBaseUrl: valhallaBaseUrl,
+          timeout: timeout,
+          userAgent:
+              'BaquiaEstacionar/1.0 (https://github.com/tomv1313/GPS_Parking)',
+          cacheTtl: const Duration(minutes: 3),
+          maxCacheEntries: 24,
+          clock: nowMsProvider == null
+              ? null
+              : () => DateTime.fromMillisecondsSinceEpoch(
+                    nowMsProvider(),
+                    isUtc: true,
+                  ),
+        );
 
-  final http.Client _client;
-  final bool _ownsClient;
+  final BaquiaRoutingEngine _engine;
   final String osrmBaseUrl;
   final String valhallaBaseUrl;
   final Duration timeout;
-  final int Function() _nowMs;
-
-  static const int _cacheTtlMs = 3 * 60 * 1000;
-  static const int _maxCacheEntries = 24;
-  final Map<String, _CachedRoute> _cache = {};
-
-  static const Map<String, String> _headers = {
-    'Accept': 'application/json',
-    'User-Agent': 'BaquiaEstacionar/1.0 (https://github.com/tomv1313/GPS_Parking)',
-  };
 
   void dispose() {
-    if (_ownsClient) {
-      _client.close();
-    }
+    _engine.dispose();
+  }
+
+  static BaquiaRouteProfile _toProfile(ParkingRouteMode mode) =>
+      mode == ParkingRouteMode.walking
+          ? BaquiaRouteProfile.walking
+          : BaquiaRouteProfile.driving;
+
+  static ParkingRouteResult _fromBaquiaRoute(
+    BaquiaRouteResult route, {
+    required LngLat origin,
+    required LngLat destination,
+    required String destinationLabel,
+    required ParkingRouteMode mode,
+    required bool isToParkedCar,
+  }) {
+    return ParkingRouteResult(
+      origin: origin,
+      destination: destination,
+      destinationLabel: destinationLabel,
+      mode: mode,
+      points: route.points
+          .map((c) => LngLat(c.lng, c.lat))
+          .toList(growable: false),
+      distanceMeters: route.distanceMeters,
+      durationSeconds: route.durationSeconds,
+      provider: route.provider,
+      isStraightLineFallback: route.isStraightLineFallback,
+      isToParkedCar: isToParkedCar,
+    );
   }
 
   Future<ParkingRouteResult> calculateRoute({
@@ -111,134 +135,30 @@ class ParkingRoutingService {
     bool offlineMode = false,
     bool isToParkedCar = false,
   }) async {
-    final key = _cacheKey(origin, destination, mode);
-    final now = _nowMs();
-    final cached = _cache[key];
-    if (cached != null && now - cached.savedAtMs < _cacheTtlMs) {
-      return ParkingRouteResult(
+    final route = await _engine.calculateRoute(
+      origin: BaquiaCoord(origin.lat, origin.lng),
+      destination: BaquiaCoord(destination.lat, destination.lng),
+      profile: _toProfile(mode),
+      offlineMode: offlineMode,
+      allowStraightLineFallback: false,
+    );
+    if (route == null || route.isStraightLineFallback) {
+      return buildStraightLineFallback(
         origin: origin,
         destination: destination,
         destinationLabel: destinationLabel,
         mode: mode,
-        points: cached.result.points,
-        distanceMeters: cached.result.distanceMeters,
-        durationSeconds: cached.result.durationSeconds,
-        provider: cached.result.provider,
-        isStraightLineFallback: cached.result.isStraightLineFallback,
         isToParkedCar: isToParkedCar,
       );
     }
-
-    if (!offlineMode) {
-      final osrm = await _tryOsrm(
-        origin: origin,
-        destination: destination,
-        destinationLabel: destinationLabel,
-        mode: mode,
-        isToParkedCar: isToParkedCar,
-      );
-      if (osrm != null) {
-        _putCache(key, osrm, now);
-        return osrm;
-      }
-
-      final valhalla = await _tryValhalla(
-        origin: origin,
-        destination: destination,
-        destinationLabel: destinationLabel,
-        mode: mode,
-        isToParkedCar: isToParkedCar,
-      );
-      if (valhalla != null) {
-        _putCache(key, valhalla, now);
-        return valhalla;
-      }
-    }
-
-    return buildStraightLineFallback(
+    return _fromBaquiaRoute(
+      route,
       origin: origin,
       destination: destination,
       destinationLabel: destinationLabel,
       mode: mode,
       isToParkedCar: isToParkedCar,
     );
-  }
-
-  Future<ParkingRouteResult?> _tryOsrm({
-    required LngLat origin,
-    required LngLat destination,
-    required String destinationLabel,
-    required ParkingRouteMode mode,
-    required bool isToParkedCar,
-  }) async {
-    final profile = mode == ParkingRouteMode.walking ? 'foot' : 'driving';
-    final coords =
-        '${origin.lng.toStringAsFixed(5)},${origin.lat.toStringAsFixed(5)};${destination.lng.toStringAsFixed(5)},${destination.lat.toStringAsFixed(5)}';
-    final uri = Uri.parse(
-      '$osrmBaseUrl/route/v1/$profile/$coords?overview=full&geometries=geojson&steps=false&alternatives=false',
-    );
-    try {
-      final resp = await _client.get(uri, headers: _headers).timeout(timeout);
-      if (resp.statusCode != 200) return null;
-      return parseOsrmGeoJson(
-        resp.body,
-        origin: origin,
-        destination: destination,
-        destinationLabel: destinationLabel,
-        mode: mode,
-        isToParkedCar: isToParkedCar,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<ParkingRouteResult?> _tryValhalla({
-    required LngLat origin,
-    required LngLat destination,
-    required String destinationLabel,
-    required ParkingRouteMode mode,
-    required bool isToParkedCar,
-  }) async {
-    final costing = mode == ParkingRouteMode.walking ? 'pedestrian' : 'auto';
-    final uri = Uri.parse('$valhallaBaseUrl/route');
-    final body = jsonEncode({
-      'locations': [
-        {
-          'lat': double.parse(origin.lat.toStringAsFixed(5)),
-          'lon': double.parse(origin.lng.toStringAsFixed(5)),
-        },
-        {
-          'lat': double.parse(destination.lat.toStringAsFixed(5)),
-          'lon': double.parse(destination.lng.toStringAsFixed(5)),
-        },
-      ],
-      'costing': costing,
-      'directions_options': const {
-        'units': 'kilometers',
-        'directions_type': 'none',
-      },
-    });
-    try {
-      final resp = await _client
-          .post(
-            uri,
-            headers: {..._headers, 'Content-Type': 'application/json'},
-            body: body,
-          )
-          .timeout(timeout);
-      if (resp.statusCode != 200) return null;
-      return parseValhallaJson(
-        resp.body,
-        origin: origin,
-        destination: destination,
-        destinationLabel: destinationLabel,
-        mode: mode,
-        isToParkedCar: isToParkedCar,
-      );
-    } catch (_) {
-      return null;
-    }
   }
 
   static ParkingRouteResult? parseOsrmGeoJson(
@@ -249,40 +169,17 @@ class ParkingRoutingService {
     required ParkingRouteMode mode,
     bool isToParkedCar = false,
   }) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) return null;
-    final routes = decoded['routes'];
-    if (routes is! List || routes.isEmpty) return null;
-    final first = routes.first;
-    if (first is! Map<String, dynamic>) return null;
-    final geom = first['geometry'];
-    if (geom is! Map<String, dynamic>) return null;
-    final coords = geom['coordinates'];
-    if (coords is! List || coords.length < 2) return null;
-
-    final pts = <LngLat>[];
-    for (final c in coords) {
-      if (c is List && c.length >= 2 && c[0] is num && c[1] is num) {
-        pts.add(LngLat((c[0] as num).toDouble(), (c[1] as num).toDouble()));
-      }
-    }
-    if (pts.length < 2) return null;
-
-    final dist = (first['distance'] as num?)?.toDouble() ??
-        haversineRouteMeters(origin, destination);
-    final dur = (first['duration'] as num?)?.toDouble() ??
-        estimateDurationSeconds(dist, mode);
-
-    return ParkingRouteResult(
+    final parsed = BaquiaRouteParsers.parseOsrmResponse(
+      raw,
+      profile: _toProfile(mode),
+    );
+    if (parsed == null) return null;
+    return _fromBaquiaRoute(
+      parsed,
       origin: origin,
       destination: destination,
       destinationLabel: destinationLabel,
       mode: mode,
-      points: pts,
-      distanceMeters: dist,
-      durationSeconds: dur,
-      provider: 'osrm',
-      isStraightLineFallback: false,
       isToParkedCar: isToParkedCar,
     );
   }
@@ -295,43 +192,17 @@ class ParkingRoutingService {
     required ParkingRouteMode mode,
     bool isToParkedCar = false,
   }) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) return null;
-    final trip = decoded['trip'];
-    if (trip is! Map<String, dynamic>) return null;
-    final summary = trip['summary'] as Map<String, dynamic>? ?? const {};
-    final legs = trip['legs'] as List<dynamic>? ?? const [];
-
-    final pts = <LngLat>[];
-    for (final leg in legs) {
-      if (leg is! Map<String, dynamic>) continue;
-      final shape = leg['shape'];
-      if (shape is! String || shape.isEmpty) continue;
-      final legPts = decodePolyline6(shape);
-      if (pts.isNotEmpty && legPts.isNotEmpty) {
-        pts.addAll(legPts.skip(1));
-      } else {
-        pts.addAll(legPts);
-      }
-    }
-    if (pts.length < 2) return null;
-
-    final lengthKm = (summary['length'] as num?)?.toDouble() ?? 0.0;
-    final dist =
-        lengthKm > 0 ? lengthKm * 1000.0 : haversineRouteMeters(origin, destination);
-    final dur = (summary['time'] as num?)?.toDouble() ??
-        estimateDurationSeconds(dist, mode);
-
-    return ParkingRouteResult(
+    final parsed = BaquiaRouteParsers.parseValhallaResponse(
+      raw,
+      profile: _toProfile(mode),
+    );
+    if (parsed == null) return null;
+    return _fromBaquiaRoute(
+      parsed,
       origin: origin,
       destination: destination,
       destinationLabel: destinationLabel,
       mode: mode,
-      points: pts,
-      distanceMeters: dist,
-      durationSeconds: dur,
-      provider: 'valhalla',
-      isStraightLineFallback: false,
       isToParkedCar: isToParkedCar,
     );
   }
@@ -359,15 +230,10 @@ class ParkingRoutingService {
   }
 
   static double haversineRouteMeters(LngLat a, LngLat b) {
-    const r = 6371000.0;
-    final dLat = (b.lat - a.lat) * math.pi / 180.0;
-    final dLng = (b.lng - a.lng) * math.pi / 180.0;
-    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(a.lat * math.pi / 180.0) *
-            math.cos(b.lat * math.pi / 180.0) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h));
+    return baquiaHaversineMeters(
+      BaquiaCoord(a.lat, a.lng),
+      BaquiaCoord(b.lat, b.lng),
+    );
   }
 
   static double estimateDurationSeconds(double meters, ParkingRouteMode mode) {
@@ -376,49 +242,9 @@ class ParkingRoutingService {
   }
 
   static List<LngLat> decodePolyline6(String encoded) {
-    final pts = <LngLat>[];
-    var index = 0;
-    var lat = 0;
-    var lng = 0;
-    while (index < encoded.length) {
-      var shift = 0;
-      var result = 0;
-      int b;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1f) << shift;
-        shift += 5;
-      } while (b >= 0x20 && index < encoded.length);
-      final dLat = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lat += dLat;
-
-      shift = 0;
-      result = 0;
-      if (index >= encoded.length) break;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1f) << shift;
-        shift += 5;
-      } while (b >= 0x20 && index < encoded.length);
-      final dLng = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lng += dLng;
-
-      pts.add(LngLat(lng / 1e6, lat / 1e6));
-    }
-    return pts;
-  }
-
-  void _putCache(String key, ParkingRouteResult res, int now) {
-    _cache.remove(key);
-    if (_cache.length >= _maxCacheEntries) {
-      _cache.remove(_cache.keys.first);
-    }
-    _cache[key] = _CachedRoute(res, now);
-  }
-
-  static String _cacheKey(LngLat a, LngLat b, ParkingRouteMode mode) {
-    String q4(LngLat p) => '${p.lat.toStringAsFixed(4)},${p.lng.toStringAsFixed(4)}';
-    return '${mode.value}|${q4(a)}>${q4(b)}';
+    return BaquiaRouteParsers.decodePolyline(encoded, precision: 6)
+        .map((c) => LngLat(c.lng, c.lat))
+        .toList(growable: false);
   }
 }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:baquia_core/baquia_core.dart';
+import 'package:baquia_geo_services/baquia_geo_services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,47 +64,8 @@ class GeocodeResult {
   bool get hasAnchor => anchor != null;
 }
 
-/// Accent/diacritic-insensitive lowercase normalizer matching the Web search.
-String normalizeSearchText(String raw) {
-  final lower = raw.toLowerCase().trim();
-  if (lower.isEmpty) return '';
-  final buf = StringBuffer();
-  for (var i = 0; i < lower.length; i++) {
-    final ch = lower[i];
-    switch (ch) {
-      case 'á':
-      case 'à':
-      case 'ä':
-      case 'â':
-        buf.write('a');
-      case 'é':
-      case 'è':
-      case 'ë':
-      case 'ê':
-        buf.write('e');
-      case 'í':
-      case 'ì':
-      case 'ï':
-      case 'î':
-        buf.write('i');
-      case 'ó':
-      case 'ò':
-      case 'ö':
-      case 'ô':
-        buf.write('o');
-      case 'ú':
-      case 'ù':
-      case 'ü':
-      case 'û':
-        buf.write('u');
-      case 'ñ':
-        buf.write('n');
-      default:
-        buf.write(ch);
-    }
-  }
-  return buf.toString().replaceAll(RegExp(r'\s+'), ' ');
-}
+/// Accent/diacritic-insensitive lowercase normalizer backed by `baquia_core`.
+String normalizeSearchText(String raw) => normalizeBaquiaText(raw);
 
 /// Instant local autocomplete against `barrios_index.json`, ranking prefix
 /// matches ahead of substring matches.
@@ -154,8 +117,9 @@ class _CachedGeocodeEntry {
   }
 }
 
-/// Local barrio + bounded CABA Nominatim geocoding service with persistent
-/// 14-day / max-50 cache, 1 req/s client throttle, and 429/5xx backoff.
+/// Local barrio + direct coordinates + bounded CABA Nominatim geocoding service
+/// with persistent 14-day / max-50 cache, 1 req/s client throttle, and
+/// `baquia_geo_services` [BaquiaCircuitBreaker] 429/5xx backoff.
 class GeocodeService {
   GeocodeService({
     http.Client? httpClient,
@@ -165,7 +129,14 @@ class GeocodeService {
   })  : _httpClient = httpClient ?? http.Client(),
         _ownsClient = httpClient == null,
         _nowMs = nowMsProvider ?? (() => DateTime.now().millisecondsSinceEpoch),
-        _prefsProvider = prefsProvider ?? SharedPreferences.getInstance;
+        _prefsProvider = prefsProvider ?? SharedPreferences.getInstance {
+    _nominatimBreaker = BaquiaCircuitBreaker(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(_nowMs(), isUtc: true),
+      baseErrorSeconds: 15,
+      baseRateLimitSeconds: 60,
+      maxBackoffSeconds: 300,
+    );
+  }
 
   final http.Client _httpClient;
   final bool _ownsClient;
@@ -174,7 +145,7 @@ class GeocodeService {
   final bool enableRateLimitDelay;
 
   int _lastNominatimAtMs = 0;
-  int _nominatimBackoffUntilMs = 0;
+  late final BaquiaCircuitBreaker _nominatimBreaker;
 
   void dispose() {
     if (_ownsClient) {
@@ -190,6 +161,24 @@ class GeocodeService {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       return const GeocodeResult(status: GeocodeStatus.tooShort);
+    }
+
+    // Instant offline match for direct lat,lng coordinates or pasted map URLs
+    final directCoord = BaquiaCoordParser.parse(trimmed);
+    if (directCoord != null &&
+        directCoord.lat >= -34.72 &&
+        directCoord.lat <= -34.51 &&
+        directCoord.lng >= -58.55 &&
+        directCoord.lng <= -58.32) {
+      return GeocodeResult(
+        status: GeocodeStatus.cachedAddress,
+        anchor: ParkingSearchAnchor(
+          lng: directCoord.lng,
+          lat: directCoord.lat,
+          label:
+              '${directCoord.lat.toStringAsFixed(5)}, ${directCoord.lng.toStringAsFixed(5)}',
+        ),
+      );
     }
 
     final qNorm = normalizeSearchText(trimmed);
@@ -246,7 +235,7 @@ class GeocodeService {
       );
     }
 
-    if (now < _nominatimBackoffUntilMs) {
+    if (_nominatimBreaker.isOpen('nominatim')) {
       if (barrioMatch != null) {
         return GeocodeResult(
           status: GeocodeStatus.barrioMatch,
@@ -290,10 +279,12 @@ class GeocodeService {
       ).timeout(const Duration(seconds: 8));
 
       if (res.statusCode == 429 || res.statusCode == 403 || res.statusCode >= 500) {
-        final retryAfterSec =
-            int.tryParse(res.headers['retry-after'] ?? '') ?? 60;
-        final clampedSec = retryAfterSec.clamp(15, 300);
-        _nominatimBackoffUntilMs = _nowMs() + clampedSec * 1000;
+        final retryAfter = parseRetryAfterHeader(res.headers['retry-after']);
+        _nominatimBreaker.recordFailure(
+          'nominatim',
+          isRateLimited: res.statusCode == 429,
+          retryAfter: retryAfter,
+        );
         if (barrioMatch != null) {
           return GeocodeResult(
             status: GeocodeStatus.barrioMatch,
@@ -312,6 +303,7 @@ class GeocodeService {
       }
 
       if (res.statusCode == 200) {
+        _nominatimBreaker.recordSuccess('nominatim');
         final decoded = jsonDecode(res.body);
         if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
           final first = decoded.first as Map;

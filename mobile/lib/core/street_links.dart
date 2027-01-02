@@ -1,6 +1,9 @@
 /// Zero-cost deep links to street-level imagery, aerial/official CABA viewers,
-/// navigation, and Blinkay payment app/web fallback.
+/// navigation, and Blinkay payment app/web fallback — backed by
+/// `baquia_geo_services` ([BaquiaExternalNav]).
 library;
+
+import 'package:baquia_geo_services/baquia_geo_services.dart';
 
 const String blinkayAndroidPackage = 'com.integrapark.iparkmerel';
 const String blinkayWebUrl = 'https://webapp.blinkay.app/';
@@ -32,48 +35,32 @@ class StreetInspectLink {
   final String href;
 }
 
+StreetInspectLinkId _mapViewerId(BaquiaStreetViewerId id) => switch (id) {
+      BaquiaStreetViewerId.streetview => StreetInspectLinkId.streetview,
+      BaquiaStreetViewerId.mapillary => StreetInspectLinkId.mapillary,
+      BaquiaStreetViewerId.kartaview => StreetInspectLinkId.kartaview,
+      BaquiaStreetViewerId.satellite => StreetInspectLinkId.satellite,
+      BaquiaStreetViewerId.mapaba => StreetInspectLinkId.mapaba,
+    };
+
 /// Build zero-cost deep links to street-level imagery and aerial/official CABA
 /// viewers at the exact clicked/selected coordinate.
 List<StreetInspectLink> buildStreetInspectLinks(double lat, double lng) {
-  final latStr = lat.toStringAsFixed(6);
-  final lngStr = lng.toStringAsFixed(6);
-
-  return [
-    StreetInspectLink(
-      id: StreetInspectLinkId.streetview,
-      label: 'Street View',
-      title: 'Abrir panorama 360° en Google Street View',
-      href:
-          'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$latStr,$lngStr',
-    ),
-    StreetInspectLink(
-      id: StreetInspectLinkId.mapillary,
-      label: 'Mapillary',
-      title: 'Ver fotos callejeras abiertas en Mapillary (CC BY-SA 4.0)',
-      href:
-          'https://www.mapillary.com/app/?lat=$latStr&lng=$lngStr&z=19&focus=photo',
-    ),
-    StreetInspectLink(
-      id: StreetInspectLinkId.kartaview,
-      label: 'KartaView',
-      title: 'Ver fotos callejeras en KartaView (CC BY-SA)',
-      href: 'https://kartaview.org/map/@$latStr,$lngStr,18z',
-    ),
-    StreetInspectLink(
-      id: StreetInspectLinkId.satellite,
-      label: 'Satélite',
-      title:
-          'Ver vista aérea satelital en Google Maps (dársenas, plazas y entradas)',
-      href: 'https://www.google.com/maps/@$latStr,$lngStr,19z/data=!3m1!1e3',
-    ),
-    StreetInspectLink(
-      id: StreetInspectLinkId.mapaba,
-      label: 'Mapa BA',
-      title: 'Abrir ubicación en Mapa Interactivo de Buenos Aires (GCBA)',
-      href:
-          'https://mapa.buenosaires.gob.ar/mapas/?lat=$latStr&lng=$lngStr&zl=18&modo=transporte',
-    ),
-  ];
+  return BaquiaExternalNav.buildStreetInspectLinks(
+    BaquiaCoord(lat, lng),
+    includeMapaBa: true,
+  )
+      .map(
+        (link) => StreetInspectLink(
+          id: _mapViewerId(link.id),
+          label: link.label,
+          title: link.id == BaquiaStreetViewerId.satellite
+              ? 'Ver vista aérea satelital en Google Maps (dársenas, plazas y entradas)'
+              : link.title,
+          href: link.href,
+        ),
+      )
+      .toList(growable: false);
 }
 
 class BlinkayLinks {
@@ -95,7 +82,7 @@ BlinkayLinks buildBlinkayLinks({String? normalizedAddress}) {
   return BlinkayLinks(
     androidPackage: blinkayAndroidPackage,
     webUrl: blinkayWebUrl,
-    playStoreUrl: blinkayPlayStoreUrl,
+    playStoreUrl: BaquiaExternalNav.playStoreWebUrl(blinkayAndroidPackage),
     normalizedAddress: (trimmed != null && trimmed.isNotEmpty) ? trimmed : null,
   );
 }
@@ -105,9 +92,11 @@ String buildGoogleMapsDirectionsUrl(
   double lng, {
   String travelMode = 'walking',
 }) {
-  final latStr = lat.toStringAsFixed(6);
-  final lngStr = lng.toStringAsFixed(6);
-  return 'https://www.google.com/maps/dir/?api=1&destination=$latStr,$lngStr&travelmode=$travelMode';
+  return BaquiaExternalNav.buildPreferredWebNavLink(
+    point: BaquiaCoord(lat, lng),
+    app: BaquiaExternalNavApp.googleMaps,
+    travelMode: travelMode,
+  ).url;
 }
 
 ({String url, String label}) buildPreferredNavLink(
@@ -116,29 +105,10 @@ String buildGoogleMapsDirectionsUrl(
   String preferredNavAppKey = 'ask',
   String travelMode = 'driving',
 }) {
-  final latStr = lat.toStringAsFixed(6);
-  final lngStr = lng.toStringAsFixed(6);
-  return switch (preferredNavAppKey) {
-    'waze' => (
-        url: 'https://waze.com/ul?ll=$latStr,$lngStr&navigate=yes',
-        label: 'Waze',
-      ),
-    'organic_maps' => (
-        url: 'https://omaps.app/?v=1&ll=$latStr,$lngStr&n=Baquia',
-        label: 'Organic Maps',
-      ),
-    'osmand' => (
-        url: 'https://osmand.net/map?pin=$latStr,$lngStr#17/$latStr/$lngStr',
-        label: 'OsmAnd',
-      ),
-    'google_maps' => (
-        url: buildGoogleMapsDirectionsUrl(lat, lng, travelMode: travelMode),
-        label: 'Google Maps',
-      ),
-    _ => (
-        url: 'geo:$latStr,$lngStr?q=$latStr,$lngStr',
-        label: 'Maps',
-      ),
-  };
+  return BaquiaExternalNav.buildPreferredWebNavLink(
+    point: BaquiaCoord(lat, lng),
+    app: BaquiaExternalNavApp.fromWire(preferredNavAppKey),
+    label: 'Baquia',
+    travelMode: travelMode,
+  );
 }
-
