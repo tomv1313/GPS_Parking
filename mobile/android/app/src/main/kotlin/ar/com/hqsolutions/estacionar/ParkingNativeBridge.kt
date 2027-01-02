@@ -166,6 +166,18 @@ class ParkingNativeBridge(
                 }
                 result.success(true)
             }
+            "isDeviceCharging" -> {
+                val intent = activity.registerReceiver(
+                    null,
+                    android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED),
+                )
+                val status = intent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val plugged = intent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == android.os.BatteryManager.BATTERY_STATUS_FULL ||
+                    plugged != 0
+                result.success(charging)
+            }
             else -> result.notImplemented()
         }
     }

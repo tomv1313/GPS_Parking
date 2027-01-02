@@ -146,23 +146,49 @@ int artDateTimeToEpochMs(String isoDate, String timeHHMM) {
   return DateTime.utc(y, m, d, hh + 3, mm).millisecondsSinceEpoch;
 }
 
-const List<String> _dowShort = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const Map<String, List<String>> _dowShortByLang = {
+  'es': ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'],
+  'en': ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+  'pt': ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'],
+};
 
-String fmtArtDayTag(int epochMs) {
+List<String> _dowsForLang(String lang) => switch (lang) {
+      'en' => _dowShortByLang['en']!,
+      'pt' => _dowShortByLang['pt']!,
+      _ => _dowShortByLang['es']!,
+    };
+
+String fmtArtDayTag(int epochMs, {String lang = 'es'}) {
   final p = toArtParts(epochMs);
-  return '${_dowShort[p.dow]} ${p.day}/${p.month.toString().padLeft(2, '0')}';
+  final dows = _dowsForLang(lang);
+  return '${dows[p.dow]} ${p.day}/${p.month.toString().padLeft(2, '0')}';
 }
 
-String fmtArtShort(int epochMs, {int? referenceMs}) {
+String fmtArtShort(int epochMs, {int? referenceMs, String lang = 'es'}) {
   final p = toArtParts(epochMs);
+  final dows = _dowsForLang(lang);
   final hm =
       '${p.hour.toString().padLeft(2, '0')}:${p.minute.toString().padLeft(2, '0')}';
-  final dayTag = '${_dowShort[p.dow]} ${p.day}';
+  final dayTag = '${dows[p.dow]} ${p.day}';
   if (referenceMs != null) {
     final ref = toArtParts(referenceMs);
-    if (p.isoDate == ref.isoDate) return 'Hoy $dayTag $hm';
+    if (p.isoDate == ref.isoDate) {
+      final today = switch (lang) {
+        'en' => 'Today',
+        'pt' => 'Hoje',
+        _ => 'Hoy',
+      };
+      return '$today $dayTag $hm';
+    }
     final tomorrow = toArtParts(referenceMs + 86400000);
-    if (p.isoDate == tomorrow.isoDate) return 'Mañana $dayTag $hm';
+    if (p.isoDate == tomorrow.isoDate) {
+      final tmr = switch (lang) {
+        'en' => 'Tomorrow',
+        'pt' => 'Amanhã',
+        _ => 'Mañana',
+      };
+      return '$tmr $dayTag $hm';
+    }
   }
   return '$dayTag/${p.month.toString().padLeft(2, '0')} $hm';
 }
@@ -388,15 +414,41 @@ FeriaDowStates computeFeriaDowStates(int startMs, num stayHours) {
   );
 }
 
-const List<String> _feriaWeeklyDayLabels = [
-  'Todos los domingos',
-  'Todos los lunes',
-  'Todos los martes',
-  'Todos los miércoles',
-  'Todos los jueves',
-  'Todos los viernes',
-  'Todos los sábados',
-];
+const Map<String, List<String>> _feriaWeeklyDayLabelsByLang = {
+  'es': [
+    'Todos los domingos',
+    'Todos los lunes',
+    'Todos los martes',
+    'Todos los miércoles',
+    'Todos los jueves',
+    'Todos los viernes',
+    'Todos los sábados',
+  ],
+  'en': [
+    'Every Sunday',
+    'Every Monday',
+    'Every Tuesday',
+    'Every Wednesday',
+    'Every Thursday',
+    'Every Friday',
+    'Every Saturday',
+  ],
+  'pt': [
+    'Todos os domingos',
+    'Todas as segundas',
+    'Todas as terças',
+    'Todas as quartas',
+    'Todas as quintas',
+    'Todas as sextas',
+    'Todos os sábados',
+  ],
+};
+
+List<String> _feriaDayLabelsForLang(String lang) => switch (lang) {
+      'en' => _feriaWeeklyDayLabelsByLang['en']!,
+      'pt' => _feriaWeeklyDayLabelsByLang['pt']!,
+      _ => _feriaWeeklyDayLabelsByLang['es']!,
+    };
 
 String _fmtMinsHm(int mins) {
   final hh = (mins ~/ 60).toString().padLeft(2, '0');
@@ -404,12 +456,16 @@ String _fmtMinsHm(int mins) {
   return '$hh:$mm';
 }
 
-/// Formats a FIAB street fair weekday. Only adds "Todos los `<día>`" when the
-/// fair has a fixed constant weekly day (`dow` 0..6); otherwise returns
-/// [fallbackDia] untouched.
-String formatFeriaWeeklyDay(int? dow, [String? fallbackDia]) {
+/// Formats a FIAB street fair weekday. Only adds "Todos los `<día>`" /
+/// "Every `<day>`" when the fair has a fixed constant weekly day (`dow` 0..6);
+/// otherwise returns [fallbackDia] untouched.
+String formatFeriaWeeklyDay(
+  int? dow, [
+  String? fallbackDia,
+  String lang = 'es',
+]) {
   if (dow != null && dow >= 0 && dow <= 6) {
-    return _feriaWeeklyDayLabels[dow];
+    return _feriaDayLabelsForLang(lang)[dow];
   }
   return (fallbackDia ?? '').trim();
 }
@@ -420,9 +476,10 @@ String formatFeriaWeeklySchedule({
   int? h1,
   String? dia,
   String? horario,
+  String lang = 'es',
 }) {
   if (dow != null && dow >= 0 && dow <= 6) {
-    final dayLabel = _feriaWeeklyDayLabels[dow];
+    final dayLabel = _feriaDayLabelsForLang(lang)[dow];
     if (h0 != null && h1 != null && h0 >= 0 && h0 < h1 && h1 <= 24 * 60) {
       return '$dayLabel · ${_fmtMinsHm(h0)}–${_fmtMinsHm(h1)} h';
     }
@@ -436,6 +493,119 @@ String formatFeriaWeeklySchedule({
     return dayLabel;
   }
   return (horario?.trim().isNotEmpty == true ? horario! : (dia ?? '')).trim();
+}
+
+/// Offline RFC 5545 (.ics) calendar reminder generator matching Web
+/// `src/core/calendarIcs.ts` with full ES / EN / PT localization.
+String buildParkingReminderIcs({
+  required String street,
+  required String altura,
+  String? barrio,
+  required int targetMs,
+  required int leadMin,
+  required bool isMetered,
+  String? blinkayAddress,
+  String eventKind = 'rule_change',
+  String lang = 'es',
+}) {
+  String fmtUtc(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}${p2(d.month)}${p2(d.day)}T${p2(d.hour)}${p2(d.minute)}${p2(d.second)}Z';
+  }
+
+  String esc(String raw) => raw
+      .replaceAll('\\', '\\\\')
+      .replaceAll(RegExp(r'\r?\n'), r'\n')
+      .replaceAll(',', r'\,')
+      .replaceAll(';', r'\;');
+
+  final safeLead = eventKind == 'custom_time' ? 0 : leadMin.clamp(5, 720);
+  final targetArt = '${fmtArtDayTag(targetMs, lang: lang)} ${fmtArtHM(targetMs)}';
+  final alarmMs = targetMs - safeLead * 60000;
+  final alarmArt = '${fmtArtDayTag(alarmMs, lang: lang)} ${fmtArtHM(alarmMs)}';
+  final place = '$street $altura'.trim();
+  final location =
+      (barrio != null && barrio.trim().isNotEmpty) ? '$place, $barrio, CABA' : '$place, CABA';
+
+  final summary = switch (lang) {
+    'en' => switch (eventKind) {
+        'custom_time' => 'Parking alarm ($targetArt): $place',
+        'stay_end' => 'Pick up car ($targetArt): $place',
+        _ => isMetered
+            ? 'Activate Blinkay ($targetArt): $place'
+            : 'Move car ($targetArt): $place',
+      },
+    'pt' => switch (eventKind) {
+        'custom_time' => 'Alarme de estacionamento ($targetArt): $place',
+        'stay_end' => 'Retirar carro ($targetArt): $place',
+        _ => isMetered
+            ? 'Ativar Blinkay ($targetArt): $place'
+            : 'Mover carro ($targetArt): $place',
+      },
+    _ => switch (eventKind) {
+        'custom_time' => 'Alarma estacionamiento ($targetArt): $place',
+        'stay_end' => 'Retirar auto ($targetArt): $place',
+        _ => isMetered
+            ? 'Activar Blinkay ($targetArt): $place'
+            : 'Mover auto ($targetArt): $place',
+      },
+  };
+
+  final descLines = <String>[
+    switch (lang) {
+      'en' => isMetered
+          ? 'Metered parking (Blinkay) starts on $targetArt ART at $location.'
+          : 'Parking window ends on $targetArt ART at $location.',
+      'pt' => isMetered
+          ? 'O estacionamento rotativo (Blinkay) começa em $targetArt ART em $location.'
+          : 'A janela de estacionamento termina em $targetArt ART em $location.',
+      _ => isMetered
+          ? 'Arranca el horario medido (Blinkay) el $targetArt ART en $location.'
+          : 'Finaliza la ventana de estacionamiento el $targetArt ART en $location.',
+    },
+    if (safeLead > 0)
+      switch (lang) {
+        'en' => 'Reminder set: $safeLead min before ($alarmArt ART).',
+        'pt' => 'Aviso configurado: $safeLead min antes ($alarmArt ART).',
+        _ => 'Aviso configurado: $safeLead min antes ($alarmArt ART).',
+      },
+    if (isMetered && blinkayAddress != null && blinkayAddress.trim().isNotEmpty)
+      'Blinkay: ${blinkayAddress.trim()} (https://webapp.blinkay.app/)',
+    switch (lang) {
+      'en' => 'Generated by Baquía Parking · CABA (official ART time).',
+      'pt' => 'Gerado por Baquía Estacionar · CABA (horário oficial ART).',
+      _ => 'Generado por Baquía Estacionar · CABA (hora oficial ART).',
+    },
+  ];
+
+  final prodLang = lang.toUpperCase();
+  final uid = 'baquia-$targetMs-$safeLead@baquia-estacionar.local';
+  final stampUtc = fmtUtc(DateTime.now().millisecondsSinceEpoch);
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Baquia Estacionar//CABA Parking//$prodLang',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    'UID:$uid',
+    'DTSTAMP:$stampUtc',
+    'DTSTART:${fmtUtc(targetMs)}',
+    'DTEND:${fmtUtc(targetMs + 15 * 60000)}',
+    'SUMMARY:${esc(summary)}',
+    'LOCATION:${esc(location)}',
+    'DESCRIPTION:${esc(descLines.join('\n'))}',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'TRIGGER:-PT${safeLead}M',
+    'DESCRIPTION:${esc('$summary ($alarmArt ART)')}',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
 }
 
 class RegimeWindowResult {

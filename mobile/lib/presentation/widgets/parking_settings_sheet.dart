@@ -2,6 +2,7 @@ import 'package:baquia_android_engine/baquia_android_engine.dart';
 import 'package:baquia_core/baquia_core.dart';
 import 'package:baquia_i18n_common/baquia_i18n_common.dart';
 import 'package:baquia_settings_ui/baquia_settings_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,6 +33,7 @@ class ParkingSettingsScreen extends StatefulWidget {
     required this.onResetDefaults,
     required this.onSyncClock,
     this.authSession,
+    this.authSessionListenable,
     this.onOpenAccount,
     this.isFullscreen = false,
     this.onToggleFullscreen,
@@ -63,6 +65,7 @@ class ParkingSettingsScreen extends StatefulWidget {
   final Future<void> Function() onResetDefaults;
   final Future<ClockStatus> Function() onSyncClock;
   final ParkingAuthSession? authSession;
+  final ValueListenable<ParkingAuthSession?>? authSessionListenable;
   final VoidCallback? onOpenAccount;
   final bool isFullscreen;
   final VoidCallback? onToggleFullscreen;
@@ -188,7 +191,16 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   bool _cloudBusy = false;
   bool _testingAlarm = false;
   bool _testAudioActive = false;
+  late bool _isFullscreen;
   final ValueNotifier<int> _rev = ValueNotifier<int>(0);
+
+  ParkingAuthSession? get _currentAuthSession =>
+      widget.authSessionListenable?.value ?? widget.authSession;
+
+  void _onAuthSessionChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
 
   @override
   void setState(VoidCallback fn) {
@@ -200,6 +212,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _isFullscreen = widget.isFullscreen;
+    widget.authSessionListenable?.addListener(_onAuthSessionChanged);
     _syncFromProps(widget.darkMode, widget.prefs);
     _clockStatus = widget.clockStatus;
     _searchHistoryCount = widget.searchHistoryCount;
@@ -207,7 +221,20 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant ParkingSettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.authSessionListenable != widget.authSessionListenable) {
+      oldWidget.authSessionListenable?.removeListener(_onAuthSessionChanged);
+      widget.authSessionListenable?.addListener(_onAuthSessionChanged);
+    }
+    if (oldWidget.isFullscreen != widget.isFullscreen) {
+      _isFullscreen = widget.isFullscreen;
+    }
+  }
+
+  @override
   void dispose() {
+    widget.authSessionListenable?.removeListener(_onAuthSessionChanged);
     if (_testAudioActive) {
       widget.alarmService.stopTestAlarm();
     }
@@ -845,7 +872,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   Future<void> _handleExportJson(ParkingStrings tr) async {
     final json = exportPreferencesJson(_currentSnapshot());
-    final shared = BaquiaSharedStrings.forCode(widget.lang.name);
+    final lang = _effectiveLang;
+    final shared = BaquiaSharedStrings.forCode(lang.name);
     final savedNatively = await BaquiaAndroidEngine().saveJsonDocument(
       fileName: 'baquia_parking_backup.json',
       content: json,
@@ -854,7 +882,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       await Clipboard.setData(ClipboardData(text: json));
     }
     if (!mounted) return;
-    final savedLabel = switch (widget.lang) {
+    final savedLabel = switch (lang) {
       AppLang.en => '${shared.exportJsonAction} · Saved',
       AppLang.pt => '${shared.exportJsonAction} · Salvo',
       AppLang.es => '${shared.exportJsonAction} · Guardado',
@@ -893,7 +921,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   Future<void> _handleImportJson(ParkingStrings tr) async {
     final controller = TextEditingController();
-    final shared = BaquiaSharedStrings.forCode(widget.lang.name);
+    final shared = BaquiaSharedStrings.forCode(_effectiveLang.name);
+    var dialogOpen = true;
     final imported = await showDialog<ParsedPreferencesImport>(
       context: context,
       builder: (dialogCtx) {
@@ -916,7 +945,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     onPressed: () async {
                       final picked =
                           await BaquiaAndroidEngine().openJsonDocument();
-                      if (!ctx.mounted ||
+                      if (!dialogOpen ||
+                          !ctx.mounted ||
                           picked == null ||
                           picked.content.trim().isEmpty) {
                         return;
@@ -967,7 +997,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         );
       },
     );
-    controller.dispose();
+    dialogOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
     if (imported == null || !mounted) return;
     _applyImportedEnvelope(imported);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1072,8 +1103,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   }
 
   String _cloudOfflineSummary(ParkingStrings tr) {
-    final accountLabel = widget.authSession != null
-        ? widget.authSession!.bestDisplayName
+    final session = _currentAuthSession;
+    final accountLabel = session != null
+        ? session.bestDisplayName
         : tr.s('offlineModeTitle').split(' ').first;
     final conn = _offlineMode ? 'Offline' : 'Online';
     final wifi = _wifiOnlyHeavyDownloads ? 'Wi-Fi' : 'Wi-Fi/4G';
@@ -1629,8 +1661,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               icon: Icons.fullscreen_rounded,
               title: tr.s('fullscreenSettingTitle'),
               subtitle: tr.s('fullscreenSettingSub'),
-              value: widget.isFullscreen,
+              value: _isFullscreen,
               onChanged: (_) {
+                setState(() => _isFullscreen = !_isFullscreen);
                 widget.onToggleFullscreen!.call();
                 if (Navigator.of(context).canPop()) {
                   Navigator.of(context).pop();
@@ -2184,21 +2217,85 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           if (_btCarDisconnectReminder)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-              child: TextField(
-                controller: _btDeviceController,
-                maxLength: 60,
-                decoration: InputDecoration(
-                  isDense: true,
-                  counterText: '',
-                  labelText: tr.s('btCarDeviceLabel'),
-                  hintText: tr.s('btCarDeviceHint'),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _btDeviceController,
+                    maxLength: 60,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      counterText: '',
+                      labelText: tr.s('btCarDeviceLabel'),
+                      hintText: tr.s('btCarDeviceHint'),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onChanged: (v) {
+                      _patch(StoredPreferences(btCarDeviceName: v.trim()));
+                    },
                   ),
-                ),
-                onChanged: (v) {
-                  _patch(StoredPreferences(btCarDeviceName: v.trim()));
-                },
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('settings-bt-pick-paired-btn'),
+                      onPressed: () async {
+                        final devices = await BaquiaAndroidEngine()
+                            .listBondedBluetoothDevices();
+                        if (!context.mounted) return;
+                        if (devices.isEmpty) {
+                          final emptyMsg = switch (_effectiveLang) {
+                            AppLang.en =>
+                              'No paired Bluetooth devices found (check Android Bluetooth permissions).',
+                            AppLang.pt =>
+                              'Nenhum dispositivo Bluetooth pareado encontrado (verifique as permissões no Android).',
+                            AppLang.es =>
+                              'No se encontraron dispositivos Bluetooth vinculados (revisá permisos en Android).',
+                          };
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(emptyMsg),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          return;
+                        }
+                        final chosen = await showDialog<String>(
+                          context: context,
+                          builder: (dCtx) => SimpleDialog(
+                            title: Text(tr.s('btCarDeviceLabel')),
+                            children: [
+                              for (final d in devices)
+                                SimpleDialogOption(
+                                  onPressed: () =>
+                                      Navigator.of(dCtx).pop(d.name),
+                                  child: Text(
+                                    d.name.isNotEmpty ? d.name : d.address,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (chosen != null && chosen.trim().isNotEmpty) {
+                          _btDeviceController.text = chosen.trim();
+                          _patch(
+                            StoredPreferences(btCarDeviceName: chosen.trim()),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.bluetooth_searching_rounded, size: 16),
+                      label: Text(
+                        switch (_effectiveLang) {
+                          AppLang.en => 'Pick paired Bluetooth device',
+                          AppLang.pt => 'Escolher dispositivo Bluetooth pareado',
+                          AppLang.es => 'Elegir dispositivo Bluetooth vinculado',
+                        },
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           BaquiaSettingsSwitchTile(
@@ -2673,28 +2770,29 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     ParkingStrings tr,
   ) {
     final clockSynced = _clockStatus.source != ClockSource.device;
+    final session = _currentAuthSession;
     return [
       BaquiaSettingsSectionHeader(tr.s('secAccountAndCloud')),
       BaquiaSettingsCard(
         children: [
           if (widget.onOpenAccount != null)
             BaquiaSettingsActionTile(
-              icon: widget.authSession != null
+              icon: session != null
                   ? Icons.cloud_done_rounded
                   : Icons.account_circle_outlined,
-              iconColor: widget.authSession != null
+              iconColor: session != null
                   ? const Color(0xFF10B981)
                   : theme.colorScheme.primary,
-              title: widget.authSession != null
-                  ? widget.authSession!.bestDisplayName
+              title: session != null
+                  ? session.bestDisplayName
                   : tr.s('accountOptionalTitle'),
-              subtitle: widget.authSession != null
-                  ? (widget.authSession!.email ?? tr.s('accountConnectedSub'))
+              subtitle: session != null
+                  ? (session.email ?? tr.s('accountConnectedSub'))
                   : tr.s('accountOptionalSub'),
               trailing: FilledButton.tonal(
                 onPressed: widget.onOpenAccount,
                 child: Text(
-                  widget.authSession != null
+                  session != null
                       ? tr.s('manage')
                       : tr.s('signIn'),
                 ),
@@ -2704,20 +2802,20 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: BaquiaCloudBackupCard(
               title: tr.s('cloudBackupTitle'),
-              subtitle: widget.authSession == null
+              subtitle: session == null
                   ? tr.s('cloudBackupNeedsLogin')
                   : tr.s('cloudBackupSub'),
               busy: _cloudBusy,
-              signedIn: widget.authSession != null,
+              signedIn: session != null,
               backupLabel: tr.s('cloudBackupBtn'),
-              onBackup: (widget.authSession == null ||
+              onBackup: (session == null ||
                       _offlineMode ||
                       _cloudBusy ||
                       widget.onBackupPreferencesToCloud == null)
                   ? null
                   : () => _handleCloudBackup(tr),
               restoreLabel: tr.s('cloudRestoreBtn'),
-              onRestore: (widget.authSession == null ||
+              onRestore: (session == null ||
                       _offlineMode ||
                       _cloudBusy ||
                       widget.onRestorePreferencesFromCloud == null)

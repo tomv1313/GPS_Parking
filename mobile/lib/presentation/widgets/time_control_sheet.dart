@@ -312,7 +312,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                   child: OutlinedButton.icon(
                     onPressed: () => _pickDate(tr),
                     icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                    label: Text(fmtArtDayTag(startMs)),
+                    label: Text(fmtArtDayTag(startMs, lang: widget.lang.code)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -364,7 +364,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${fmtArtShort(startMs, referenceMs: widget.liveNowMs)} → ${fmtArtShort(endMs, referenceMs: widget.liveNowMs)} ($_stayHours h)',
+                    '${fmtArtShort(startMs, referenceMs: widget.liveNowMs, lang: widget.lang.code)} → ${fmtArtShort(endMs, referenceMs: widget.liveNowMs, lang: widget.lang.code)} ($_stayHours h)',
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -392,6 +392,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                             'when': fmtArtShort(
                               regime.aveWindow.firstOnMs!,
                               referenceMs: widget.liveNowMs,
+                              lang: widget.lang.code,
                             ),
                           })
                         : (!regime.aveWindow.nowActive
@@ -400,6 +401,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
                                     ? fmtArtShort(
                                         regime.aveWindow.nextOnMs!,
                                         referenceMs: widget.liveNowMs,
+                                        lang: widget.lang.code,
                                       )
                                     : tr.s('nextWeekday'),
                               })

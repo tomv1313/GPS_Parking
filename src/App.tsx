@@ -939,7 +939,18 @@ export function App() {
 
   const handleSaveParkedPhoto = useCallback((file: File | null) => {
     if (!file) return;
-    if (file.size > 4_000_000) return;
+    if (file.size > 4_000_000) {
+      pushToast(
+        tr(lang, { es: 'Foto demasiado grande', en: 'Photo too large', pt: 'Foto muito grande' }),
+        tr(lang, {
+          es: 'La foto supera los 4 MB. Elegí una imagen más liviana.',
+          en: 'Photo exceeds 4 MB. Please pick a smaller image.',
+          pt: 'A foto excede 4 MB. Escolha uma imagem menor.',
+        }),
+        'warn',
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : null;
@@ -948,12 +959,20 @@ export function App() {
       try {
         window.localStorage.setItem('baquia_parked_photo_v1', result);
       } catch {
-        // ignore quota errors
+        pushToast(
+          tr(lang, { es: 'Foto solo en memoria', en: 'Photo kept in memory', pt: 'Foto apenas na memória' }),
+          tr(lang, {
+            es: 'Foto guardada en memoria para esta sesión (almacenamiento del navegador lleno).',
+            en: 'Photo kept in memory for this session (browser storage full).',
+            pt: 'Foto mantida nesta sessão (armazenamento do navegador cheio).',
+          }),
+          'warn',
+        );
       }
       setCacheVersion((v) => v + 1);
     };
     reader.readAsDataURL(file);
-  }, []);
+  }, [lang, pushToast]);
 
   const handleClearParkedPhoto = useCallback(() => {
     setParkedPhotoDataUrl(null);
@@ -3677,6 +3696,7 @@ export function App() {
                               : activeTarget
                                 ? 'stay_end'
                                 : 'rule_change',
+                          lang,
                         });
                         pushToast(
                           tr(lang, {
@@ -4414,36 +4434,49 @@ export function App() {
                         }`}
                       >
                         {centroWindow.nowActive
-                          ? `Franja Ley 5.786 activa${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`
+                          ? tr(lang, {
+                              es: `Franja Ley 5.786 activa${centroWindow.firstOffMs ? ` (hasta ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`,
+                              en: `Law 5,786 window active${centroWindow.firstOffMs ? ` (until ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`,
+                              pt: `Faixa Lei 5.786 ativa${centroWindow.firstOffMs ? ` (até ${fmtArtHM(centroWindow.firstOffMs)})` : ''}`,
+                            })
                           : centroWindow.crossesIntoActive && centroWindow.firstOnMs
-                            ? `Franja Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs)}`
-                            : `Fuera de franja 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs)})` : ''}`}
+                            ? tr(lang, {
+                                es: `Franja Ley 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs, 'es')}`,
+                                en: `Law 5,786 window from ${fmtArtShort(centroWindow.firstOnMs, liveNowMs, 'en')}`,
+                                pt: `Faixa Lei 5.786 desde ${fmtArtShort(centroWindow.firstOnMs, liveNowMs, 'pt')}`,
+                              })
+                            : tr(lang, {
+                                es: `Fuera de franja 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs, 'es')})` : ''}`,
+                                en: `Outside 11–16 h window${centroWindow.nextOnMs ? ` (next ${fmtArtShort(centroWindow.nextOnMs, liveNowMs, 'en')})` : ''}`,
+                                pt: `Fora da faixa 11–16 h${centroWindow.nextOnMs ? ` (próx. ${fmtArtShort(centroWindow.nextOnMs, liveNowMs, 'pt')})` : ''}`,
+                              })}
                       </span>
                     </div>
                     <div className="kv-row">
-                      <span>Horario legal (Ley 5.786)</span>
+                      <span>{tr(lang, { es: 'Horario legal (Ley 5.786)', en: 'Legal hours (Law 5,786)', pt: 'Horário legal (Lei 5.786)' })}</span>
                       <strong>{selected.props.horario}</strong>
                     </div>
                     <div className="kv-row">
-                      <span>Estado actual GCBA</span>
-                      <strong>Sin restricción de ingreso (REBAC suspendido)</strong>
+                      <span>{tr(lang, { es: 'Estado actual GCBA', en: 'Current GCBA status', pt: 'Status atual GCBA' })}</span>
+                      <strong>{tr(lang, { es: 'Sin restricción de ingreso (REBAC suspendido)', en: 'No entry restriction (REBAC suspended)', pt: 'Sem restrição de entrada (REBAC suspenso)' })}</strong>
                     </div>
                     <div className="kv-row">
-                      <span>Normativa</span>
+                      <span>{tr(lang, { es: 'Normativa', en: 'Regulation', pt: 'Normativa' })}</span>
                       <strong>{selected.props.ley}</strong>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                      Por Ley 5.786, las calles internas del polígono requieren permiso REBAC de 11 a 16 h (gratuito para{' '}
-                      <strong>residentes con cochera</strong>; no habilita a estacionar en calle). Sin embargo, el GCBA
-                      mantiene actualmente la <strong>libre circulación sin trámite vigente</strong>. Las avenidas pasantes
-                      (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siempre están habilitadas.{' '}
+                      {tr(lang, {
+                        es: 'Por Ley 5.786, las calles internas del polígono requieren permiso REBAC de 11 a 16 h (gratuito para residentes con cochera; no habilita a estacionar en calle). Sin embargo, el GCBA mantiene actualmente la libre circulación sin trámite vigente. Las avenidas pasantes (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) siempre están habilitadas.',
+                        en: 'Under Law 5,786, inner streets require a REBAC permit from 11:00 to 16:00 (free for residents with a garage; does not permit street parking). However, GCBA currently allows free circulation without an active permit. Through-avenues (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) are always open.',
+                        pt: 'Pela Lei 5.786, as ruas internas exigem permissão REBAC das 11h às 16h (gratuita para moradores com garagem; não autoriza estacionar na rua). Porém, o GCBA mantém atualmente a livre circulação sem trâmite vigente. As avenidas passantes (Corrientes, Córdoba, 9 de Julio, Av. de Mayo, Diagonales) ficam sempre liberadas.',
+                      })}{' '}
                       <a
                         href="https://buenosaires.gob.ar/tramites/permiso-de-ingreso-las-areas-peatonales"
                         target="_blank"
                         rel="noopener noreferrer"
                         style={{ color: 'var(--accent)', fontWeight: 600 }}
                       >
-                        Ver aviso GCBA ↗
+                        {tr(lang, { es: 'Ver aviso GCBA ↗', en: 'GCBA notice ↗', pt: 'Ver aviso GCBA ↗' })}
                       </a>
                     </div>
                     <StreetInspectBar
@@ -4471,13 +4504,17 @@ export function App() {
                   : 'danger';
                 const badgeTxt = isCarril
                   ? aveWindow.nowActive
-                    ? 'CARRIL EXCLUSIVO ACTIVO'
+                    ? tr(lang, { es: 'CARRIL EXCLUSIVO ACTIVO', en: 'EXCLUSIVE LANE ACTIVE', pt: 'FAIXA EXCLUSIVA ATIVA' })
                     : aveWindow.crossesIntoActive && aveWindow.firstOnMs
-                      ? `⚠ ACTIVO DESDE ${fmtArtShort(aveWindow.firstOnMs, liveNowMs)}`
-                      : '⏱ FUERA DE FRANJA HÁBIL'
+                      ? tr(lang, {
+                          es: `⚠ ACTIVO DESDE ${fmtArtShort(aveWindow.firstOnMs, liveNowMs, 'es')}`,
+                          en: `⚠ ACTIVE FROM ${fmtArtShort(aveWindow.firstOnMs, liveNowMs, 'en')}`,
+                          pt: `⚠ ATIVO DESDE ${fmtArtShort(aveWindow.firstOnMs, liveNowMs, 'pt')}`,
+                        })
+                      : tr(lang, { es: '⏱ FUERA DE FRANJA HÁBIL', en: '⏱ OUTSIDE WEEKDAY HOURS', pt: '⏱ FORA DO HORÁRIO ÚTIL' })
                   : vp.kind === 'puente_tunel'
-                    ? 'PROHIBIDO ESTACIONAR Y DETENERSE 24 h'
-                    : 'PROHIBIDO 24 h AMBAS ACERAS (SALVO DÁRSENAS)';
+                    ? tr(lang, { es: 'PROHIBIDO ESTACIONAR Y DETENERSE 24 h', en: 'NO PARKING OR STOPPING 24 h', pt: 'PROIBIDO ESTACIONAR E PARAR 24 h' })
+                    : tr(lang, { es: 'PROHIBIDO 24 h AMBAS ACERAS (SALVO DÁRSENAS)', en: 'NO PARKING 24 h BOTH SIDES (EXCEPT BAYS)', pt: 'PROIBIDO 24 h AMBOS OS LADOS (SALVO BAIAS)' });
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -4493,16 +4530,20 @@ export function App() {
                     </div>
                     <div className={`badge ${badgeClass}`}>{badgeTxt}</div>
                     <div className="kv-row">
-                      <span>Régimen</span>
+                      <span>{tr(lang, { es: 'Régimen', en: 'Rule', pt: 'Regra' })}</span>
                       <strong>{vp.horario}</strong>
                     </div>
                     <div className="kv-row">
-                      <span>Normativa</span>
+                      <span>{tr(lang, { es: 'Normativa', en: 'Regulation', pt: 'Normativa' })}</span>
                       <strong>{vp.ley}</strong>
                     </div>
                     {vp.kind === 'convivencia' && (
                       <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4 }}>
-                        En calles de convivencia está prohibido estacionar las 24 h sobre la calzada (sin cartel), salvo en dársenas expresamente demarcadas. En calles peatonales no se permite circular ni estacionar.
+                        {tr(lang, {
+                          es: 'En calles de convivencia está prohibido estacionar las 24 h sobre la calzada (sin cartel), salvo en dársenas expresamente demarcadas. En calles peatonales no se permite circular ni estacionar.',
+                          en: 'On shared-priority streets, curbside parking is prohibited 24/7 (even without signs), except in explicitly marked bays. Driving and parking are prohibited on pedestrian streets.',
+                          pt: 'Em ruas de convivência é proibido estacionar 24 h na pista (mesmo sem placa), salvo em baias demarcadas. Em ruas de pedestres não é permitido circular nem estacionar.',
+                        })}
                       </div>
                     )}
                     <StreetInspectBar
@@ -4525,10 +4566,12 @@ export function App() {
                   ? formattedExtraName
                     ? formattedExtraName.toLowerCase().includes('feria')
                       ? formattedExtraName
-                      : `Feria Barrial · ${formattedExtraName}`
-                    : 'Feria Barrial FIAB'
+                      : `${tr(lang, { es: 'Feria Barrial', en: 'Street Market', pt: 'Feira de Bairro' })} · ${formattedExtraName}`
+                    : tr(lang, { es: 'Feria Barrial FIAB', en: 'FIAB Street Market', pt: 'Feira de Bairro FIAB' })
                   : formattedExtraName ||
-                    (xp.kind === 'deck' ? 'Deck gastronómico en calzada' : 'Estación Ecobici en calzada');
+                    (xp.kind === 'deck'
+                      ? tr(lang, { es: 'Deck gastronómico en calzada', en: 'Curbside dining deck', pt: 'Deck gastronômico na via' })
+                      : tr(lang, { es: 'Estación Ecobici en calzada', en: 'Curbside Ecobici station', pt: 'Estação Ecobici na via' }));
                 const extraFormattedAddr = [
                   formatCabaAddress(xp.dir),
                   formatCabaBarrio(xp.barrio),
@@ -4539,7 +4582,7 @@ export function App() {
                 const feriaH0 = typeof xp.h0 === 'number' ? xp.h0 : Number(xp.h0 ?? 480);
                 const feriaH1 = typeof xp.h1 === 'number' ? xp.h1 : Number(xp.h1 ?? 840);
                 const feriaDayLabel = isFeria
-                  ? formatFeriaWeeklyDay(feriaDow, xp.dia)
+                  ? formatFeriaWeeklyDay(feriaDow, xp.dia, lang)
                   : xp.dia || '';
                 const feriaScheduleLabel = isFeria
                   ? formatFeriaWeeklySchedule({
@@ -4548,6 +4591,7 @@ export function App() {
                       h1: feriaH1,
                       dia: xp.dia,
                       horario: xp.horario,
+                      lang,
                     })
                   : xp.horario;
                 const fWin = isFeria
@@ -4573,14 +4617,28 @@ export function App() {
                         }`}
                       >
                         {fWin.nowActive
-                          ? `FERIA ACTIVA AHORA${fWin.firstOffMs ? ` (hasta ${fmtArtHM(fWin.firstOffMs)})` : ''}`
+                          ? tr(lang, {
+                              es: `FERIA ACTIVA AHORA${fWin.firstOffMs ? ` (hasta ${fmtArtHM(fWin.firstOffMs)})` : ''}`,
+                              en: `MARKET ACTIVE NOW${fWin.firstOffMs ? ` (until ${fmtArtHM(fWin.firstOffMs)})` : ''}`,
+                              pt: `FEIRA ATIVA AGORA${fWin.firstOffMs ? ` (até ${fmtArtHM(fWin.firstOffMs)})` : ''}`,
+                            })
                           : fWin.crossesIntoActive && fWin.firstOnMs
-                            ? `⚠ FERIA ARRANCA EN TU ESTADÍA (${fmtArtShort(fWin.firstOnMs, liveNowMs)})`
-                            : `✓ Sin feria en tu ventana (${feriaDayLabel})`}
+                            ? tr(lang, {
+                                es: `⚠ FERIA ARRANCA EN TU ESTADÍA (${fmtArtShort(fWin.firstOnMs, liveNowMs, 'es')})`,
+                                en: `⚠ MARKET STARTS DURING STAY (${fmtArtShort(fWin.firstOnMs, liveNowMs, 'en')})`,
+                                pt: `⚠ FEIRA COMEÇA NA ESTADIA (${fmtArtShort(fWin.firstOnMs, liveNowMs, 'pt')})`,
+                              })
+                            : tr(lang, {
+                                es: `✓ Sin feria en tu ventana (${feriaDayLabel})`,
+                                en: `✓ No market during your stay (${feriaDayLabel})`,
+                                pt: `✓ Sem feira na sua janela (${feriaDayLabel})`,
+                              })}
                       </div>
                     ) : (
                       <div className="badge warn">
-                        {xp.kind === 'deck' ? 'CALZADA OCUPADA POR DECK' : 'DÁRSENA ECOBICI EN CALZADA'}
+                        {xp.kind === 'deck'
+                          ? tr(lang, { es: 'CALZADA OCUPADA POR DECK', en: 'CURB OCCUPIED BY DINING DECK', pt: 'VIA OCUPADA POR DECK' })
+                          : tr(lang, { es: 'DÁRSENA ECOBICI EN CALZADA', en: 'CURBSIDE ECOBICI DOCK', pt: 'ESTAÇÃO ECOBICI NA VIA' })}
                       </div>
                     )}
                     <div className="kv-row">
@@ -5366,6 +5424,7 @@ export function App() {
                           selVer && reminderPreview.isMed
                             ? normalizeStreetForBlinkay(selVer.calle, selVer.alt)
                             : undefined,
+                        lang,
                       });
                       pushToast(
                         tr(lang, { es: '📅 Alarma .ics lista', en: '📅 .ics alarm ready', pt: '📅 Alarme .ics pronto' }),
@@ -5404,6 +5463,7 @@ export function App() {
                     const fireTxt = fmtArtShort(
                       Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000),
                       liveNowMs,
+                      lang,
                     );
                     playReminderFeedback({
                       soundEnabled: appSettings.soundAlerts,
@@ -5428,9 +5488,9 @@ export function App() {
                         pt: `🔔 Prévia (${fireTxt})`,
                       }),
                       tr(lang, {
-                        es: `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
-                        en: `${reminderPreview.title}: rule changes in ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
-                        pt: `${reminderPreview.title}: a regra muda em ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs)}).`,
+                        es: `${reminderPreview.title}: en ${remLeadMin} min cambia el régimen (${fmtArtShort(reminderPreview.atMs, liveNowMs, 'es')}).`,
+                        en: `${reminderPreview.title}: rule changes in ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs, 'en')}).`,
+                        pt: `${reminderPreview.title}: a regra muda em ${remLeadMin} min (${fmtArtShort(reminderPreview.atMs, liveNowMs, 'pt')}).`,
                       }),
                       reminderPreview.isMed ? 'warn' : 'danger',
                       reminderPreview.isMed ? 'https://webapp.blinkay.app/' : undefined,
@@ -5482,10 +5542,10 @@ export function App() {
                   <>
                     <strong>
                       {t(lang, 'alarmAt', {
-                        time: fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), liveNowMs),
+                        time: fmtArtShort(Math.max(activeStartMs, reminderPreview.atMs - remLeadMin * 60_000), liveNowMs, lang),
                       })}
                     </strong>{' '}
-                    ({remLeadMin} min · {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, liveNowMs)}).
+                    ({remLeadMin} min · {reminderPreview.title} · {fmtArtShort(reminderPreview.atMs, liveNowMs, lang)}).
                   </>
                 ) : (
                   <span style={{ color: '#10b981' }}>
@@ -5521,9 +5581,9 @@ export function App() {
                     : tr(lang, { es: 'Vigente ahora', en: 'Active now', pt: 'Ativo agora' })
                   : medWindow.crossesIntoActive && medWindow.firstOnMs
                     ? tr(lang, {
-                        es: `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
-                        en: `⚠ Starts ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
-                        pt: `⚠ Começa ${fmtArtShort(medWindow.firstOnMs, liveNowMs)}`,
+                        es: `⚠ Arranca ${fmtArtShort(medWindow.firstOnMs, liveNowMs, 'es')}`,
+                        en: `⚠ Starts ${fmtArtShort(medWindow.firstOnMs, liveNowMs, 'en')}`,
+                        pt: `⚠ Começa ${fmtArtShort(medWindow.firstOnMs, liveNowMs, 'pt')}`,
                       })
                     : tr(lang, { es: 'Gratis en tu estadía', en: 'Free during stay', pt: 'Grátis na estadia' })}
               </span>

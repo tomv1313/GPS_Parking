@@ -475,6 +475,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
         'trigger': fmtArtShort(
           alarmTarget.triggerAtMs,
           referenceMs: widget.liveNowMs,
+          lang: widget.lang.code,
         ),
       });
     } else {
@@ -482,6 +483,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
         'trigger': fmtArtShort(
           alarmTarget.triggerAtMs,
           referenceMs: widget.liveNowMs,
+          lang: widget.lang.code,
         ),
         'kind': alarmTarget.isRuleChange
             ? tr.s('ruleChangeKind')
@@ -667,6 +669,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                         'when': fmtArtShort(
                           endMs,
                           referenceMs: widget.liveNowMs,
+                          lang: widget.lang.code,
                         ),
                         'dur': fmtDuration(stayDurationMins),
                       })
@@ -750,6 +753,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                       'when': fmtArtShort(
                         ev.nextChangeMs!,
                         referenceMs: widget.liveNowMs,
+                        lang: widget.lang.code,
                       ),
                     }),
                     style: theme.textTheme.labelSmall?.copyWith(
@@ -776,6 +780,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                       'when': fmtArtShort(
                         alarmTarget!.ruleChangeEarlierMs!,
                         referenceMs: widget.liveNowMs,
+                        lang: widget.lang.code,
                       ),
                     }),
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -916,7 +921,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                                         size: 16,
                                       ),
                                       label: Text(
-                                        '${tr.s('departureDateLabel')}: ${fmtArtDayTag(_fixedEndMs)}',
+                                        '${tr.s('departureDateLabel')}: ${fmtArtDayTag(_fixedEndMs, lang: widget.lang.code)}',
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
@@ -1058,7 +1063,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                                           size: 16,
                                         ),
                                         label: Text(
-                                          '${tr.s('customAlarmDateLabel')}: ${fmtArtDayTag(_customAlarmMs)}',
+                                          '${tr.s('customAlarmDateLabel')}: ${fmtArtDayTag(_customAlarmMs, lang: widget.lang.code)}',
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),

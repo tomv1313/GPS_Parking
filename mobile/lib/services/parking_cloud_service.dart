@@ -1732,11 +1732,70 @@ class ParkingCloudService {
     );
   }
 
+  Future<CabaClimaSnapshot?> fetchCabaClimaSnapshot() async {
+    if (baseUrl.isEmpty) return null;
+    try {
+      final resp = await _client
+          .get(
+            Uri.parse('$baseUrl/api/clima'),
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return null;
+      final decoded = _tryDecodeJsonMap(resp.body);
+      if (decoded == null || decoded['ok'] != true) return null;
+      return CabaClimaSnapshot(
+        rainMm: (decoded['rainMm'] as num?)?.toDouble() ?? 0.0,
+        maxRain6h: (decoded['maxRain6h'] as num?)?.toDouble() ?? 0.0,
+        windKmh: (decoded['windKmh'] as num?)?.round() ?? 0,
+        gustKmh: (decoded['gustKmh'] as num?)?.round() ?? 0,
+        stormActive: decoded['stormActive'] == true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> fetchCabaLiveCortesCount() async {
+    if (baseUrl.isEmpty) return null;
+    try {
+      final resp = await _client
+          .get(
+            Uri.parse('$baseUrl/api/cortes'),
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return null;
+      final decoded = _tryDecodeJsonMap(resp.body);
+      if (decoded == null || decoded['live'] != true) return 0;
+      final feats = decoded['features'];
+      return feats is List ? feats.length : 0;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void dispose() {
     if (_ownsClient) {
       _client.close();
     }
   }
+}
+
+class CabaClimaSnapshot {
+  const CabaClimaSnapshot({
+    required this.rainMm,
+    required this.maxRain6h,
+    required this.windKmh,
+    required this.gustKmh,
+    required this.stormActive,
+  });
+
+  final double rainMm;
+  final double maxRain6h;
+  final int windKmh;
+  final int gustKmh;
+  final bool stormActive;
 }
 
 class CloudPreferencesBackup {

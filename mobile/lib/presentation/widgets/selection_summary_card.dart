@@ -749,10 +749,11 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                 h1: props.h1,
                 dia: props.dia,
                 horario: props.horario,
+                lang: widget.lang.code,
               )
             : props.horario;
         final feriaDayLabel = isFeria
-            ? formatFeriaWeeklyDay(props.dow, props.dia)
+            ? formatFeriaWeeklyDay(props.dow, props.dia, widget.lang.code)
             : (props.dia ?? '');
         return _SimpleCardBody(
           title: extraTitle,
@@ -1053,6 +1054,7 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                   value: fmtArtShort(
                     report.createdAtMs,
                     referenceMs: widget.referenceMs ?? widget.nowMs,
+                    lang: widget.lang.code,
                   ),
                 ),
             ],

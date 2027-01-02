@@ -65,22 +65,41 @@ export function artDateTimeToEpochMs(isoDate: string, timeHHMM: string): number 
   return Date.UTC(y, m - 1, d, hh + 3, mm, 0, 0);
 }
 
-const DOW_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const DOW_SHORT_BY_LANG = {
+  es: ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'],
+  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+  pt: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'],
+} as const;
 
-export function fmtArtDayTag(epochMs: number): string {
+export function fmtArtDayTag(epochMs: number, lang: 'es' | 'en' | 'pt' = 'es'): string {
   const p = toArtParts(epochMs);
-  return `${DOW_SHORT[p.dow]} ${p.day}/${String(p.month).padStart(2, '0')}`;
+  const dows = DOW_SHORT_BY_LANG[lang] || DOW_SHORT_BY_LANG.es;
+  return `${dows[p.dow]} ${p.day}/${String(p.month).padStart(2, '0')}`;
 }
 
-export function fmtArtShort(epochMs: number, referenceMs?: number): string {
+const TODAY_LABEL_BY_LANG = { es: 'Hoy', en: 'Today', pt: 'Hoje' } as const;
+const TOMORROW_LABEL_BY_LANG = { es: 'Mañana', en: 'Tomorrow', pt: 'Amanhã' } as const;
+
+export function fmtArtShort(
+  epochMs: number,
+  referenceMs?: number,
+  lang: 'es' | 'en' | 'pt' = 'es',
+): string {
   const p = toArtParts(epochMs);
+  const dows = DOW_SHORT_BY_LANG[lang] || DOW_SHORT_BY_LANG.es;
   const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
-  const dayTag = `${DOW_SHORT[p.dow]} ${p.day}`;
+  const dayTag = `${dows[p.dow]} ${p.day}`;
   if (referenceMs !== undefined) {
     const ref = toArtParts(referenceMs);
-    if (p.isoDate === ref.isoDate) return `Hoy ${dayTag} ${hm}`;
+    if (p.isoDate === ref.isoDate) {
+      const today = TODAY_LABEL_BY_LANG[lang] || TODAY_LABEL_BY_LANG.es;
+      return `${today} ${dayTag} ${hm}`;
+    }
     const tomorrow = toArtParts(referenceMs + 86_400_000);
-    if (p.isoDate === tomorrow.isoDate) return `Mañana ${dayTag} ${hm}`;
+    if (p.isoDate === tomorrow.isoDate) {
+      const tmr = TOMORROW_LABEL_BY_LANG[lang] || TOMORROW_LABEL_BY_LANG.es;
+      return `${tmr} ${dayTag} ${hm}`;
+    }
   }
   return `${dayTag}/${String(p.month).padStart(2, '0')} ${hm}`;
 }
@@ -233,15 +252,35 @@ export function computeFeriaDowStates(
   return { activeNowDows, crossingDows };
 }
 
-const FERIA_WEEKLY_DAY_LABELS = [
-  'Todos los domingos',
-  'Todos los lunes',
-  'Todos los martes',
-  'Todos los miércoles',
-  'Todos los jueves',
-  'Todos los viernes',
-  'Todos los sábados',
-] as const;
+const FERIA_WEEKLY_DAY_LABELS_BY_LANG = {
+  es: [
+    'Todos los domingos',
+    'Todos los lunes',
+    'Todos los martes',
+    'Todos los miércoles',
+    'Todos los jueves',
+    'Todos los viernes',
+    'Todos los sábados',
+  ],
+  en: [
+    'Every Sunday',
+    'Every Monday',
+    'Every Tuesday',
+    'Every Wednesday',
+    'Every Thursday',
+    'Every Friday',
+    'Every Saturday',
+  ],
+  pt: [
+    'Todos os domingos',
+    'Todas as segundas',
+    'Todas as terças',
+    'Todas as quartas',
+    'Todas as quintas',
+    'Todas as sextas',
+    'Todos os sábados',
+  ],
+} as const;
 
 function fmtMinsHM(mins: number): string {
   const hh = String(Math.floor(mins / 60)).padStart(2, '0');
@@ -250,12 +289,18 @@ function fmtMinsHM(mins: number): string {
 }
 
 /**
- * Formats a FIAB street fair weekday. Only adds "Todos los <día>" when the fair
- * has a fixed constant weekly day (dow 0..6); otherwise returns the raw label untouched.
+ * Formats a FIAB street fair weekday. Only adds "Todos los <día>" / "Every <day>"
+ * when the fair has a fixed constant weekly day (dow 0..6); otherwise returns
+ * the raw label untouched.
  */
-export function formatFeriaWeeklyDay(dow?: number | null, fallbackDia?: string): string {
+export function formatFeriaWeeklyDay(
+  dow?: number | null,
+  fallbackDia?: string,
+  lang: 'es' | 'en' | 'pt' = 'es',
+): string {
   if (typeof dow === 'number' && Number.isInteger(dow) && dow >= 0 && dow <= 6) {
-    return FERIA_WEEKLY_DAY_LABELS[dow];
+    const labels = FERIA_WEEKLY_DAY_LABELS_BY_LANG[lang] || FERIA_WEEKLY_DAY_LABELS_BY_LANG.es;
+    return labels[dow];
   }
   return (fallbackDia || '').trim();
 }
@@ -266,10 +311,12 @@ export function formatFeriaWeeklySchedule(params: {
   h1?: number | null;
   dia?: string;
   horario?: string;
+  lang?: 'es' | 'en' | 'pt';
 }): string {
-  const { dow, h0, h1, dia, horario } = params;
+  const { dow, h0, h1, dia, horario, lang = 'es' } = params;
   if (typeof dow === 'number' && Number.isInteger(dow) && dow >= 0 && dow <= 6) {
-    const dayLabel = FERIA_WEEKLY_DAY_LABELS[dow];
+    const labels = FERIA_WEEKLY_DAY_LABELS_BY_LANG[lang] || FERIA_WEEKLY_DAY_LABELS_BY_LANG.es;
+    const dayLabel = labels[dow];
     if (
       typeof h0 === 'number' &&
       typeof h1 === 'number' &&

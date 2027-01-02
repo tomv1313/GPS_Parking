@@ -212,9 +212,9 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
     : !alarmTarget
       ? t(lang, 'alarmFallbackSub')
       : alarmTarget.isCustomTime
-        ? t(lang, 'customAlarmPreview', { trigger: fmtArtShort(alarmTarget.triggerAtMs, liveNowMs) })
+        ? t(lang, 'customAlarmPreview', { trigger: fmtArtShort(alarmTarget.triggerAtMs, liveNowMs, lang) })
         : t(lang, 'alarmPreviewSub', {
-            trigger: fmtArtShort(alarmTarget.triggerAtMs, liveNowMs),
+            trigger: fmtArtShort(alarmTarget.triggerAtMs, liveNowMs, lang),
             kind: alarmTarget.isRuleChange ? t(lang, 'ruleChangeKind') : t(lang, 'stayEndKind'),
             eventTime: fmtArtHM(alarmTarget.eventAtMs),
           });
@@ -393,7 +393,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
               {useFixedEnd
                 ? t(lang, 'stayUntilSummary', {
-                    when: fmtArtShort(effectiveEndMs, liveNowMs),
+                    when: fmtArtShort(effectiveEndMs, liveNowMs, lang),
                     dur: fmtDuration(stayDurationMins),
                   })
                 : `${t(lang, 'estimatedStayHours', { hours: stayHours })} (${t(lang, 'stayEndsAtSuffix', { when: fmtArtHM(effectiveEndMs) })})`}
@@ -465,7 +465,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
 
             {hasLaterRuleChange && ev.nextChangeMs && (
               <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>
-                {t(lang, 'ruleChangeLaterHint', { when: fmtArtShort(ev.nextChangeMs, liveNowMs) })}
+                {t(lang, 'ruleChangeLaterHint', { when: fmtArtShort(ev.nextChangeMs, liveNowMs, lang) })}
               </div>
             )}
 
@@ -482,7 +482,7 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
                 }}
               >
                 {t(lang, 'ruleChangeEarlierWarn', {
-                  when: fmtArtShort(alarmTarget.ruleChangeEarlierMs, liveNowMs),
+                  when: fmtArtShort(alarmTarget.ruleChangeEarlierMs, liveNowMs, lang),
                 })}
               </div>
             )}

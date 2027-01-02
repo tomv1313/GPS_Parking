@@ -87,7 +87,8 @@ class ParkingLegendSheet extends StatelessWidget {
                           ),
                           Text(
                             tr.s('legendSubtitle', {
-                              'when': '${fmtArtDayTag(nowMs)} ${fmtArtHM(nowMs)}',
+                              'when':
+                                  '${fmtArtDayTag(nowMs, lang: lang.code)} ${fmtArtHM(nowMs)}',
                             }),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
@@ -168,6 +169,7 @@ class ParkingLegendSheet extends StatelessWidget {
                             'when': fmtArtShort(
                               aveWin.firstOnMs!,
                               referenceMs: nowMs,
+                              lang: lang.code,
                             ),
                           }),
                           detail: tr.s('legendAveFromSub'),
@@ -204,6 +206,7 @@ class ParkingLegendSheet extends StatelessWidget {
                             'when': fmtArtShort(
                               medWin.firstOnMs!,
                               referenceMs: nowMs,
+                              lang: lang.code,
                             ),
                           }),
                           detail: tr.s('legendMeteredStartsSub'),

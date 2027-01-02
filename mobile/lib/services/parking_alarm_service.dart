@@ -38,16 +38,24 @@ class ComputedAlarmTarget {
     required this.triggerAtMs,
     required this.isRuleChange,
     this.isCustomTime = false,
+    this.isNightBefore = false,
+    this.isEscalatedSecondary = false,
     this.ruleChangeEarlierMs,
+    this.secondaryTriggerAtMs,
   });
 
   final int eventAtMs;
   final int triggerAtMs;
   final bool isRuleChange;
   final bool isCustomTime;
+  final bool isNightBefore;
+  final bool isEscalatedSecondary;
 
   /// Populated when a rule change occurs earlier than [triggerAtMs] so UI can warn the user.
   final int? ruleChangeEarlierMs;
+
+  /// Populated when escalated reminders are active and a closer secondary alert is planned.
+  final int? secondaryTriggerAtMs;
 }
 
 /// Computes the next actionable reminder timestamp for a [ParkingSession].
@@ -63,9 +71,19 @@ class ComputedAlarmTarget {
 ///   (planned departure time / duration), so a 1h stay does not defer its alert
 ///   to a rule change tomorrow morning, while a stay crossing into a restriction
 ///   still alerts before the rule change.
+///
+/// When [nightBeforeAlertEnabled] is true and the deadline falls on a later ART
+/// calendar day, an evening reminder at [nightBeforeAlertHour]:00 ART on the
+/// night before the deadline is scheduled first if still in the future.
+/// When [escalatedReminders] is true and the primary lead has already passed,
+/// the secondary trigger at [secondaryLeadMin] before the deadline is armed.
 ComputedAlarmTarget? computeSessionAlarmTarget(
   ParkingSession session, {
   required int nowMs,
+  bool escalatedReminders = false,
+  int secondaryLeadMin = 10,
+  bool nightBeforeAlertEnabled = false,
+  int nightBeforeAlertHour = 21,
 }) {
   if (!session.active || !session.reminderEnabled) return null;
 
@@ -126,10 +144,52 @@ ComputedAlarmTarget? computeSessionAlarmTarget(
 
   final leadMs = math.max(1, session.reminderLeadMin) * 60000;
   final rawTrigger = eventAtMs - leadMs;
-  // If we're already inside the lead window, trigger soon (10s) if event still ahead
-  final triggerAtMs = rawTrigger > nowMs + 5000
-      ? rawTrigger
-      : (eventAtMs > nowMs + 15000 ? nowMs + 10000 : eventAtMs);
+
+  final clampedSecLead = secondaryLeadMin.clamp(1, 120);
+  final rawSecondary = escalatedReminders && clampedSecLead < session.reminderLeadMin
+      ? eventAtMs - clampedSecLead * 60000
+      : null;
+
+  // Optional night-before reminder when the deadline falls on a later ART day.
+  int? nightBeforeTriggerMs;
+  if (nightBeforeAlertEnabled) {
+    final nowArt = toArtParts(nowMs);
+    final eventArt = toArtParts(eventAtMs);
+    if (eventArt.isoDate != nowArt.isoDate && eventAtMs > nowMs) {
+      final prevDayMs = eventAtMs - 86400000;
+      final prevArt = toArtParts(prevDayMs);
+      final clampedHour = nightBeforeAlertHour.clamp(18, 23);
+      final candidate = artDateTimeToEpochMs(
+        prevArt.isoDate,
+        '${clampedHour.toString().padLeft(2, '0')}:00',
+      );
+      if (candidate > nowMs + 5000 && candidate < rawTrigger) {
+        nightBeforeTriggerMs = candidate;
+      }
+    }
+  }
+
+  int triggerAtMs;
+  var isNightBefore = false;
+  var isEscalatedSecondary = false;
+  int? secondaryTriggerAtMs;
+
+  if (nightBeforeTriggerMs != null) {
+    triggerAtMs = nightBeforeTriggerMs;
+    isNightBefore = true;
+    secondaryTriggerAtMs = rawTrigger > nowMs + 5000 ? rawTrigger : null;
+  } else if (rawTrigger > nowMs + 5000) {
+    triggerAtMs = rawTrigger;
+    if (rawSecondary != null && rawSecondary > triggerAtMs) {
+      secondaryTriggerAtMs = rawSecondary;
+    }
+  } else if (rawSecondary != null && rawSecondary > nowMs + 5000) {
+    triggerAtMs = rawSecondary;
+    isEscalatedSecondary = true;
+  } else {
+    // Already inside the lead window: trigger soon (10s) if event still ahead
+    triggerAtMs = eventAtMs > nowMs + 15000 ? nowMs + 10000 : eventAtMs;
+  }
 
   final ruleEarlier =
       !isRuleChange && hasRuleChange && session.nextChangeMs <= triggerAtMs
@@ -140,7 +200,10 @@ ComputedAlarmTarget? computeSessionAlarmTarget(
     eventAtMs: eventAtMs,
     triggerAtMs: triggerAtMs,
     isRuleChange: isRuleChange,
+    isNightBefore: isNightBefore,
+    isEscalatedSecondary: isEscalatedSecondary,
     ruleChangeEarlierMs: ruleEarlier,
+    secondaryTriggerAtMs: secondaryTriggerAtMs,
   );
 }
 
@@ -227,9 +290,20 @@ class ParkingAlarmService {
     String? ttsVoiceName,
     bool ttsAudioDucking = true,
     TtsAudioChannel ttsAudioChannel = TtsAudioChannel.navigation,
+    bool escalatedReminders = false,
+    int secondaryLeadMin = 10,
+    bool nightBeforeAlertEnabled = false,
+    int nightBeforeAlertHour = 21,
   }) async {
     final tr = ParkingStrings(lang);
-    final target = computeSessionAlarmTarget(session, nowMs: nowMs);
+    final target = computeSessionAlarmTarget(
+      session,
+      nowMs: nowMs,
+      escalatedReminders: escalatedReminders,
+      secondaryLeadMin: secondaryLeadMin,
+      nightBeforeAlertEnabled: nightBeforeAlertEnabled,
+      nightBeforeAlertHour: nightBeforeAlertHour,
+    );
     final isMetered = session.rule == RuleCode.meteredSimple ||
         session.rule == RuleCode.meteredProgressive;
 
@@ -625,6 +699,17 @@ class ParkingAlarmService {
             'setKeepScreenOn',
             enabled,
           ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> isDeviceCharging() async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('isDeviceCharging') ??
           false;
     } on MissingPluginException {
       return false;

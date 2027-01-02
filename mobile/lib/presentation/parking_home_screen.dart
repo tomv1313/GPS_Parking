@@ -181,7 +181,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _routeLoading = false;
 
   // Phase 4: Cloud Auth (1-tap deep-link), Community Reports & Votes
-  ParkingAuthSession? _authSession;
+  final ValueNotifier<ParkingAuthSession?> _authSessionNotifier =
+      ValueNotifier<ParkingAuthSession?>(null);
+  ParkingAuthSession? get _authSession => _authSessionNotifier.value;
+  set _authSession(ParkingAuthSession? next) {
+    _authSessionNotifier.value = next;
+  }
   List<SignReport> _reports = const [];
   bool _loadingReports = false;
   Map<String, ReportVoteSummary> _votesByReport = <String, ReportVoteSummary>{};
@@ -191,10 +196,14 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _accountSheetOpen = false;
   Future<void> Function()? _pendingAuthAction;
 
-  // Phase 5: Fullscreen map mode & optional runtime admin key
+  // Phase 5: Fullscreen map mode, live weather/cortes alerts & optional runtime admin key
   bool _isFullscreen = false;
   String? _runtimeAdminKey;
   bool _legalDisclaimerAccepted = true;
+  CabaClimaSnapshot? _climaSnapshot;
+  int _liveCortesCount = 0;
+  bool _dismissedEnvAlert = false;
+  bool _envAlertsFetching = false;
 
   int get _activeStartMs => _isCustomTime ? _customStartMs : _liveNowMs;
 
@@ -349,10 +358,23 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   }
 
   void _syncKeepScreenOn() {
+    if (_keepScreenOnMode == KeepScreenOnMode.charging) {
+      unawaited(() async {
+        final charging = await (_alarmService?.isDeviceCharging() ??
+            Future<bool>.value(false));
+        if (!mounted || _keepScreenOnMode != KeepScreenOnMode.charging) return;
+        unawaited(
+          BaquiaAndroidEngine()
+              .setKeepScreenOn(charging)
+              .catchError((_) => false),
+        );
+        unawaited(_alarmService?.setKeepScreenOn(charging));
+      }());
+      return;
+    }
     final shouldKeepOn = _keepScreenOnMode == KeepScreenOnMode.always ||
         (_keepScreenOnMode == KeepScreenOnMode.activeSession &&
-            _activeSession != null) ||
-        _keepScreenOnMode == KeepScreenOnMode.charging;
+            _activeSession != null);
     unawaited(
       BaquiaAndroidEngine()
           .setKeepScreenOn(shouldKeepOn)
@@ -382,6 +404,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     _alarmService?.setNativeAuthCodeHandler(null);
     _clockTickTimer?.cancel();
     _locationSub?.cancel();
+    _authSessionNotifier.dispose();
     if (_isFullscreen) {
       unawaited(
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
@@ -389,6 +412,33 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       );
     }
     super.dispose();
+  }
+
+  Future<void> _refreshCabaEnvAlerts() async {
+    final isTestBinding =
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    if (isTestBinding || _offlineMode || _envAlertsFetching) return;
+    final wantClima = _weatherRainAlertEnabled ||
+        _weatherWindAlertEnabled ||
+        _layers.riesgoHidrico ||
+        _layers.arboladoRiesgo;
+    final wantCortes = _layers.cortesTransito;
+    if (!wantClima && !wantCortes) return;
+    _envAlertsFetching = true;
+    try {
+      final cloud = ref.read(parkingCloudServiceProvider);
+      final clima = wantClima ? await cloud.fetchCabaClimaSnapshot() : null;
+      final cortes = wantCortes ? await cloud.fetchCabaLiveCortesCount() : null;
+      if (!mounted) return;
+      if (clima != null || cortes != null) {
+        setState(() {
+          if (clima != null) _climaSnapshot = clima;
+          if (cortes != null) _liveCortesCount = cortes;
+        });
+      }
+    } finally {
+      _envAlertsFetching = false;
+    }
   }
 
   @override
@@ -687,6 +737,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       }
       _syncKeepScreenOn();
       _armAutoDimTimer();
+      unawaited(_refreshCabaEnvAlerts());
 
       if (savedSession != null) {
         unawaited(_syncDismissedSessionFromNotification());
@@ -1219,6 +1270,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         patch.nightQuietModeEnabled != null ||
         patch.nightQuietStartHour != null ||
         patch.nightQuietEndHour != null ||
+        patch.escalatedReminders != null ||
+        patch.secondaryLeadMin != null ||
+        patch.nightBeforeAlertEnabled != null ||
+        patch.nightBeforeAlertHour != null ||
         patch.ttsAlerts != null ||
         patch.ttsSpeechRate != null ||
         patch.ttsVoiceName != null ||
@@ -1226,6 +1281,11 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         patch.ttsAudioChannel != null ||
         patch.soundAlerts != null ||
         patch.hapticAlerts != null;
+    if (patch.weatherRainAlertEnabled != null ||
+        patch.weatherWindAlertEnabled != null ||
+        patch.offlineMode == false) {
+      unawaited(_refreshCabaEnvAlerts());
+    }
     final active = _activeSession;
     if (alertPrefsChanged && active != null && active.reminderEnabled) {
       unawaited(
@@ -1393,6 +1453,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       ttsVoiceName: _ttsVoiceName,
       ttsAudioDucking: _ttsAudioDucking,
       ttsAudioChannel: _ttsAudioChannel,
+      escalatedReminders: _escalatedReminders,
+      secondaryLeadMin: _secondaryLeadMin,
+      nightBeforeAlertEnabled: _nightBeforeAlertEnabled,
+      nightBeforeAlertHour: _nightBeforeAlertHour,
     );
   }
 
@@ -2488,15 +2552,60 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     final cloudSuffix = syncedToCloud ? tr.s('syncedCloudSuffix') : '';
     if (outcome.scheduled && outcome.triggerAtMs != null) {
       final modeTag = outcome.exact ? tr.s('exactModeTag') : tr.s('approxModeTag');
-      _showSnack(
-        tr.s('carSavedWithAlarm', {
-          'label': label,
-          'cloud': cloudSuffix,
-          'mode': modeTag,
-          'time': fmtArtHM(outcome.triggerAtMs!),
-        }),
-        duration: const Duration(seconds: 4),
-      );
+      final msg = tr.s('carSavedWithAlarm', {
+        'label': label,
+        'cloud': cloudSuffix,
+        'mode': modeTag,
+        'time': fmtArtHM(outcome.triggerAtMs!),
+      });
+      if (_autoOfferCalendarIcs) {
+        final targetMs = session.nextChangeMs > 0
+            ? session.nextChangeMs
+            : outcome.triggerAtMs!;
+        final icsContent = buildParkingReminderIcs(
+          street: session.street,
+          altura: session.altura,
+          barrio: session.barrio,
+          targetMs: targetMs,
+          leadMin: session.reminderLeadMin,
+          isMetered: session.rule == RuleCode.meteredSimple ||
+              session.rule == RuleCode.meteredProgressive,
+          blinkayAddress: session.blinkayAddress,
+          lang: lang.code,
+        );
+        final icsFileName = switch (lang) {
+          AppLang.en => 'parking-reminder-caba.ics',
+          AppLang.pt => 'lembrete-estacionamento-caba.ics',
+          AppLang.es => 'recordatorio-estacionamiento-caba.ics',
+        };
+        final actionLabel = switch (lang) {
+          AppLang.en => 'Save .ics',
+          AppLang.pt => 'Salvar .ics',
+          AppLang.es => 'Guardar .ics',
+        };
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              duration: const Duration(seconds: 6),
+              behavior: SnackBarBehavior.floating,
+              action: SnackBarAction(
+                label: actionLabel,
+                onPressed: () {
+                  unawaited(
+                    BaquiaAndroidEngine().saveJsonDocument(
+                      fileName: icsFileName,
+                      content: icsContent,
+                    ),
+                  );
+                },
+              ),
+            ),
+          );
+      } else {
+        _showSnack(msg, duration: const Duration(seconds: 4));
+      }
     } else {
       _showSnack(
         tr.s('carSavedOnly', {'label': label, 'cloud': cloudSuffix}),
@@ -2737,6 +2846,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           clockStatus: clock.status,
           alarmService: alarmSvc,
           authSession: _authSession,
+          authSessionListenable: _authSessionNotifier,
           onOpenAccount: () => _openAccountSheet(),
           isFullscreen: _isFullscreen,
           onToggleFullscreen: _toggleFullscreen,
@@ -3225,6 +3335,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                                                 'when': fmtArtShort(
                                                   startMs,
                                                   referenceMs: _liveNowMs,
+                                                  lang: lang.code,
                                                 ),
                                                 'hours': _stayHours,
                                               }),
@@ -3263,6 +3374,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                             ),
                           ),
                         ),
+                      if (!_dismissedEnvAlert)
+                        ..._buildCabaEnvAlertBanner(theme, lang),
                     ],
                   ),
                 ),
@@ -3595,6 +3708,91 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     ),
     );
   }
+  List<Widget> _buildCabaEnvAlertBanner(ThemeData theme, AppLang lang) {
+    final clima = _climaSnapshot;
+    final parts = <String>[];
+    if (clima != null && _weatherRainAlertEnabled) {
+      final peakRain = math.max(clima.rainMm, clima.maxRain6h);
+      if (peakRain >= _weatherRainMinMm || clima.stormActive) {
+        parts.add(
+          switch (lang) {
+            AppLang.en => 'Rain ${peakRain.toStringAsFixed(1)} mm',
+            AppLang.pt => 'Chuva ${peakRain.toStringAsFixed(1)} mm',
+            AppLang.es => 'Lluvia ${peakRain.toStringAsFixed(1)} mm',
+          },
+        );
+      }
+    }
+    if (clima != null && _weatherWindAlertEnabled) {
+      final peakWind = math.max(clima.windKmh, clima.gustKmh);
+      if (peakWind >= _weatherWindMinKmh) {
+        parts.add(
+          switch (lang) {
+            AppLang.en => 'Wind gusts $peakWind km/h',
+            AppLang.pt => 'Rajadas $peakWind km/h',
+            AppLang.es => 'Ráfagas $peakWind km/h',
+          },
+        );
+      }
+    }
+    if (_layers.cortesTransito && _liveCortesCount > 0) {
+      parts.add(
+        switch (lang) {
+          AppLang.en => '$_liveCortesCount live CABA closures',
+          AppLang.pt => '$_liveCortesCount bloqueios ativos CABA',
+          AppLang.es => '$_liveCortesCount cortes activos CABA',
+        },
+      );
+    }
+    if (parts.isEmpty) return const [];
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Material(
+            elevation: 2,
+            color: const Color(0xEE9A3412),
+            shape: const StadiumBorder(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.thunderstorm_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      parts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () => setState(() => _dismissedEnvAlert = true),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 14,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
 }
 
 class _BrandTimePill extends StatelessWidget {
@@ -3668,7 +3866,7 @@ class _BrandTimePill extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '${fmtArtDayTag(startMs)} ${fmtArtHM(startMs)} · ${stayHours}h',
+                        '${fmtArtDayTag(startMs, lang: lang.code)} ${fmtArtHM(startMs)} · ${stayHours}h',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(

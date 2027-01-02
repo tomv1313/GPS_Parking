@@ -44,19 +44,22 @@ StreetInspectLinkId _mapViewerId(BaquiaStreetViewerId id) => switch (id) {
     };
 
 /// Build zero-cost deep links to street-level imagery and aerial/official CABA
-/// viewers at the exact clicked/selected coordinate.
-List<StreetInspectLink> buildStreetInspectLinks(double lat, double lng) {
+/// viewers at the exact clicked/selected coordinate, localized in ES/EN/PT.
+List<StreetInspectLink> buildStreetInspectLinks(
+  double lat,
+  double lng, {
+  String langCode = 'es',
+}) {
   return BaquiaExternalNav.buildStreetInspectLinks(
     BaquiaCoord(lat, lng),
     includeMapaBa: true,
+    langCode: langCode,
   )
       .map(
         (link) => StreetInspectLink(
           id: _mapViewerId(link.id),
           label: link.label,
-          title: link.id == BaquiaStreetViewerId.satellite
-              ? 'Ver vista aérea satelital en Google Maps (dársenas, plazas y entradas)'
-              : link.title,
+          title: link.title,
           href: link.href,
         ),
       )

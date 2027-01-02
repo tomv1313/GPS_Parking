@@ -68,7 +68,7 @@ class StreetInspectBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tr = ParkingStrings(lang);
-    final links = buildStreetInspectLinks(lat, lng);
+    final links = buildStreetInspectLinks(lat, lng, langCode: lang.code);
     final coordsText = formatCoordinates(lat, lng, format: coordinateFormat);
     final cleanAddress = (address ?? '').trim();
     final effectiveCaption = caption ?? tr.s('streetInspectCaption');

@@ -69,7 +69,11 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
 
     final String timingSummary;
     if (target != null && target.isCustomTime) {
-      final triggerText = fmtArtShort(target.triggerAtMs, referenceMs: nowMs);
+      final triggerText = fmtArtShort(
+        target.triggerAtMs,
+        referenceMs: nowMs,
+        lang: widget.lang.code,
+      );
       timingSummary = target.eventAtMs > target.triggerAtMs
           ? '${tr.s('customAlarmPreview', {'trigger': triggerText})} · ${tr.s('stayEndsAtSuffix', {'when': fmtArtHM(target.eventAtMs)})}'
           : tr.s('customAlarmPreview', {'trigger': triggerText});
@@ -91,7 +95,11 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
       });
     } else {
       timingSummary = tr.s('plannedAt', {
-        'when': fmtArtShort(session.parkedAtMs, referenceMs: nowMs),
+        'when': fmtArtShort(
+          session.parkedAtMs,
+          referenceMs: nowMs,
+          lang: widget.lang.code,
+        ),
       });
     }
 

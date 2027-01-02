@@ -201,7 +201,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Portuguese UI rendered cleanly with all 6 Baquía Hub tiles
-      expect(find.text('Ajustes · Baquía Estacionar'), findsOneWidget);
+      expect(find.text('Configurações · Baquía Estacionar'), findsOneWidget);
       expect(find.byKey(const ValueKey('settings-hub-cloud')), findsOneWidget);
       expect(find.byKey(const ValueKey('settings-hub-alerts')), findsOneWidget);
       expect(find.byKey(const ValueKey('settings-hub-vehicle')), findsOneWidget);
