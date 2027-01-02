@@ -30,18 +30,18 @@ Todos los cambios de funcionamiento, reglas de negocio, capas del mapa, estilos,
 - Tras verificar cambios en este repositorio, hacer `git commit` y `git push` automáticamente a `origin` salvo indicación en contrario.
 - Nunca commitear archivos sensibles (`.env*`, `mobile/android/key.properties`, `*.jks`, `*.keystore`, `MAPILLARY_ACCESS_TOKEN`, `ADMIN_API_KEY` o credenciales) y mantener atribución visible de Mapillary (`CC BY-SA 4.0`, ToS § 11).
 
-## 4. Compilación y subida automática del APK a Google Drive (obligatorio)
+## 4. Compilación y subida automática del APK y documentos en Google Drive (obligatorio)
 
-Cada vez que se realicen cambios que afecten la app Android en `mobile/` (`mobile/lib/`, `mobile/android/`, `mobile/pubspec.yaml`, `mobile/assets/`, etc.), tras verificar tests y hacer push, compilar y actualizar automáticamente el APK release `arm64-v8a` en la carpeta compartida de Google Drive (salvo indicación contraria del usuario):
+Cada vez que se realicen cambios que afecten la app Android en `mobile/` (`mobile/lib/`, `mobile/android/`, `mobile/pubspec.yaml`, `mobile/assets/`, etc.), tras verificar tests y hacer push, compilar y actualizar automáticamente el APK release `arm64-v8a` en la carpeta **`Baquia`** de Google Drive (salvo indicación contraria del usuario):
 
-- **Carpeta compartida de APKs en Drive:** `1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ` (`https://drive.google.com/drive/folders/1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ`)
+- **Carpeta compartida en Drive (`Gemini/Baquia`):** `Baquia` — ID `1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ` (`https://drive.google.com/drive/folders/1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ`). Esta es la carpeta oficial del ecosistema tanto para **APKs** como para **intercambiar documentos** con el usuario.
 - **Archivo en Drive:** `GPS_Parking_v1.0.0_arm64-v8a.apk` (ID: `1qe2Z4SJzvK9Me4xQAq-ForMqdym0YeIJ`)
 - **Comando de compilación (dentro de `mobile/`):** `flutter build apk --release --target-platform android-arm64`
 - **Actualización in-place (misma versión):**
   ```bash
   gdrive mutate update 1qe2Z4SJzvK9Me4xQAq-ForMqdym0YeIJ mobile/build/app/outputs/flutter-apk/app-release.apk --mime-type "application/vnd.android.package-archive"
   ```
-- Si cambia la versión en `mobile/pubspec.yaml`, renombrar o subir con el nombre `GPS_Parking_v<version>_arm64-v8a.apk` dentro de la misma carpeta `1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ` y actualizar el ID aquí y en el skill `gps-parking-git-workflow`.
+- Si cambia la versión en `mobile/pubspec.yaml`, renombrar o subir con el nombre `GPS_Parking_v<version>_arm64-v8a.apk` dentro de la misma carpeta `Baquia` (`1u0Up2iTcEGPLz2zQY14zEk2QfmRd20HZ`) y actualizar el ID aquí y en el skill `gps-parking-git-workflow`.
 - Si `gdrive` no está conectado en el entorno actual, avisar al usuario claramente.
 
 ## 4. Sincronización obligatoria de idiomas (ES / EN / PT)
