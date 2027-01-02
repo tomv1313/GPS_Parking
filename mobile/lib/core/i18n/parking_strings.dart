@@ -3,6 +3,11 @@
 /// localization for Baquía Estacionar (Flutter Android, 100% parity with Web `src/core/i18n.ts`).
 library;
 
+import 'package:baquia_core/baquia_core.dart'
+    show BaquiaCoordinateFormat, BaquiaGeoPoint, BaquiaUnitFormatter;
+import 'package:baquia_i18n_common/baquia_i18n_common.dart'
+    show BaquiaSharedStrings;
+
 import '../../domain/models/parking_models.dart';
 
 enum AppLang {
@@ -69,27 +74,17 @@ AppLang resolveAppLang(AppLanguagePreference pref, [String? systemLocale]) {
   }
 }
 
-String _toDmsPart(double value, String posHemi, String negHemi) {
-  final hemi = value >= 0 ? posHemi : negHemi;
-  final abs = value.abs();
-  final deg = abs.floor();
-  final minFloat = (abs - deg) * 60.0;
-  final min = minFloat.floor();
-  final sec = (minFloat - min) * 60.0;
-  final minStr = min.toString().padLeft(2, '0');
-  final secStr = sec.toStringAsFixed(1).padLeft(4, '0');
-  return '$deg°$minStr\'$secStr"$hemi';
-}
-
 String formatCoordinates(
   double lat,
   double lng, {
   CoordinateFormat format = CoordinateFormat.decimal,
 }) {
-  if (format == CoordinateFormat.dms) {
-    return '${_toDmsPart(lat, 'N', 'S')} ${_toDmsPart(lng, 'E', 'W')}';
-  }
-  return '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
+  return BaquiaUnitFormatter.formatCoordinates(
+    BaquiaGeoPoint(latitude: lat, longitude: lng),
+    format == CoordinateFormat.dms
+        ? BaquiaCoordinateFormat.dms
+        : BaquiaCoordinateFormat.decimal,
+  );
 }
 
 class CabaUsefulContact {
@@ -154,11 +149,14 @@ class ParkingStrings {
 
   final AppLang lang;
 
+  /// Shared transversal ES/EN/PT bundle from `baquia_i18n_common`.
+  BaquiaSharedStrings get shared => BaquiaSharedStrings.forCode(lang.code);
+
   static ParkingStrings of(AppLang lang) => ParkingStrings(lang);
 
   String s(String key, [Map<String, Object?> vars = const {}]) {
     final map = catalog[lang] ?? _es;
-    var out = map[key] ?? _es[key] ?? key;
+    var out = map[key] ?? shared.toMap()[key] ?? _es[key] ?? key;
     for (final entry in vars.entries) {
       out = out.replaceAll('{${entry.key}}', '${entry.value}');
     }

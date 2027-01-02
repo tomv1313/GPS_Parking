@@ -34,6 +34,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { normalizeBaquiaSearchQuery } from '@baquia/kit/core';
+import {
+  playWebAlertTone,
+  speakWebTts,
+  triggerWebVibration,
+} from '@baquia/kit/web-kit/audioAlerts';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
 import { StreetInspectBar, StreetRouteContext } from './components/StreetInspectBar';
 import { ParkHereModal, type WebParkHereDraft, type WebParkHereSubmitData } from './components/ParkHereModal';
@@ -402,25 +408,8 @@ function playReminderFeedback(opts: {
   const audioBlocked = vibrationOnly || nightQuietActive;
   const targetVol = Math.max(0.1, Math.min(1.0, alarmVolume));
 
-  if (
-    hapticEnabled &&
-    vibrationPattern !== 'off' &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.vibrate === 'function'
-  ) {
-    try {
-      const pattern =
-        vibrationPattern === 'gentle'
-          ? [120, 90, 120]
-          : vibrationPattern === 'continuous'
-            ? [1200, 180, 1200]
-            : vibrationPattern === 'intense'
-              ? [320, 110, 320, 110, 420]
-              : [140, 70, 140, 70, 180];
-      navigator.vibrate(pattern);
-    } catch {
-      // ignore unsupported vibration
-    }
+  if (hapticEnabled && vibrationPattern !== 'off') {
+    triggerWebVibration(vibrationPattern);
   }
 
   let customStarted = false;
@@ -467,91 +456,45 @@ function playReminderFeedback(opts: {
   }
 
   if (!audioBlocked && soundEnabled && !customStarted && typeof window !== 'undefined') {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const now = ctx.currentTime;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        let dur = 0.36;
-        if (alarmTone === 'chime') {
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(523.25, now);
-          osc.frequency.setValueAtTime(659.25, now + 0.14);
-          osc.frequency.setValueAtTime(783.99, now + 0.28);
-          dur = 0.52;
-        } else if (alarmTone === 'bell') {
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(880, now);
-          osc.frequency.setValueAtTime(1174.66, now + 0.14);
-          dur = 0.46;
-        } else if (alarmTone === 'urgent') {
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(987.77, now);
-          osc.frequency.setValueAtTime(1318.51, now + 0.11);
-          osc.frequency.setValueAtTime(987.77, now + 0.22);
-          osc.frequency.setValueAtTime(1318.51, now + 0.33);
-          dur = 0.54;
-        } else {
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(784, now);
-          osc.frequency.setValueAtTime(1046, now + 0.12);
-          dur = 0.36;
-        }
-        const peakGain = Math.max(0.02, (alarmTone === 'urgent' ? 0.22 : 0.16) * targetVol);
-        const attack = fadeInSeconds > 0 ? Math.min(dur * 0.55, 0.22) : 0.02;
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(peakGain, now + attack);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + dur + 0.02);
-        window.setTimeout(() => {
-          ctx.close().catch(() => {});
-          onPlaybackEnded?.();
-        }, 720);
-      }
-    } catch {
-      // ignore autoplay restriction
-    }
+    const freqHz =
+      alarmTone === 'chime'
+        ? 659.25
+        : alarmTone === 'bell'
+          ? 880
+          : alarmTone === 'urgent'
+            ? 1046.5
+            : 784;
+    const durationMs =
+      alarmTone === 'chime'
+        ? 520
+        : alarmTone === 'bell'
+          ? 460
+          : alarmTone === 'urgent'
+            ? 540
+            : 380;
+    playWebAlertTone({
+      volume: targetVol,
+      fadeInSeconds: fadeInSeconds > 0 ? Math.min(0.22, fadeInSeconds) : 0,
+      frequencyHz: freqHz,
+      durationMs,
+    });
+    window.setTimeout(() => {
+      onPlaybackEnded?.();
+    }, durationMs + 160);
   }
 
-  if (
-    !audioBlocked &&
-    ttsEnabled &&
-    ttsText &&
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window
-  ) {
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(ttsText);
-      utter.lang = tr(lang, { es: 'es-AR', en: 'en-US', pt: 'pt-BR' });
-      utter.rate = Math.max(0.75, Math.min(1.4, ttsSpeechRate));
-      utter.volume = targetVol;
-      if (ttsVoiceName) {
-        const match = window.speechSynthesis
-          .getVoices?.()
-          .find((v) => v.name.toLowerCase().includes(ttsVoiceName.toLowerCase()));
-        if (match) utter.voice = match;
-      }
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // ignore speech synthesis errors
-    }
+  if (!audioBlocked && ttsEnabled && ttsText) {
+    speakWebTts({
+      text: ttsText,
+      langCode: lang,
+      speechRate: Math.max(0.75, Math.min(1.4, ttsSpeechRate)),
+      voiceName: ttsVoiceName || '',
+    });
   }
 }
 
 function normalizeDiacritics(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+  return normalizeBaquiaSearchQuery(raw);
 }
 
 const HOLIDAY_MAP = buildHolidayMap((feriadosJson.holidays || []) as HolidayItem[]);

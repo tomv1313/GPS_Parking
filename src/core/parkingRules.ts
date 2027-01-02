@@ -32,10 +32,37 @@ export function toArtParts(epochMs: number): ArtParts {
 }
 
 export function artDateTimeToEpochMs(isoDate: string, timeHHMM: string): number {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const [hh, mm] = timeHHMM.split(':').map(Number);
+  const dateMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(isoDate || '').trim());
+  const timeMatch = /^(\d{1,2}):(\d{1,2})$/.exec(String(timeHHMM || '').trim());
+  if (!dateMatch || !timeMatch) return 0;
+  const y = Number(dateMatch[1]);
+  const m = Number(dateMatch[2]);
+  const d = Number(dateMatch[3]);
+  const hh = Number(timeMatch[1]);
+  const mm = Number(timeMatch[2]);
+  if (
+    !Number.isInteger(y) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31 ||
+    hh < 0 ||
+    hh > 23 ||
+    mm < 0 ||
+    mm > 59
+  ) {
+    return 0;
+  }
+  const check = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() + 1 !== m ||
+    check.getUTCDate() !== d
+  ) {
+    return 0;
+  }
   // UTC time = ART time + 3 hours
-  return Date.UTC(y, (m || 1) - 1, d || 1, (hh || 0) + 3, mm || 0, 0, 0);
+  return Date.UTC(y, m - 1, d, hh + 3, mm, 0, 0);
 }
 
 const DOW_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -153,28 +180,35 @@ export function evalFeriaWindow(
   startMs: number,
   stayHours: number,
 ): FeriaWindowResult {
-  if (dow < 0 || dow > 6 || h1Min <= h0Min) {
+  if (dow < 0 || dow > 6 || h1Min <= h0Min || !Number.isFinite(startMs) || !Number.isFinite(stayHours)) {
     return { nowActive: false, crossesIntoActive: false, firstOnMs: null, firstOffMs: null };
   }
-  const isAt = (ms: number) => {
-    const p = toArtParts(ms);
-    return p.dow === dow && p.minuteOfDay >= h0Min && p.minuteOfDay < h1Min;
-  };
-  const stepMs = 10 * 60_000;
-  const endMs = startMs + Math.round(stayHours * 60) * 60_000;
-  const nowActive = isAt(startMs);
-  let prev = nowActive;
+  const endMs = startMs + Math.max(0, Math.round(stayHours * 60)) * 60_000;
+  const startParts = toArtParts(startMs);
+  const nowActive = startParts.dow === dow && startParts.minuteOfDay >= h0Min && startParts.minuteOfDay < h1Min;
+  const startArtDayMidnightMs =
+    Date.UTC(startParts.year, startParts.month - 1, startParts.day, 3, 0, 0, 0);
+  const maxDays = Math.min(31, Math.ceil(Math.max(0, endMs - startMs) / 86_400_000) + 2);
   let firstOnMs: number | null = null;
   let firstOffMs: number | null = null;
-  let t = startMs;
-  while (t < endMs) {
-    const nextB = Math.min(endMs, Math.floor(t / stepMs) * stepMs + stepMs);
-    const active = isAt(t);
-    if (!prev && active && firstOnMs === null) firstOnMs = t;
-    if (prev && !active && firstOffMs === null) firstOffMs = t;
-    prev = active;
-    t = nextB;
+
+  for (let dayOffset = 0; dayOffset < maxDays; dayOffset++) {
+    const dayMidnightMs = startArtDayMidnightMs + dayOffset * 86_400_000;
+    const dayDow = (startParts.dow + dayOffset) % 7;
+    if (dayDow !== dow) continue;
+    const winStartMs = dayMidnightMs + h0Min * 60_000;
+    const winEndMs = dayMidnightMs + h1Min * 60_000;
+    if (nowActive && dayOffset === 0) {
+      if (winEndMs < endMs) {
+        firstOffMs = winEndMs;
+      }
+    } else if (winStartMs > startMs && winStartMs < endMs) {
+      if (firstOnMs === null) firstOnMs = winStartMs;
+      if (winEndMs < endMs && firstOffMs === null) firstOffMs = winEndMs;
+      break;
+    }
   }
+
   return {
     nowActive,
     crossesIntoActive: !nowActive && firstOnMs !== null,

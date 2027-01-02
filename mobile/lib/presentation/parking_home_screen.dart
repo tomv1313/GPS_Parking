@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:baquia_android_engine/baquia_android_engine.dart';
+import 'package:baquia_i18n_common/baquia_i18n_common.dart';
+import 'package:baquia_ui_kit/baquia_ui_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -163,13 +166,6 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _hapticAlerts = true;
   bool _soundAlerts = true;
   bool _offlineMode = false;
-
-  // OLED Auto-Dim timer & dimmed state
-  Timer? _autoDimTimer;
-  bool _isAutoDimmed = false;
-
-  // Back button double-tap timestamp
-  int _lastBackPressMs = 0;
 
   // Search, selection, GPS, and active parking session
   ParkingSearchAnchor? _searchAnchor;
@@ -357,22 +353,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         (_keepScreenOnMode == KeepScreenOnMode.activeSession &&
             _activeSession != null) ||
         _keepScreenOnMode == KeepScreenOnMode.charging;
+    unawaited(
+      BaquiaAndroidEngine()
+          .setKeepScreenOn(shouldKeepOn)
+          .catchError((_) => false),
+    );
     unawaited(_alarmService?.setKeepScreenOn(shouldKeepOn));
   }
 
   void _armAutoDimTimer() {
-    _autoDimTimer?.cancel();
-    _autoDimTimer = null;
-    if (_autoDimSeconds <= 0) {
-      if (_isAutoDimmed && mounted) setState(() => _isAutoDimmed = false);
-      return;
-    }
-    if (_isAutoDimmed && mounted) setState(() => _isAutoDimmed = false);
-    _autoDimTimer = Timer(Duration(seconds: _autoDimSeconds), () {
-      if (mounted && _autoDimSeconds > 0) {
-        setState(() => _isAutoDimmed = true);
-      }
-    });
+    // Managed declaratively by BaquiaOledAutoDimOverlay.
   }
 
   @override
@@ -391,7 +381,6 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _alarmService?.setNativeAuthCodeHandler(null);
     _clockTickTimer?.cancel();
-    _autoDimTimer?.cancel();
     _locationSub?.cancel();
     if (_isFullscreen) {
       unawaited(
@@ -2877,60 +2866,31 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     );
   }
 
-  Future<void> _handleBackPressed(ParkingStrings tr) async {
+  bool _dismissOverlaysBeforeExit() {
     if (_activeRoute != null) {
       _clearActiveRoute();
-      return;
+      return true;
     }
     if (_selectedFeature != null) {
       _handleSelectFeatures(const []);
-      return;
+      return true;
     }
     if (_isFullscreen) {
       _toggleFullscreen();
-      return;
+      return true;
     }
     if (_reportPickMode) {
       setState(() => _reportPickMode = false);
-      return;
+      return true;
     }
-    switch (_backExitBehavior) {
-      case BackExitBehavior.instant:
-        await SystemNavigator.pop();
-        return;
-      case BackExitBehavior.doubleTap:
-        final now = DateTime.now().millisecondsSinceEpoch;
-        if (now - _lastBackPressMs <= 2000) {
-          await SystemNavigator.pop();
-        } else {
-          _lastBackPressMs = now;
-          _showSnack(tr.s('backExitToast'), duration: const Duration(seconds: 2));
-        }
-        return;
-      case BackExitBehavior.confirmDialog:
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(tr.s('backExitConfirmTitle')),
-            content: Text(tr.s('backExitConfirmBody')),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(tr.s('cancel')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text(tr.s('exit')),
-              ),
-            ],
-          ),
-        );
-        if (ok == true) {
-          await SystemNavigator.pop();
-        }
-        return;
-    }
+    return false;
   }
+
+  BaquiaBackExitBehavior get _kitBackExitBehavior => switch (_backExitBehavior) {
+        BackExitBehavior.instant => BaquiaBackExitBehavior.immediate,
+        BackExitBehavior.confirmDialog => BaquiaBackExitBehavior.confirmDialog,
+        BackExitBehavior.doubleTap => BaquiaBackExitBehavior.doubleTap,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -3019,18 +2979,21 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         systemNavigationBarDividerColor: Colors.transparent,
         systemNavigationBarContrastEnforced: false,
       ),
-      child: PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            unawaited(_handleBackPressed(tr));
-          }
-        },
+      child: BaquiaBackExitGuard(
+        behavior: _kitBackExitBehavior,
+        dismissOverlaysFirst: true,
+        onDismissOverlayFirst: _dismissOverlaysBeforeExit,
+        pressAgainMessage: tr.s('backExitToast'),
+        dialogTitle: tr.s('backExitConfirmTitle'),
+        dialogBody: tr.s('backExitConfirmBody'),
+        cancelLabel: BaquiaSharedStrings.forCode(lang.code).cancelAction,
+        confirmLabel: tr.s('exit'),
         child: Scaffold(
           backgroundColor: navBarBg,
-          body: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) => _armAutoDimTimer(),
+          body: BaquiaOledAutoDimOverlay(
+            autoDimSeconds: _autoDimSeconds,
+            enabled: _autoDimSeconds > 0,
+            dimOpacity: 0.54,
             child: Stack(
               children: [
               if (_pmtilesUrl == null)
@@ -3373,96 +3336,81 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                     if (!_selectionCardExpanded)
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 12, bottom: 10),
-                          child: Column(
-                            key: const ValueKey('map-right-controls'),
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!_isFullscreen) ...[
-                                _RoundMapButton(
-                                  key: const ValueKey('fullscreen-toggle-btn'),
-                                  icon: Icons.fullscreen_rounded,
-                                  tooltip: tr.s('fullscreenEnter'),
-                                  isDark: darkMode,
-                                  onPressed: _toggleFullscreen,
-                                ),
-                                const SizedBox(height: 8),
-                                _RoundMapButton(
-                                  key: const ValueKey('inspect-street-btn'),
-                                  icon: Icons.streetview_rounded,
-                                  tooltip: tr.s('inspectStreetBtn'),
-                                  isDark: darkMode,
-                                  highlighted: selectedFeat is SelectedPoint,
-                                  onPressed: _handleInspectCurrentPoint,
-                                ),
-                                const SizedBox(height: 8),
-                                _RoundMapButton(
-                                  key: const ValueKey('report-sign-btn'),
-                                  icon: _reportPickMode
-                                      ? Icons.close_rounded
-                                      : Icons.flag_rounded,
-                                  tooltip: _reportPickMode
-                                      ? tr.s('reportSignCancel')
-                                      : tr.s('reportSignTooltip'),
-                                  isDark: darkMode,
-                                  highlighted: _reportPickMode,
-                                  onPressed: _handleToggleReportPickMode,
-                                ),
-                                const SizedBox(height: 8),
-                                if (_activeSession == null) ...[
-                                  _RoundMapButton(
-                                    icon: Icons.directions_car_filled_rounded,
-                                    tooltip: tr.s('parkHere'),
-                                    isDark: darkMode,
-                                    highlighted: true,
-                                    onPressed: () => _openParkHereFlow(
-                                      vereda: selectedFeat is SelectedVereda
-                                          ? selectedFeat
-                                          : null,
-                                      point: selectedFeat is SelectedPoint
-                                          ? selectedFeat
-                                          : null,
-                                    ),
+                        child: BaquiaRightActionRail(
+                          key: const ValueKey('map-right-controls'),
+                          spacing: 8,
+                          buttonSize: 44,
+                          rightPadding: 12,
+                          extraBottomPadding: 10,
+                          actions: <BaquiaRailAction>[
+                            if (!_isFullscreen) ...[
+                              BaquiaRailAction(
+                                key: const ValueKey('fullscreen-toggle-btn'),
+                                icon: Icons.fullscreen_rounded,
+                                tooltip: tr.s('fullscreenEnter'),
+                                onPressed: _toggleFullscreen,
+                              ),
+                              BaquiaRailAction(
+                                key: const ValueKey('inspect-street-btn'),
+                                icon: Icons.streetview_rounded,
+                                tooltip: tr.s('inspectStreetBtn'),
+                                active: selectedFeat is SelectedPoint,
+                                onPressed: _handleInspectCurrentPoint,
+                              ),
+                              BaquiaRailAction(
+                                key: const ValueKey('report-sign-btn'),
+                                icon: _reportPickMode
+                                    ? Icons.close_rounded
+                                    : Icons.flag_rounded,
+                                tooltip: _reportPickMode
+                                    ? tr.s('reportSignCancel')
+                                    : tr.s('reportSignTooltip'),
+                                active: _reportPickMode,
+                                onPressed: _handleToggleReportPickMode,
+                              ),
+                              if (_activeSession == null)
+                                BaquiaRailAction(
+                                  icon: Icons.directions_car_filled_rounded,
+                                  tooltip: tr.s('parkHere'),
+                                  active: true,
+                                  onPressed: () => _openParkHereFlow(
+                                    vereda: selectedFeat is SelectedVereda
+                                        ? selectedFeat
+                                        : null,
+                                    point: selectedFeat is SelectedPoint
+                                        ? selectedFeat
+                                        : null,
                                   ),
-                                  const SizedBox(height: 8),
-                                ],
-                              ],
-                              if (_mapOrientation ==
-                                  MapOrientation.headingUp) ...[
-                                _RoundMapButton(
-                                  key: const ValueKey('map-north-reset-btn'),
-                                  icon: Icons.explore_rounded,
-                                  tooltip: tr.s('mapNorthReset'),
-                                  isDark: darkMode,
-                                  highlighted: true,
-                                  onPressed: () => _mapHandle?.resetNorth(),
                                 ),
-                                const SizedBox(height: 8),
-                              ],
-                              _RoundMapButton(
-                                icon: Icons.location_city_rounded,
-                                tooltip: tr.s('centerCaba'),
-                                isDark: darkMode,
-                                onPressed: () {
-                                  _mapHandle?.flyTo(
-                                    defaultCabaView.lng,
-                                    defaultCabaView.lat,
-                                    zoom: defaultCabaView.zoom,
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 8),
-                              _RoundMapButton(
-                                icon: Icons.my_location_rounded,
-                                tooltip: tr.s('centerGps'),
-                                isDark: darkMode,
-                                loading: _locating,
-                                highlighted: _userLocation != null,
-                                onPressed: _handleCenterOnGps,
-                              ),
                             ],
-                          ),
+                            if (_mapOrientation == MapOrientation.headingUp)
+                              BaquiaRailAction(
+                                key: const ValueKey('map-north-reset-btn'),
+                                icon: Icons.explore_rounded,
+                                tooltip: tr.s('mapNorthReset'),
+                                active: true,
+                                onPressed: () => _mapHandle?.resetNorth(),
+                              ),
+                            BaquiaRailAction(
+                              icon: Icons.location_city_rounded,
+                              tooltip: tr.s('centerCaba'),
+                              onPressed: () {
+                                _mapHandle?.flyTo(
+                                  defaultCabaView.lng,
+                                  defaultCabaView.lat,
+                                  zoom: defaultCabaView.zoom,
+                                );
+                              },
+                            ),
+                            BaquiaRailAction(
+                              icon: _locating
+                                  ? Icons.hourglass_top_rounded
+                                  : Icons.my_location_rounded,
+                              tooltip: tr.s('centerGps'),
+                              active: _userLocation != null,
+                              onPressed: _locating ? null : _handleCenterOnGps,
+                            ),
+                          ],
                         ),
                       ),
                     if (_activeRoute != null &&
@@ -3640,12 +3588,6 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                 ),
               ),
             ),
-            if (_isAutoDimmed)
-              const Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(color: Color(0x88000000)),
-                ),
-              ),
             ],
           ),
         ),

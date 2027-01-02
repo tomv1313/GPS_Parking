@@ -439,11 +439,11 @@ export function sanitizePreferences(raw: unknown): StoredPreferences {
   if (typeof p.unitSystem === 'string' && VALID_UNIT_SYSTEMS.has(p.unitSystem as UnitSystem)) {
     out.unitSystem = p.unitSystem as UnitSystem;
   }
-  if (
-    typeof p.backExitBehavior === 'string' &&
-    VALID_BACK_EXITS.has(p.backExitBehavior as BackExitBehavior)
-  ) {
-    out.backExitBehavior = p.backExitBehavior as BackExitBehavior;
+  if (typeof p.backExitBehavior === 'string') {
+    const normBackExit = normalizeCrossAppBackExit(p.backExitBehavior);
+    if (normBackExit) {
+      out.backExitBehavior = normBackExit;
+    }
   }
 
   if (typeof p.stayHours === 'number' && Number.isFinite(p.stayHours) && p.stayHours >= 1 && p.stayHours <= 24) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMobileAuthBridge, MOBILE_LINK_CODE_TTL_MS } from '../server/mobileAuthBridge.mjs';
+import { createMobileAuthBridge, MOBILE_LINK_CODE_TTL_MS } from '@baquia/kit/server-kit';
 
 test('mobileAuthBridge issues single-use 6-char codes and sanitizes alias', () => {
   let now = 1_798_500_000_000;

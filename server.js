@@ -6,12 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createFirebaseTokenVerifier,
+  createMobileAuthBridge,
   createRateLimiter,
   getClientIp,
   registerMobileAuthRoutes,
 } from '@baquia/kit/server-kit';
 import { validateParkingReportWithMapillary } from './server/mapillaryValidator.mjs';
-import { createMobileAuthBridge } from './server/mobileAuthBridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');

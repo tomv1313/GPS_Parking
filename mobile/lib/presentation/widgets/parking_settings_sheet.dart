@@ -2701,55 +2701,28 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr.s('cloudBackupTitle'),
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  widget.authSession == null
-                      ? tr.s('cloudBackupNeedsLogin')
-                      : tr.s('cloudBackupSub'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('settings-cloud-backup-btn'),
-                      onPressed: (widget.authSession == null ||
-                              _offlineMode ||
-                              _cloudBusy ||
-                              widget.onBackupPreferencesToCloud == null)
-                          ? null
-                          : () => _handleCloudBackup(tr),
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                      label: Text(tr.s('cloudBackupBtn')),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('settings-cloud-restore-btn'),
-                      onPressed: (widget.authSession == null ||
-                              _offlineMode ||
-                              _cloudBusy ||
-                              widget.onRestorePreferencesFromCloud == null)
-                          ? null
-                          : () => _handleCloudRestore(tr),
-                      icon: const Icon(Icons.cloud_download_outlined, size: 17),
-                      label: Text(tr.s('cloudRestoreBtn')),
-                    ),
-                  ],
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: BaquiaCloudBackupCard(
+              title: tr.s('cloudBackupTitle'),
+              subtitle: widget.authSession == null
+                  ? tr.s('cloudBackupNeedsLogin')
+                  : tr.s('cloudBackupSub'),
+              busy: _cloudBusy,
+              signedIn: widget.authSession != null,
+              backupLabel: tr.s('cloudBackupBtn'),
+              onBackup: (widget.authSession == null ||
+                      _offlineMode ||
+                      _cloudBusy ||
+                      widget.onBackupPreferencesToCloud == null)
+                  ? null
+                  : () => _handleCloudBackup(tr),
+              restoreLabel: tr.s('cloudRestoreBtn'),
+              onRestore: (widget.authSession == null ||
+                      _offlineMode ||
+                      _cloudBusy ||
+                      widget.onRestorePreferencesFromCloud == null)
+                  ? null
+                  : () => _handleCloudRestore(tr),
             ),
           ),
         ],

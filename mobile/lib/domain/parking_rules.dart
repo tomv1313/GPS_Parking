@@ -126,14 +126,22 @@ ArtParts toArtParts(int epochMs) {
 
 /// Convert an ART `YYYY-MM-DD` + `HH:MM` wall-clock time into UTC epoch milliseconds.
 int artDateTimeToEpochMs(String isoDate, String timeHHMM) {
-  final dateParts = isoDate.split('-').map((s) => int.tryParse(s) ?? 0).toList();
-  final timeParts =
-      timeHHMM.split(':').map((s) => int.tryParse(s) ?? 0).toList();
-  final y = dateParts.isNotEmpty ? dateParts[0] : 0;
-  final m = dateParts.length > 1 && dateParts[1] > 0 ? dateParts[1] : 1;
-  final d = dateParts.length > 2 && dateParts[2] > 0 ? dateParts[2] : 1;
-  final hh = timeParts.isNotEmpty ? timeParts[0] : 0;
-  final mm = timeParts.length > 1 ? timeParts[1] : 0;
+  final dateMatch =
+      RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(isoDate.trim());
+  final timeMatch = RegExp(r'^(\d{1,2}):(\d{1,2})$').firstMatch(timeHHMM.trim());
+  if (dateMatch == null || timeMatch == null) return 0;
+  final y = int.tryParse(dateMatch.group(1)!) ?? 0;
+  final m = int.tryParse(dateMatch.group(2)!) ?? 0;
+  final d = int.tryParse(dateMatch.group(3)!) ?? 0;
+  final hh = int.tryParse(timeMatch.group(1)!) ?? -1;
+  final mm = int.tryParse(timeMatch.group(2)!) ?? -1;
+  if (m < 1 || m > 12 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return 0;
+  }
+  final check = DateTime.utc(y, m, d, 12);
+  if (check.year != y || check.month != m || check.day != d) {
+    return 0;
+  }
   // UTC time = ART time + 3 hours
   return DateTime.utc(y, m, d, hh + 3, mm).millisecondsSinceEpoch;
 }
@@ -306,26 +314,41 @@ FeriaWindowResult evalFeriaWindow(
       firstOffMs: null,
     );
   }
-  bool isAt(int ms) {
-    final p = toArtParts(ms);
-    return p.dow == dow && p.minuteOfDay >= h0Min && p.minuteOfDay < h1Min;
-  }
-
-  const stepMs = 10 * 60000;
-  final endMs = startMs + (stayHours * 60).round() * 60000;
-  final nowActive = isAt(startMs);
-  var prev = nowActive;
+  final endMs = startMs + math.max(0, (stayHours * 60).round()) * 60000;
+  final startParts = toArtParts(startMs);
+  final nowActive = startParts.dow == dow &&
+      startParts.minuteOfDay >= h0Min &&
+      startParts.minuteOfDay < h1Min;
+  final startArtDayMidnightMs = DateTime.utc(
+    startParts.year,
+    startParts.month,
+    startParts.day,
+    3,
+  ).millisecondsSinceEpoch;
+  final maxDays =
+      math.min(31, (math.max(0, endMs - startMs) / 86400000).ceil() + 2);
   int? firstOnMs;
   int? firstOffMs;
-  var t = startMs;
-  while (t < endMs) {
-    final nextB = math.min(endMs, (t / stepMs).floor() * stepMs + stepMs);
-    final active = isAt(t);
-    if (!prev && active && firstOnMs == null) firstOnMs = t;
-    if (prev && !active && firstOffMs == null) firstOffMs = t;
-    prev = active;
-    t = nextB;
+
+  for (var dayOffset = 0; dayOffset < maxDays; dayOffset++) {
+    final dayMidnightMs = startArtDayMidnightMs + dayOffset * 86400000;
+    final dayDow = (startParts.dow + dayOffset) % 7;
+    if (dayDow != dow) continue;
+    final winStartMs = dayMidnightMs + h0Min * 60000;
+    final winEndMs = dayMidnightMs + h1Min * 60000;
+    if (nowActive && dayOffset == 0) {
+      if (winEndMs < endMs) {
+        firstOffMs = winEndMs;
+      }
+    } else if (winStartMs > startMs && winStartMs < endMs) {
+      firstOnMs ??= winStartMs;
+      if (winEndMs < endMs && firstOffMs == null) {
+        firstOffMs = winEndMs;
+      }
+      break;
+    }
   }
+
   return FeriaWindowResult(
     nowActive: nowActive,
     crossesIntoActive: !nowActive && firstOnMs != null,

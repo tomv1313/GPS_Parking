@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:baquia_core/baquia_core.dart'
+    show BaquiaClockSnapshot, BaquiaClockSource;
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' as http_parser;
 
@@ -165,19 +167,26 @@ class OfficialClockService {
     if (uri == null) return _status;
 
     final tReq = _monotonicNowMs();
+    final tSendWall = _wallClockNowMs();
     try {
       final res = await _httpClient
           .get(uri, headers: const {'Cache-Control': 'no-store'})
           .timeout(requestTimeout);
-      final rttHalf = (_monotonicNowMs() - tReq) / 2.0;
+      final elapsed = math.max(0, _monotonicNowMs() - tReq);
+      final tRecvWall = tSendWall + elapsed;
       if (res.statusCode >= 200 && res.statusCode < 300) {
         try {
           final decoded = jsonDecode(res.body);
           if (decoded is Map<String, dynamic>) {
             final serverTimeMs = decoded['serverTimeMs'];
             if (serverTimeMs is num && serverTimeMs.isFinite) {
+              final snap = BaquiaClockSnapshot.fromServerSample(
+                clientSendMs: tSendWall,
+                clientRecvMs: tRecvWall,
+                serverNowMs: serverTimeMs.round(),
+              );
               return applyExternalSync(
-                (serverTimeMs + rttHalf).round(),
+                tRecvWall + snap.offsetMs,
                 ClockSource.server,
               );
             }
@@ -189,8 +198,13 @@ class OfficialClockService {
         if (dateHdr != null && dateHdr.isNotEmpty) {
           try {
             final parsed = http_parser.parseHttpDate(dateHdr);
+            final snap = BaquiaClockSnapshot.fromServerSample(
+              clientSendMs: tSendWall,
+              clientRecvMs: tRecvWall,
+              serverNowMs: parsed.millisecondsSinceEpoch,
+            );
             return applyExternalSync(
-              (parsed.millisecondsSinceEpoch + rttHalf).round(),
+              tRecvWall + snap.offsetMs,
               ClockSource.server,
             );
           } catch (_) {
@@ -219,13 +233,17 @@ class OfficialClockService {
     if (_status.source == ClockSource.server) {
       return _status;
     }
-    if (gpsEpochMs < minValidEpochMs) {
+    final nowWall = _wallClockNowMs();
+    final merged = const BaquiaClockSnapshot.device().mergeGpsTimestamp(
+      gpsEpochMs: gpsEpochMs,
+      localEpochMs: nowWall,
+    );
+    if (merged.source != BaquiaClockSource.gps || gpsEpochMs < minValidEpochMs) {
       return _status;
     }
     if (_status.source == ClockSource.gps &&
         _monotonicNowMs() - _anchorMonotonicMs < gpsResyncMinIntervalMs &&
-        ((gpsEpochMs - _wallClockNowMs()) - _status.skewMs).abs() <
-            gpsSkewChangeThresholdMs) {
+        (merged.offsetMs - _status.skewMs).abs() < gpsSkewChangeThresholdMs) {
       return _status;
     }
     return applyExternalSync(gpsEpochMs, ClockSource.gps);
