@@ -1,0 +1,141 @@
+name: Build Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      format:
+        description: Artifact format to build
+        type: choice
+        default: apk-arm64
+        options:
+          - apk-arm64
+          - apk-universal
+          - appbundle
+      allow_debug_signing:
+        description: Fallback to debug signing when keystore secrets are not configured
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_android_release:
+    name: Android Release Build (${{ inputs.format || 'apk-arm64' }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure Android signing
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ALLOW_DEBUG_SIGNING: ${{ inputs.allow_debug_signing }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ] && [ -n "$STORE_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            cat <<EOF > android/key.properties
+          storePassword=${STORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=${RUNNER_TEMP}/release.keystore
+          EOF
+            echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
+            echo "Using release keystore from repository secrets."
+          else
+            if [ "$ALLOW_DEBUG_SIGNING" != "true" ]; then
+              echo "::error::Release keystore secrets are missing and allow_debug_signing is false."
+              exit 1
+            fi
+            echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "BAQUIA_ALLOW_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
+            echo "No release keystore secrets configured; using debug-signing fallback for testing."
+          fi
+
+      - name: Build Android release artifact
+        id: build
+        env:
+          BUILD_FORMAT: ${{ inputs.format || 'apk-arm64' }}
+          APP_PREFIX: GPS_Parking
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(awk '/^version:/ {print $2; exit}' pubspec.yaml | cut -d+ -f1)
+          OUT_DIR="${GITHUB_WORKSPACE}/release-artifacts"
+          mkdir -p "$OUT_DIR"
+
+          case "$BUILD_FORMAT" in
+            apk-arm64)
+              flutter build apk --release --target-platform android-arm64
+              TARGET_FILE="${APP_PREFIX}_v${VERSION_NAME}_arm64-v8a.apk"
+              cp build/app/outputs/flutter-apk/app-release.apk "${OUT_DIR}/${TARGET_FILE}"
+              ;;
+            apk-universal)
+              flutter build apk --release
+              TARGET_FILE="${APP_PREFIX}_v${VERSION_NAME}_universal.apk"
+              cp build/app/outputs/flutter-apk/app-release.apk "${OUT_DIR}/${TARGET_FILE}"
+              ;;
+            appbundle)
+              flutter build appbundle --release
+              TARGET_FILE="${APP_PREFIX}_v${VERSION_NAME}.aab"
+              cp build/app/outputs/bundle/release/app-release.aab "${OUT_DIR}/${TARGET_FILE}"
+              ;;
+            *)
+              echo "::error::Unsupported format: $BUILD_FORMAT"
+              exit 1
+              ;;
+          esac
+
+          (cd "$OUT_DIR" && sha256sum "$TARGET_FILE" > SHA256SUMS.txt)
+          FILE_SIZE=$(du -h "${OUT_DIR}/${TARGET_FILE}" | cut -f1)
+          SHA256=$(awk '{print $1}' "${OUT_DIR}/SHA256SUMS.txt")
+
+          echo "artifact_name=${APP_PREFIX}_v${VERSION_NAME}_${BUILD_FORMAT}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ${APP_PREFIX} Android Release Build"
+            echo "- **File:** \`${TARGET_FILE}\`"
+            echo "- **Format:** \`${BUILD_FORMAT}\`"
+            echo "- **Signing:** \`${{ steps.signing.outputs.mode }}\`"
+            echo "- **Size:** ${FILE_SIZE}"
+            echo "- **SHA-256:** \`${SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary signing files
+        if: always()
+        run: rm -f android/key.properties "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.artifact_name }}
+          path: ${{ github.workspace }}/release-artifacts/*
+          retention-days: 30
+          if-no-files-found: error
