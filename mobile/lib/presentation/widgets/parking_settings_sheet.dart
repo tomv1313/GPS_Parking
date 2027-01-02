@@ -1,3 +1,4 @@
+import 'package:baquia_settings_ui/baquia_settings_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,13 +9,12 @@ import '../../services/official_clock_service.dart';
 import '../../services/parking_alarm_service.dart';
 import '../../services/parking_cloud_service.dart';
 
-/// Full-featured Settings screen mirroring Web `SettingsModal.tsx` with all 15
-/// cross-app Baquía settings (live search, ES/EN/PT language, System/Light/Dark +
-/// AMOLED Black, UI scale, high contrast, back-exit behavior, reorderable layer
-/// chips, quick alert profiles, tone/vibration/TTS + Test Alarm, confirm before
-/// "I left", vehicle profile + Resident MiBA 300 m home anchor, cloud preferences
-/// backup/restore, search history, Decimal/DMS coords, map orientation, and
-/// offline CABA useful phone numbers).
+/// Full-featured Settings screen built on the shared `baquia_settings_ui`
+/// modular kit so every panel, card, selector, switch, slider, and diagnostics
+/// view matches Baquía Alarma GPS (`GPS_Alarm`) 100%, while including all
+/// Baquía Estacionar capabilities (Spotify-style drag-to-reorder layer chips,
+/// 3 editable alert profiles, Resident MiBA 300 m, vehicle profile, cloud
+/// backup, and offline CABA emergency numbers).
 class ParkingSettingsScreen extends StatefulWidget {
   const ParkingSettingsScreen({
     super.key,
@@ -81,7 +81,6 @@ class ParkingSettingsScreen extends StatefulWidget {
 }
 
 class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
-  static const List<int> _radiusPresets = [200, 400, 600, 1000, 1500, 2000];
   static const List<int> _leadPresets = [10, 15, 20, 30, 45, 60];
   static const List<int> _secondaryLeadPresets = [5, 10, 15, 30];
   static const List<int> _nightHourPresets = [20, 21, 22];
@@ -92,9 +91,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   static const List<int> _windKmhPresets = [35, 45, 60];
   static const List<int> _budgetArsPresets = [2000, 3000, 5000, 10000];
 
-  final TextEditingController _searchController = TextEditingController();
   final TextEditingController _btDeviceController = TextEditingController();
-  String _searchQuery = '';
 
   late bool _darkMode;
   late ThemeModePref _themeMode;
@@ -190,20 +187,20 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   @override
   void dispose() {
     _rev.dispose();
-    _searchController.dispose();
     _btDeviceController.dispose();
     super.dispose();
   }
 
   void _syncFromProps(bool darkMode, StoredPreferences p) {
     _darkMode = darkMode;
-    _themeMode = p.themeMode ?? (darkMode ? ThemeModePref.dark : ThemeModePref.light);
+    _themeMode =
+        p.themeMode ?? (darkMode ? ThemeModePref.dark : ThemeModePref.light);
     _amoledBlack = p.amoledBlack ?? false;
     _languagePref = p.language ?? AppLanguagePreference.system;
     _keepScreenOnMode = p.keepScreenOnMode ?? KeepScreenOnMode.never;
     _autoDimSeconds = p.autoDimSeconds ?? 0;
     _preferredNavApp = p.preferredNavApp ?? PreferredNavApp.ask;
-    _ttsSpeechRate = p.ttsSpeechRate ?? 1.0;
+    _ttsSpeechRate = (p.ttsSpeechRate ?? 1.0).clamp(0.75, 1.4);
     _ttsVoiceName = p.ttsVoiceName;
     _ttsAudioDucking = p.ttsAudioDucking ?? true;
     _ttsAudioChannel = p.ttsAudioChannel ?? TtsAudioChannel.navigation;
@@ -358,25 +355,6 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       ? '${(m / 1000).toStringAsFixed(m % 1000 == 0 ? 0 : 1)} km'
       : '$m m';
 
-  String _normSearch(String raw) {
-    return raw
-        .toLowerCase()
-        .replaceAll('á', 'a')
-        .replaceAll('à', 'a')
-        .replaceAll('â', 'a')
-        .replaceAll('ã', 'a')
-        .replaceAll('é', 'e')
-        .replaceAll('ê', 'e')
-        .replaceAll('í', 'i')
-        .replaceAll('ó', 'o')
-        .replaceAll('ô', 'o')
-        .replaceAll('õ', 'o')
-        .replaceAll('ú', 'u')
-        .replaceAll('ü', 'u')
-        .replaceAll('ç', 'c')
-        .replaceAll('ñ', 'n');
-  }
-
   void _toggleVisibleChip(LayerChipKey chip) {
     final exists = _visibleLayerChips.contains(chip);
     final next = exists
@@ -388,12 +366,17 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     _patch(StoredPreferences(visibleLayerChips: next));
   }
 
-  void _moveChip(int index, int delta) {
-    final nextIndex = index + delta;
-    if (nextIndex < 0 || nextIndex >= _layerChipOrder.length) return;
+  void _reorderChip(int oldIndex, int newIndex) {
+    if (oldIndex < 0 ||
+        oldIndex >= _layerChipOrder.length ||
+        newIndex < 0 ||
+        newIndex >= _layerChipOrder.length ||
+        oldIndex == newIndex) {
+      return;
+    }
     final next = List<LayerChipKey>.from(_layerChipOrder);
-    final item = next.removeAt(index);
-    next.insert(nextIndex, item);
+    final item = next.removeAt(oldIndex);
+    next.insert(newIndex, item);
     setState(() => _layerChipOrder = next);
     _patch(StoredPreferences(layerChipOrder: next));
   }
@@ -456,12 +439,23 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     bool? hapticAlerts,
     bool? ttsAlerts,
   }) {
+    // Safety guardrail: enabling "Solo vibración" guarantees vibration is active
+    // rather than producing a completely silent + non-vibrating alarm.
+    var effectiveHaptic = hapticAlerts;
+    var effectiveVibPattern = vibrationPattern;
+    if (vibrationOnly == true) {
+      effectiveHaptic = true;
+      if ((effectiveVibPattern ?? _vibrationPattern) == VibrationPattern.off) {
+        effectiveVibPattern = VibrationPattern.gentle;
+      }
+    }
+
     final nextCfg = _currentAlertConfig().copyWith(
       alarmTone: alarmTone,
-      vibrationPattern: vibrationPattern,
+      vibrationPattern: effectiveVibPattern,
       vibrationOnly: vibrationOnly,
       soundAlerts: soundAlerts,
-      hapticAlerts: hapticAlerts,
+      hapticAlerts: effectiveHaptic,
       ttsAlerts: ttsAlerts,
     );
     final nextProfiles = Map<AlertProfile, AlertProfileConfig>.from(
@@ -573,6 +567,9 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         vibrationPattern: _vibrationPattern,
         vibrationOnly: _vibrationOnly,
         ttsEnabled: _ttsAlerts,
+        ttsSpeechRate: _ttsSpeechRate,
+        ttsAudioDucking: _ttsAudioDucking,
+        ttsAudioChannel: _ttsAudioChannel,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -782,13 +779,10 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   }
 
   String _alertsSummary(ParkingStrings tr) {
-    final prof = switch (_alertProfile) {
-      AlertProfile.soft => tr.s('alertProfileSoft'),
-      AlertProfile.medium => tr.s('alertProfileMedium'),
-      AlertProfile.intense => tr.s('alertProfileIntense'),
-    };
+    final prof = _alertProfileName(tr, _alertProfile);
     final rem = _remEnabled ? '${_remLeadMin}m' : 'OFF';
-    final mode = _vibrationOnly ? tr.s('vibrationOnlyTitle').split(' ').first : prof;
+    final mode =
+        _vibrationOnly ? tr.s('vibrationOnlyTitle').split(' ').first : prof;
     return '$mode · ${tr.s('defaultStayTitle').split(' ').first} ${_stayHours}h · $rem';
   }
 
@@ -801,7 +795,8 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     final orient = _mapOrientation == MapOrientation.headingUp
         ? tr.s('mapOrientHeading')
         : tr.s('mapOrientNorth');
-    final miba = _residentMibaEnabled ? 'MiBA 300 m' : _fmtRadius(_nearbyRadiusMeters);
+    final miba =
+        _residentMibaEnabled ? 'MiBA 300 m' : _fmtRadius(_nearbyRadiusMeters);
     return '$veh · $miba · $orient';
   }
 
@@ -828,23 +823,22 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
   void _openSection(BuildContext context, _ParkingSettingsSection section) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _ParkingSettingsCategoryPage(
-          rev: _rev,
-          titleBuilder: () {
+        builder: (_) => ValueListenableBuilder<int>(
+          valueListenable: _rev,
+          builder: (ctx, _, _) {
+            final theme = Theme.of(ctx);
             final tr = ParkingStrings(_effectiveLang);
-            return switch (section) {
+            final title = switch (section) {
               _ParkingSettingsSection.cloudOffline => tr.s('catCloudOffline'),
               _ParkingSettingsSection.alerts => tr.s('catAlerts'),
               _ParkingSettingsSection.vehicleMap => tr.s('catVehicleMap'),
               _ParkingSettingsSection.appearance => tr.s('catAppearance'),
-              _ParkingSettingsSection.contactsPrivacy => tr.s('catContactsLegal'),
-              _ParkingSettingsSection.aboutEcosystem => tr.s('catAboutEcosystem'),
+              _ParkingSettingsSection.contactsPrivacy =>
+                tr.s('catContactsLegal'),
+              _ParkingSettingsSection.aboutEcosystem =>
+                tr.s('catAboutEcosystem'),
             };
-          },
-          childrenBuilder: (ctx) {
-            final theme = Theme.of(ctx);
-            final tr = ParkingStrings(_effectiveLang);
-            return switch (section) {
+            final children = switch (section) {
               _ParkingSettingsSection.cloudOffline =>
                 _buildCloudOfflineChildren(ctx, theme, tr),
               _ParkingSettingsSection.alerts =>
@@ -858,146 +852,173 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               _ParkingSettingsSection.aboutEcosystem =>
                 _buildAboutEcosystemChildren(ctx, theme, tr),
             };
+            return BaquiaSettingsCategoryScaffold(
+              title: title,
+              children: children,
+            );
           },
         ),
       ),
     );
   }
 
-  List<_ParkingSearchEntry> _buildSearchCatalog(ParkingStrings tr) {
-    return <_ParkingSearchEntry>[
+  List<BaquiaSettingsSearchEntry> _buildSearchCatalog(
+    BuildContext context,
+    ParkingStrings tr,
+  ) {
+    BaquiaSettingsSearchEntry entry({
+      required String title,
+      required String categoryLabel,
+      required IconData icon,
+      required String keywords,
+      required _ParkingSettingsSection section,
+    }) {
+      return BaquiaSettingsSearchEntry(
+        title: title,
+        categoryLabel: categoryLabel,
+        icon: icon,
+        keywords: keywords,
+        onTap: () => _openSection(context, section),
+      );
+    }
+
+    return [
       // 1. Account, Cloud & Offline
-      _ParkingSearchEntry(
+      entry(
         title: tr.s('cloudBackupTitle'),
-        description: tr.s('cloudBackupSub'),
-        sectionTitle: tr.s('catCloudOffline'),
+        categoryLabel: tr.s('catCloudOffline'),
         icon: Icons.cloud_done_outlined,
-        keywords: 'google cuenta conta login account nube cloud backup restaurar restore',
+        keywords:
+            'google cuenta conta login account nube cloud backup restaurar restore',
         section: _ParkingSettingsSection.cloudOffline,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('offlineModeTitle')} · ${tr.s('wifiOnlyTitle')}',
-        description: '${tr.s('officialClockTitle')}, ${tr.s('searchHistoryTitle')}',
-        sectionTitle: tr.s('catCloudOffline'),
+        categoryLabel: tr.s('catCloudOffline'),
         icon: Icons.wifi_off_outlined,
-        keywords: 'offline sin conexion wifi datos ahorro reloj clock art historial history',
+        keywords:
+            'offline sin conexion wifi datos ahorro reloj clock art historial history',
         section: _ParkingSettingsSection.cloudOffline,
       ),
-      _ParkingSearchEntry(
-        title: '${tr.s('storageCacheTitle')} · ${tr.s('quickDiagnosticsTitle')}',
-        description: '${tr.s('clearCacheBtn')}, ${tr.s('jsonBackupTitle')}',
-        sectionTitle: tr.s('catCloudOffline'),
+      entry(
+        title:
+            '${tr.s('storageCacheTitle')} · ${tr.s('quickDiagnosticsTitle')}',
+        categoryLabel: tr.s('catCloudOffline'),
         icon: Icons.cleaning_services_outlined,
-        keywords: 'cache almacenamiento storage limpiar clear diagnostico diagnostics permisos json exportar importar reset',
+        keywords:
+            'cache almacenamiento storage limpiar clear diagnostico diagnostics permisos json exportar importar reset',
         section: _ParkingSettingsSection.cloudOffline,
       ),
       // 2. Alerts & Reminders
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('alertProfileTitle')} · ${tr.s('testAlarmBtn')}',
-        description: '${tr.s('alarmToneTitle')}, ${tr.s('vibrationPatternTitle')}, ${tr.s('vibrationOnlyTitle')}',
-        sectionTitle: tr.s('catAlerts'),
+        categoryLabel: tr.s('catAlerts'),
         icon: Icons.tune_rounded,
-        keywords: 'perfil profile suave medio intenso probar test testar tono tone vibracion vibration sonido sound alarma',
+        keywords:
+            'perfil profile suave medio intenso probar test testar tono tone vibracion vibration sonido sound alarma alarme',
         section: _ParkingSettingsSection.alerts,
       ),
-      _ParkingSearchEntry(
-        title: '${tr.s('autoReminderTitle')} · ${tr.s('escalatedRemindersTitle')}',
-        description: '${tr.s('defaultStayTitle')}, ${tr.s('defaultLeadTitle')}, ${tr.s('nightBeforeAlertTitle')}',
-        sectionTitle: tr.s('catAlerts'),
+      entry(
+        title:
+            '${tr.s('autoReminderTitle')} · ${tr.s('escalatedRemindersTitle')}',
+        categoryLabel: tr.s('catAlerts'),
         icon: Icons.notifications_active_outlined,
-        keywords: 'recordatorio reminder preaviso doble alarma estadia stay horas minutos noche feria fiab avenida',
+        keywords:
+            'recordatorio reminder preaviso doble alarma alarme estadia stay horas minutos noche feria fiab avenida',
         section: _ParkingSettingsSection.alerts,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('ttsAlertsTitle')} · ${tr.s('ttsSpeechRateTitle')}',
-        description: '${tr.s('ttsAudioDuckingTitle')}, ${tr.s('ttsAudioChannelTitle')}',
-        sectionTitle: tr.s('catAlerts'),
+        categoryLabel: tr.s('catAlerts'),
         icon: Icons.record_voice_over_outlined,
-        keywords: 'tts voz voice velocidad speech rate ducking atenuar musica canal channel audio',
+        keywords:
+            'tts voz voice velocidad speech rate ducking atenuar musica canal channel audio',
         section: _ParkingSettingsSection.alerts,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('btCarReminderTitle')} · ${tr.s('promptNotePhotoTitle')}',
-        description: '${tr.s('autoCalendarIcsTitle')}, ${tr.s('confirmFinishTitle')}, ${tr.s('androidPermissionsTitle')}',
-        sectionTitle: tr.s('catAlerts'),
+        categoryLabel: tr.s('catAlerts'),
         icon: Icons.bluetooth_connected_rounded,
-        keywords: 'bluetooth auto carro desconectar nota foto photo calendario ics confirmar salir permisos android',
+        keywords:
+            'bluetooth auto carro desconectar nota foto photo calendario ics confirmar salir permisos android',
         section: _ParkingSettingsSection.alerts,
       ),
       // 3. Vehicle, Filters & Map
-      _ParkingSearchEntry(
-        title: '${tr.s('vehicleProfileTitle')} · ${tr.s('preferredNavAppTitle')}',
-        description: '${tr.s('applyVehicleProfileTitle')}, Google Maps / Waze / Organic Maps / OsmAnd',
-        sectionTitle: tr.s('catVehicleMap'),
+      entry(
+        title:
+            '${tr.s('vehicleProfileTitle')} · ${tr.s('preferredNavAppTitle')}',
+        categoryLabel: tr.s('catVehicleMap'),
         icon: Icons.directions_car_outlined,
-        keywords: 'vehiculo vehicle auto moto utilitario carga navegador navigation google maps waze organic osmand',
+        keywords:
+            'vehiculo vehicle auto moto utilitario carga navegador navigation google maps waze organic osmand',
         section: _ParkingSettingsSection.vehicleMap,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('idealParkingTitle')} · ${tr.s('blinkayBudgetTitle')}',
-        description: '${tr.s('preferFreeTitle')}, ${tr.s('avoidNightCrimeTitle')}, ${tr.s('weatherThresholdsTitle')}',
-        sectionTitle: tr.s('catVehicleMap'),
+        categoryLabel: tr.s('catVehicleMap'),
         icon: Icons.shield_outlined,
-        keywords: 'gratis free medido blinkay presupuesto budget tope delito crime noche clima lluvia rain viento wind',
+        keywords:
+            'gratis free medido blinkay presupuesto budget tope delito crime noche clima lluvia rain viento wind',
         section: _ParkingSettingsSection.vehicleMap,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('residentMibaTitle')} · ${tr.s('nearbyFilterTitle')}',
-        description: '${tr.s('coordFormatTitle')}, ${tr.s('mapOrientationTitle')}',
-        sectionTitle: tr.s('catVehicleMap'),
+        categoryLabel: tr.s('catVehicleMap'),
         icon: Icons.home_outlined,
-        keywords: 'residente miba 300m domicilio radio cercano nearby coordenadas decimal dms brujula orientacion norte',
+        keywords:
+            'residente miba 300m domicilio radio cercano nearby coordenadas decimal dms brujula orientacion norte',
         section: _ParkingSettingsSection.vehicleMap,
       ),
       // 4. Appearance, Language & Interface
-      _ParkingSearchEntry(
-        title: '${tr.s('languageTitle')} · ${tr.s('themeModeTitle')} · ${tr.s('amoledTitle')}',
-        description: '${tr.s('uiScaleTitle')}, ${tr.s('highContrastTitle')}, ${tr.s('colorblindTitle')}',
-        sectionTitle: tr.s('catAppearance'),
+      entry(
+        title:
+            '${tr.s('languageTitle')} · ${tr.s('themeModeTitle')} · ${tr.s('amoledTitle')}',
+        categoryLabel: tr.s('catAppearance'),
         icon: Icons.palette_outlined,
-        keywords: 'idioma language espanol english portugues tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
+        keywords:
+            'idioma language espanol english portugues tema theme oscuro dark claro light amoled daltonismo colorblind okabe ito contraste escala',
         section: _ParkingSettingsSection.appearance,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('keepScreenOnTitle')} · ${tr.s('autoDimTitle')}',
-        description: '${tr.s('fullscreenSettingTitle')}, ${tr.s('backExitTitle')}, ${tr.s('reducedMotionTitle')}',
-        sectionTitle: tr.s('catAppearance'),
+        categoryLabel: tr.s('catAppearance'),
         icon: Icons.brightness_6_outlined,
-        keywords: 'pantalla screen encendida wake lock oled dim atenuar completa fullscreen atras back salir movimiento',
+        keywords:
+            'pantalla screen encendida wake lock oled dim atenuar completa fullscreen atras back salir movimiento',
         section: _ParkingSettingsSection.appearance,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: tr.s('visibleChipsTitle'),
-        description: '${tr.s('highlightSelectedTitle')} · ${_visibleLayerChips.length}/${LayerChipKey.values.length}',
-        sectionTitle: tr.s('catAppearance'),
+        categoryLabel: tr.s('catAppearance'),
         icon: Icons.layers_outlined,
-        keywords: 'chips capas layers orden order ochavas portones driveways reservas resaltar highlight',
+        keywords:
+            'chips capas layers orden order arrastrar drag spotify ochavas portones driveways reservas resaltar highlight',
         section: _ParkingSettingsSection.appearance,
       ),
       // 5. Contacts & Privacy
-      _ParkingSearchEntry(
+      entry(
         title: tr.s('cabaUsefulTitle'),
-        description: tr.s('cabaUsefulSub'),
-        sectionTitle: tr.s('catContactsLegal'),
+        categoryLabel: tr.s('catContactsLegal'),
         icon: Icons.emergency_outlined,
-        keywords: '147 911 107 103 grua acarreo whatsapp same policia defensa civil emergencia telefono',
+        keywords:
+            '147 911 107 103 grua acarreo whatsapp same policia defensa civil emergencia telefono',
         section: _ParkingSettingsSection.contactsPrivacy,
       ),
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('privacySectionTitle')} · ${tr.s('legalSectionTitle')}',
-        description: tr.s('privacyPolicyBtn'),
-        sectionTitle: tr.s('catContactsLegal'),
+        categoryLabel: tr.s('catContactsLegal'),
         icon: Icons.privacy_tip_outlined,
-        keywords: 'privacidad privacy politica fuentes legal mapillary gcba osm atribucion',
+        keywords:
+            'privacidad privacy politica fuentes legal mapillary gcba osm atribucion',
         section: _ParkingSettingsSection.contactsPrivacy,
       ),
       // 6. About & Ecosystem
-      _ParkingSearchEntry(
+      entry(
         title: '${tr.s('rateUsTitle')} · ${tr.s('ecosystemAppsTitle')}',
-        description: tr.s('repeatGuideBtn'),
-        sectionTitle: tr.s('catAboutEcosystem'),
+        categoryLabel: tr.s('catAboutEcosystem'),
         icon: Icons.apps_rounded,
-        keywords: 'valorar valoranos rate review play store baquia radar alarma estacionar ecosistema guia guide tutorial',
+        keywords:
+            'valorar valoranos rate review play store baquia radar alarma estacionar ecosistema guia guide tutorial licencias',
         section: _ParkingSettingsSection.aboutEcosystem,
       ),
     ];
@@ -1005,167 +1026,73 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final lang = _effectiveLang;
-    final tr = ParkingStrings(lang);
-
-    final normQuery = _normSearch(_searchQuery.trim());
-    final searchResults = normQuery.isEmpty
-        ? const <_ParkingSearchEntry>[]
-        : _buildSearchCatalog(tr).where((item) {
-            final haystack = _normSearch(
-              '${item.title} ${item.description} ${item.sectionTitle} ${item.keywords}',
-            );
-            return normQuery
-                .split(RegExp(r'\s+'))
-                .where((tok) => tok.isNotEmpty)
-                .every(haystack.contains);
-          }).toList(growable: false);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr.s('settingsScreenTitle')),
-      ),
-      body: SafeArea(
-        top: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
-          children: [
-            TextField(
-              key: const ValueKey('settings-search-input'),
-              controller: _searchController,
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                      )
-                    : null,
-                hintText: tr.s('settingsSearchHint'),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              onChanged: (v) => setState(() => _searchQuery = v),
-            ),
-            const SizedBox(height: 12),
-            if (normQuery.isNotEmpty) ...[
-              if (searchResults.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Center(
-                    child: Text(
-                      tr.s('settingsNoResults', {'query': _searchQuery.trim()}),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                for (final item in searchResults)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      leading: Icon(item.icon, color: scheme.primary),
-                      title: Text(
-                        item.title,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        '${item.sectionTitle} · ${item.description}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _openSection(context, item.section),
-                    ),
-                  ),
-            ] else ...[
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-cloud'),
-                icon: Icons.verified_user_outlined,
-                iconBg: scheme.primaryContainer,
-                iconColor: scheme.onPrimaryContainer,
-                title: tr.s('catCloudOffline'),
-                subtitle: _cloudOfflineSummary(tr),
-                onTap: () =>
-                    _openSection(context, _ParkingSettingsSection.cloudOffline),
-              ),
-              const SizedBox(height: 10),
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-alerts'),
-                icon: Icons.notifications_active_outlined,
-                iconBg: scheme.secondaryContainer,
-                iconColor: scheme.onSecondaryContainer,
-                title: tr.s('catAlerts'),
-                subtitle: _alertsSummary(tr),
-                onTap: () =>
-                    _openSection(context, _ParkingSettingsSection.alerts),
-              ),
-              const SizedBox(height: 10),
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-vehicle'),
-                icon: Icons.directions_car_outlined,
-                iconBg: scheme.tertiaryContainer,
-                iconColor: scheme.onTertiaryContainer,
-                title: tr.s('catVehicleMap'),
-                subtitle: _vehicleMapSummary(tr),
-                onTap: () =>
-                    _openSection(context, _ParkingSettingsSection.vehicleMap),
-              ),
-              const SizedBox(height: 10),
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-appearance'),
-                icon: Icons.palette_outlined,
-                iconBg: scheme.primaryContainer,
-                iconColor: scheme.onPrimaryContainer,
-                title: tr.s('catAppearance'),
-                subtitle: _appearanceSummary(tr),
-                onTap: () =>
-                    _openSection(context, _ParkingSettingsSection.appearance),
-              ),
-              const SizedBox(height: 10),
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-contacts'),
-                icon: Icons.emergency_outlined,
-                iconBg: scheme.errorContainer,
-                iconColor: scheme.onErrorContainer,
-                title: tr.s('catContactsLegal'),
-                subtitle: _contactsPrivacySummary(tr),
-                onTap: () => _openSection(
-                  context,
-                  _ParkingSettingsSection.contactsPrivacy,
-                ),
-              ),
-              const SizedBox(height: 10),
-              _ParkingSettingsHubTile(
-                key: const ValueKey('settings-hub-about'),
-                icon: Icons.info_outline,
-                iconBg: scheme.surfaceContainerHighest,
-                iconColor: scheme.onSurfaceVariant,
-                title: tr.s('catAboutEcosystem'),
-                subtitle: tr.s('catAboutEcosystemSub'),
-                onTap: () => _openSection(
-                  context,
-                  _ParkingSettingsSection.aboutEcosystem,
-                ),
-              ),
-            ],
-          ],
+    final tr = ParkingStrings(_effectiveLang);
+    return BaquiaSettingsHubScaffold(
+      title: tr.s('settingsScreenTitle'),
+      searchHint: tr.s('settingsSearchHint'),
+      searchFieldKey: const ValueKey('settings-search-input'),
+      noResultsTextBuilder: (q) => tr.s('settingsNoResults', {'query': q}),
+      searchEntries: _buildSearchCatalog(context, tr),
+      categories: [
+        BaquiaSettingsCategoryItem(
+          id: 'cloud',
+          tileKey: const ValueKey('settings-hub-cloud'),
+          icon: Icons.verified_user_outlined,
+          title: tr.s('catCloudOffline'),
+          subtitle: _cloudOfflineSummary(tr),
+          onTap: () =>
+              _openSection(context, _ParkingSettingsSection.cloudOffline),
         ),
-      ),
+        BaquiaSettingsCategoryItem(
+          id: 'alerts',
+          tileKey: const ValueKey('settings-hub-alerts'),
+          icon: Icons.notifications_active_outlined,
+          title: tr.s('catAlerts'),
+          subtitle: _alertsSummary(tr),
+          onTap: () => _openSection(context, _ParkingSettingsSection.alerts),
+        ),
+        BaquiaSettingsCategoryItem(
+          id: 'vehicle',
+          tileKey: const ValueKey('settings-hub-vehicle'),
+          icon: Icons.directions_car_outlined,
+          title: tr.s('catVehicleMap'),
+          subtitle: _vehicleMapSummary(tr),
+          onTap: () =>
+              _openSection(context, _ParkingSettingsSection.vehicleMap),
+        ),
+        BaquiaSettingsCategoryItem(
+          id: 'appearance',
+          tileKey: const ValueKey('settings-hub-appearance'),
+          icon: Icons.palette_outlined,
+          title: tr.s('catAppearance'),
+          subtitle: _appearanceSummary(tr),
+          onTap: () =>
+              _openSection(context, _ParkingSettingsSection.appearance),
+        ),
+        BaquiaSettingsCategoryItem(
+          id: 'contacts',
+          tileKey: const ValueKey('settings-hub-contacts'),
+          icon: Icons.emergency_outlined,
+          title: tr.s('catContactsLegal'),
+          subtitle: _contactsPrivacySummary(tr),
+          onTap: () =>
+              _openSection(context, _ParkingSettingsSection.contactsPrivacy),
+        ),
+        BaquiaSettingsCategoryItem(
+          id: 'about',
+          tileKey: const ValueKey('settings-hub-about'),
+          icon: Icons.info_outline_rounded,
+          title: tr.s('catAboutEcosystem'),
+          subtitle: tr.s('catAboutEcosystemSub'),
+          onTap: () =>
+              _openSection(context, _ParkingSettingsSection.aboutEcosystem),
+        ),
+      ],
     );
   }
 
   // =========================================================================
-  // SUB-PAGE 1: APPEARANCE, LANGUAGE & INTERFACE
+  // SUB-PAGE 1: APPEARANCE, LANGUAGE & INTERFACE (100% GPS_Alarm design)
   // =========================================================================
   List<Widget> _buildAppearanceChildren(
     BuildContext context,
@@ -1173,885 +1100,685 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     ParkingStrings tr,
   ) {
     return [
-            Text(
-              tr.s('languageTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+      BaquiaSettingsSectionHeader(tr.s('secThemeAndDisplay')),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsDropdownTile<AppLanguagePreference>(
+            icon: Icons.translate_rounded,
+            title: tr.s('languageTitle'),
+            dropdownKey: const ValueKey('settings-language-dropdown'),
+            value: _languagePref,
+            items: [
+              DropdownMenuItem(
+                value: AppLanguagePreference.system,
+                child: Text(tr.s('langSystem')),
               ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (AppLanguagePreference.system, tr.s('langSystem')),
-                  (AppLanguagePreference.es, tr.s('langEs')),
-                  (AppLanguagePreference.en, tr.s('langEn')),
-                  (AppLanguagePreference.pt, tr.s('langPt')),
-                ])
-                  ChoiceChip(
-                    key: ValueKey('settings-lang-${entry.$1.value}'),
-                    label: Text(entry.$2),
-                    selected: _languagePref == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _languagePref = entry.$1);
-                      _patch(StoredPreferences(language: entry.$1));
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              tr.s('themeModeTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+              DropdownMenuItem(
+                value: AppLanguagePreference.es,
+                child: Text(tr.s('langEs')),
               ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<ThemeModePref>(
-              segments: [
-                ButtonSegment(
-                  value: ThemeModePref.system,
-                  label: Text(tr.s('themeSystem')),
-                ),
-                ButtonSegment(
-                  value: ThemeModePref.light,
-                  label: Text(tr.s('themeLight')),
-                ),
-                ButtonSegment(
-                  value: ThemeModePref.dark,
-                  label: Text(tr.s('themeDark')),
-                ),
-              ],
-              selected: {_themeMode},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                final isDarkNow = next == ThemeModePref.dark ||
-                    (next == ThemeModePref.system &&
-                        MediaQuery.platformBrightnessOf(context) ==
-                            Brightness.dark);
-                setState(() {
-                  _themeMode = next;
-                  _darkMode = isDarkNow;
-                });
-                _patch(StoredPreferences(themeMode: next, darkMode: isDarkNow));
-              },
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-amoled-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _amoledBlack,
-              onChanged: (v) {
-                setState(() => _amoledBlack = v);
-                _patch(StoredPreferences(amoledBlack: v));
-              },
-              title: Text(tr.s('amoledTitle')),
-              subtitle: Text(tr.s('amoledSub')),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              tr.s('keepScreenOnTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+              DropdownMenuItem(
+                value: AppLanguagePreference.en,
+                child: Text(tr.s('langEn')),
               ),
-            ),
-            Text(
-              tr.s('keepScreenOnSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              DropdownMenuItem(
+                value: AppLanguagePreference.pt,
+                child: Text(tr.s('langPt')),
               ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (KeepScreenOnMode.never, tr.s('keepScreenNever')),
-                  (KeepScreenOnMode.activeSession, tr.s('keepScreenActive')),
-                  (KeepScreenOnMode.charging, tr.s('keepScreenCharging')),
-                  (KeepScreenOnMode.always, tr.s('keepScreenAlways')),
-                ])
-                  ChoiceChip(
-                    key: ValueKey('settings-keep-screen-${entry.$1.key}'),
-                    label: Text(entry.$2),
-                    selected: _keepScreenOnMode == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _keepScreenOnMode = entry.$1);
-                      _patch(StoredPreferences(keepScreenOnMode: entry.$1));
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('autoDimTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _languagePref = next);
+              _patch(StoredPreferences(language: next));
+            },
+          ),
+          BaquiaSettingsSegmentedTile<ThemeModePref>(
+            icon: Icons.dark_mode_outlined,
+            title: tr.s('themeModeTitle'),
+            selected: _themeMode,
+            segments: [
+              ButtonSegment(
+                value: ThemeModePref.system,
+                label: Text(tr.s('themeSystem')),
               ),
-            ),
-            Text(
-              tr.s('autoDimSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              ButtonSegment(
+                value: ThemeModePref.light,
+                label: Text(tr.s('themeLight')),
               ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final sec in _autoDimPresets)
-                  ChoiceChip(
-                    key: ValueKey('settings-autodim-$sec'),
-                    label: Text(
-                      sec == 0
-                          ? tr.s('autoDimOff')
-                          : tr.s('autoDimSec', {'sec': sec}),
-                    ),
-                    selected: _autoDimSeconds == sec,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _autoDimSeconds = sec);
-                      _patch(StoredPreferences(autoDimSeconds: sec));
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('uiScaleTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+              ButtonSegment(
+                value: ThemeModePref.dark,
+                label: Text(tr.s('themeDark')),
               ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<UiScale>(
-              segments: [
-                ButtonSegment(
-                  value: UiScale.normal,
-                  label: Text(tr.s('uiScaleNormal')),
-                ),
-                ButtonSegment(
-                  value: UiScale.large,
-                  label: Text(tr.s('uiScaleLarge')),
-                ),
-                ButtonSegment(
-                  value: UiScale.xlarge,
-                  label: Text(tr.s('uiScaleXLarge')),
-                ),
-              ],
-              selected: {_uiScale},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                setState(() => _uiScale = next);
-                _patch(StoredPreferences(uiScale: next));
-              },
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-high-contrast-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _highContrast,
-              onChanged: (v) {
-                setState(() => _highContrast = v);
-                _patch(StoredPreferences(highContrast: v));
-              },
-              title: Text(tr.s('highContrastTitle')),
-              subtitle: Text(tr.s('highContrastSub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _colorblindFriendly,
-              onChanged: (v) {
-                setState(() => _colorblindFriendly = v);
-                _patch(StoredPreferences(colorblindFriendly: v));
-              },
-              title: Text(tr.s('colorblindTitle')),
-              subtitle: Text(tr.s('colorblindSub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _highlightSelected,
-              onChanged: (v) {
-                setState(() => _highlightSelected = v);
-                _patch(StoredPreferences(highlightSelectedElement: v));
-              },
-              title: Text(tr.s('highlightSelectedTitle')),
-              subtitle: Text(tr.s('highlightSelectedSub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _reducedMotion,
-              onChanged: (v) {
-                setState(() => _reducedMotion = v);
-                _patch(StoredPreferences(reducedMotion: v));
-              },
-              title: Text(tr.s('reducedMotionTitle')),
-              subtitle: Text(tr.s('reducedMotionSub')),
-            ),
-            if (widget.onToggleFullscreen != null)
-              SwitchListTile.adaptive(
-                key: const ValueKey('settings-fullscreen-tile'),
-                contentPadding: EdgeInsets.zero,
-                value: widget.isFullscreen,
-                onChanged: (_) {
-                  widget.onToggleFullscreen!.call();
-                  if (Navigator.of(context).canPop()) {
-                    Navigator.of(context).pop();
-                  }
-                },
-                title: Text(tr.s('fullscreenSettingTitle')),
-                subtitle: Text(tr.s('fullscreenSettingSub')),
+            ],
+            onSelectionChanged: (next) {
+              final isDarkNow = next == ThemeModePref.dark ||
+                  (next == ThemeModePref.system &&
+                      MediaQuery.platformBrightnessOf(context) ==
+                          Brightness.dark);
+              setState(() {
+                _themeMode = next;
+                _darkMode = isDarkNow;
+              });
+              _patch(StoredPreferences(themeMode: next, darkMode: isDarkNow));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-amoled-tile'),
+            icon: Icons.contrast_rounded,
+            title: tr.s('amoledTitle'),
+            subtitle: tr.s('amoledSub'),
+            value: _amoledBlack,
+            onChanged: (v) {
+              setState(() => _amoledBlack = v);
+              _patch(StoredPreferences(amoledBlack: v));
+            },
+          ),
+          BaquiaSettingsDropdownTile<KeepScreenOnMode>(
+            icon: Icons.screen_lock_portrait_outlined,
+            title: tr.s('keepScreenOnTitle'),
+            helperText: tr.s('keepScreenOnSub'),
+            dropdownKey: const ValueKey('settings-keep-screen-dropdown'),
+            value: _keepScreenOnMode,
+            items: [
+              DropdownMenuItem(
+                value: KeepScreenOnMode.never,
+                child: Text(tr.s('keepScreenNever')),
               ),
-            const SizedBox(height: 6),
-            Text(
-              tr.s('backExitTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+              DropdownMenuItem(
+                value: KeepScreenOnMode.activeSession,
+                child: Text(tr.s('keepScreenActive')),
               ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (BackExitBehavior.doubleTap, tr.s('backExitDoubleTap')),
-                  (BackExitBehavior.confirmDialog, tr.s('backExitConfirm')),
-                  (BackExitBehavior.instant, tr.s('backExitInstant')),
-                ])
-                  ChoiceChip(
-                    label: Text(entry.$2),
-                    selected: _backExitBehavior == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _backExitBehavior = entry.$1);
-                      _patch(StoredPreferences(backExitBehavior: entry.$1));
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
+              DropdownMenuItem(
+                value: KeepScreenOnMode.charging,
+                child: Text(tr.s('keepScreenCharging')),
+              ),
+              DropdownMenuItem(
+                value: KeepScreenOnMode.always,
+                child: Text(tr.s('keepScreenAlways')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _keepScreenOnMode = next);
+              _patch(StoredPreferences(keepScreenOnMode: next));
+            },
+          ),
+          BaquiaSettingsDropdownTile<int>(
+            icon: Icons.brightness_low_outlined,
+            title: tr.s('autoDimTitle'),
+            helperText: tr.s('autoDimSub'),
+            dropdownKey: const ValueKey('settings-autodim-dropdown'),
+            value: _autoDimPresets.contains(_autoDimSeconds)
+                ? _autoDimSeconds
+                : 0,
+            items: [
+              for (final sec in _autoDimPresets)
+                DropdownMenuItem(
+                  value: sec,
                   child: Text(
-                    tr.s('visibleChipsTitle'),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                    sec == 0
+                        ? tr.s('autoDimOff')
+                        : tr.s('autoDimSec', {'sec': sec}),
                   ),
                 ),
-                TextButton(
-                  onPressed: _resetChipOrder,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: Text(tr.s('resetChipOrderBtn')),
-                ),
-              ],
-            ),
-            Text(
-              tr.s('visibleChipsSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            ],
+            onChanged: (sec) {
+              if (sec == null) return;
+              setState(() => _autoDimSeconds = sec);
+              _patch(StoredPreferences(autoDimSeconds: sec));
+            },
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secAccessibilityControls'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSegmentedTile<UiScale>(
+            icon: Icons.text_fields_rounded,
+            title: tr.s('uiScaleTitle'),
+            selected: _uiScale,
+            segments: [
+              ButtonSegment(
+                value: UiScale.normal,
+                label: Text(tr.s('uiScaleNormal')),
               ),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: theme.colorScheme.outlineVariant),
-                borderRadius: BorderRadius.circular(12),
+              ButtonSegment(
+                value: UiScale.large,
+                label: Text(tr.s('uiScaleLarge')),
               ),
-              child: Column(
-                children: [
-                  for (var i = 0; i < _layerChipOrder.length; i += 1) ...[
-                    if (i > 0) const Divider(height: 1),
-                    Builder(
-                      builder: (_) {
-                        final chip = _layerChipOrder[i];
-                        final visible = _visibleLayerChips.contains(chip);
-                        return ListTile(
-                          dense: true,
-                          visualDensity: VisualDensity.compact,
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 10),
-                          leading: Checkbox(
-                            value: visible,
-                            visualDensity: VisualDensity.compact,
-                            onChanged: (_) => _toggleVisibleChip(chip),
-                          ),
-                          title: Text(
-                            localizeLayerChipLabel(chip, _effectiveLang),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontWeight:
-                                  visible ? FontWeight.w700 : FontWeight.w400,
-                            ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.arrow_upward_rounded,
-                                    size: 16),
-                                visualDensity: VisualDensity.compact,
-                                onPressed: i > 0 ? () => _moveChip(i, -1) : null,
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.arrow_downward_rounded,
-                                    size: 16),
-                                visualDensity: VisualDensity.compact,
-                                onPressed: i < _layerChipOrder.length - 1
-                                    ? () => _moveChip(i, 1)
-                                    : null,
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ],
+              ButtonSegment(
+                value: UiScale.xlarge,
+                label: Text(tr.s('uiScaleXLarge')),
               ),
+            ],
+            onSelectionChanged: (next) {
+              setState(() => _uiScale = next);
+              _patch(StoredPreferences(uiScale: next));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-high-contrast-tile'),
+            icon: Icons.tonality_rounded,
+            title: tr.s('highContrastTitle'),
+            subtitle: tr.s('highContrastSub'),
+            value: _highContrast,
+            onChanged: (v) {
+              setState(() => _highContrast = v);
+              _patch(StoredPreferences(highContrast: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            icon: Icons.remove_red_eye_outlined,
+            title: tr.s('colorblindTitle'),
+            subtitle: tr.s('colorblindSub'),
+            value: _colorblindFriendly,
+            onChanged: (v) {
+              setState(() => _colorblindFriendly = v);
+              _patch(StoredPreferences(colorblindFriendly: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            icon: Icons.highlight_alt_rounded,
+            title: tr.s('highlightSelectedTitle'),
+            subtitle: tr.s('highlightSelectedSub'),
+            value: _highlightSelected,
+            onChanged: (v) {
+              setState(() => _highlightSelected = v);
+              _patch(StoredPreferences(highlightSelectedElement: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            icon: Icons.motion_photos_off_outlined,
+            title: tr.s('reducedMotionTitle'),
+            subtitle: tr.s('reducedMotionSub'),
+            value: _reducedMotion,
+            onChanged: (v) {
+              setState(() => _reducedMotion = v);
+              _patch(StoredPreferences(reducedMotion: v));
+            },
+          ),
+          if (widget.onToggleFullscreen != null)
+            BaquiaSettingsSwitchTile(
+              key: const ValueKey('settings-fullscreen-tile'),
+              icon: Icons.fullscreen_rounded,
+              title: tr.s('fullscreenSettingTitle'),
+              subtitle: tr.s('fullscreenSettingSub'),
+              value: widget.isFullscreen,
+              onChanged: (_) {
+                widget.onToggleFullscreen!.call();
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
             ),
+          BaquiaSettingsOutlinedDropdownTile<BackExitBehavior>(
+            icon: Icons.arrow_back_rounded,
+            title: tr.s('backExitTitle'),
+            subtitle: tr.s('backExitSub'),
+            dropdownKey: const ValueKey('settings-back-exit-dropdown'),
+            value: _backExitBehavior,
+            items: [
+              DropdownMenuItem(
+                value: BackExitBehavior.doubleTap,
+                child: Text(tr.s('backExitDoubleTap')),
+              ),
+              DropdownMenuItem(
+                value: BackExitBehavior.confirmDialog,
+                child: Text(tr.s('backExitConfirm')),
+              ),
+              DropdownMenuItem(
+                value: BackExitBehavior.instant,
+                child: Text(tr.s('backExitInstant')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _backExitBehavior = next);
+              _patch(StoredPreferences(backExitBehavior: next));
+            },
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('visibleChipsTitle'),
+        topSpacing: 16,
+      ),
+      BaquiaReorderableChecklistCard<LayerChipKey>(
+        title: tr.s('chipsOrderTitle', {
+          'visible': _visibleLayerChips.length,
+          'total': LayerChipKey.values.length,
+        }),
+        subtitle: tr.s('visibleChipsSub'),
+        items: _layerChipOrder,
+        itemKeyPrefix: 'layer-chip',
+        itemIdBuilder: (chip) => chip.name,
+        labelBuilder: (chip) => localizeLayerChipLabel(chip, _effectiveLang),
+        isChecked: _visibleLayerChips.contains,
+        onToggle: (chip, _) => _toggleVisibleChip(chip),
+        onReorder: _reorderChip,
+        dragHandleTooltip: tr.s('dragHandleTooltip'),
+        resetButtonLabel: tr.s('resetChipOrderBtn'),
+        resetButtonKey: const ValueKey('settings-layer-chips-reset-btn'),
+        onResetOrder: _resetChipOrder,
+      ),
     ];
   }
 
   // =========================================================================
-  // SUB-PAGE 2: REMINDERS & ALARMS
+  // SUB-PAGE 2: REMINDERS & ALARMS (100% GPS_Alarm layout)
   // =========================================================================
   List<Widget> _buildAlertsChildren(
     BuildContext context,
     ThemeData theme,
     ParkingStrings tr,
   ) {
+    final isCustomized = isAlertProfileCustomized(_alertProfiles, _alertProfile);
+    final notifOk = _notifPermission ?? false;
+    final exactOk = _exactAlarmGranted ?? false;
+
     return [
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _remEnabled,
+      BaquiaAlertProfilesCard<AlertProfile>(
+        title: tr.s('alertProfileTitle'),
+        subtitle: tr.s('alertProfileHelperHint'),
+        selectedProfile: _alertProfile,
+        customizedBadgeLabel:
+            isCustomized ? tr.s('alertProfileCustomizedBadge') : null,
+        segments: [
+          ButtonSegment(
+            value: AlertProfile.soft,
+            label: Text(tr.s('profileSoft')),
+          ),
+          ButtonSegment(
+            value: AlertProfile.medium,
+            label: Text(tr.s('profileMedium')),
+          ),
+          ButtonSegment(
+            value: AlertProfile.intense,
+            label: Text(tr.s('profileIntense')),
+          ),
+        ],
+        onSelectProfile: _applyAlertProfile,
+        testButtonLabel: tr.s('testAlarmBtn'),
+        testButtonKey: const ValueKey('settings-test-alarm-btn'),
+        onTestProfile: _testingAlarm ? null : () => _handleTestAlarm(tr),
+        saveButtonLabel: tr.s('saveAlertProfileBtn'),
+        saveButtonKey: const ValueKey('save-alert-profile-btn'),
+        onSaveProfile: () => _saveActiveAlertProfile(tr),
+        resetButtonLabel: tr.s('resetAlertProfileBtn'),
+        resetButtonKey: const ValueKey('reset-alert-profile-btn'),
+        onResetProfile: () => _resetAlertProfiles(tr, all: false),
+        resetAllButtonLabel: tr.s('resetAllAlertProfilesBtn'),
+        resetAllButtonKey: const ValueKey('reset-all-alert-profiles-btn'),
+        onResetAllProfiles: () => _resetAlertProfiles(tr, all: true),
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secAlarmSoundVoice'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsDropdownTile<AlarmTone>(
+            icon: Icons.music_note_outlined,
+            title: tr.s('alarmToneTitle'),
+            dropdownKey: const ValueKey('settings-alarm-tone-dropdown'),
+            value: _alarmTone,
+            enabled: !_vibrationOnly,
+            items: [
+              DropdownMenuItem(
+                value: AlarmTone.defaultTone,
+                child: Text(tr.s('toneDefault')),
+              ),
+              DropdownMenuItem(
+                value: AlarmTone.chime,
+                child: Text(tr.s('toneChime')),
+              ),
+              DropdownMenuItem(
+                value: AlarmTone.bell,
+                child: Text(tr.s('toneBell')),
+              ),
+              DropdownMenuItem(
+                value: AlarmTone.urgent,
+                child: Text(tr.s('toneUrgent')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next != null) _patchAlertProfileField(alarmTone: next);
+            },
+          ),
+          BaquiaSettingsDropdownTile<VibrationPattern>(
+            icon: Icons.vibration_rounded,
+            title: tr.s('vibrationPatternTitle'),
+            dropdownKey: const ValueKey('settings-vibration-pattern-dropdown'),
+            value: _vibrationPattern,
+            items: [
+              DropdownMenuItem(
+                value: VibrationPattern.off,
+                child: Text(tr.s('vibOff')),
+              ),
+              DropdownMenuItem(
+                value: VibrationPattern.gentle,
+                child: Text(tr.s('vibGentle')),
+              ),
+              DropdownMenuItem(
+                value: VibrationPattern.rapidPulses,
+                child: Text(tr.s('vibRapid')),
+              ),
+              DropdownMenuItem(
+                value: VibrationPattern.intense,
+                child: Text(tr.s('vibIntense')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next != null) {
+                _patchAlertProfileField(vibrationPattern: next);
+              }
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-vibration-only-tile'),
+            icon: Icons.do_not_disturb_on_outlined,
+            title: tr.s('vibrationOnlyTitle'),
+            subtitle: tr.s('vibrationOnlySub'),
+            value: _vibrationOnly,
+            onChanged: (v) => _patchAlertProfileField(vibrationOnly: v),
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-sound-alerts-tile'),
+            icon: Icons.volume_up_outlined,
+            title: tr.s('soundAlertsTitle'),
+            subtitle: tr.s('soundAlertsSub'),
+            value: _soundAlerts,
+            enabled: !_vibrationOnly,
+            onChanged: (v) => _patchAlertProfileField(soundAlerts: v),
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-haptic-alerts-tile'),
+            icon: Icons.smartphone_rounded,
+            title: tr.s('hapticAlertsTitle'),
+            subtitle: tr.s('hapticAlertsSub'),
+            value: _hapticAlerts,
+            onChanged: (v) => _patchAlertProfileField(hapticAlerts: v),
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-tts-tile'),
+            icon: Icons.record_voice_over_outlined,
+            title: tr.s('ttsAlertsTitle'),
+            subtitle: tr.s('ttsAlertsSub'),
+            value: _ttsAlerts,
+            onChanged: (v) => _patchAlertProfileField(ttsAlerts: v),
+          ),
+          if (_ttsAlerts)
+            BaquiaSettingsSliderTile(
+              icon: Icons.speed_rounded,
+              title: tr.s('ttsSpeechRateTitle'),
+              valueLabel: tr.s('ttsSpeechRateValue', {
+                'rate': _ttsSpeechRate.toStringAsFixed(2),
+              }),
+              sliderKey: const ValueKey('settings-tts-rate-slider'),
+              value: _ttsSpeechRate,
+              min: 0.75,
+              max: 1.4,
+              divisions: 13,
               onChanged: (v) {
-                setState(() => _remEnabled = v);
-                _patch(StoredPreferences(remEnabled: v));
+                final snapped = (v * 20).round() / 20.0;
+                setState(() => _ttsSpeechRate = snapped);
+                _patch(StoredPreferences(ttsSpeechRate: snapped));
               },
-              title: Text(tr.s('autoReminderTitle')),
-              subtitle: Text(tr.s('autoReminderSub')),
             ),
-            Text(
-              tr.s('defaultStayTitle', {'hours': _stayHours}),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+          if (_ttsAlerts)
+            BaquiaSettingsSwitchTile(
+              key: const ValueKey('settings-tts-ducking-tile'),
+              icon: Icons.spatial_audio_off_outlined,
+              title: tr.s('ttsAudioDuckingTitle'),
+              subtitle: tr.s('ttsAudioDuckingSub'),
+              value: _ttsAudioDucking,
+              onChanged: (v) {
+                setState(() => _ttsAudioDucking = v);
+                _patch(StoredPreferences(ttsAudioDucking: v));
+              },
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final h in _stayPresets)
-                  ChoiceChip(
-                    label: Text('$h h'),
-                    selected: _stayHours == h,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _stayHours = h);
-                      _patch(StoredPreferences(stayHours: h));
-                    },
+          if (_ttsAlerts)
+            BaquiaSettingsDropdownTile<TtsAudioChannel>(
+              icon: Icons.surround_sound_outlined,
+              title: tr.s('ttsAudioChannelTitle'),
+              dropdownKey: const ValueKey('settings-tts-channel-dropdown'),
+              value: _ttsAudioChannel,
+              items: [
+                DropdownMenuItem(
+                  value: TtsAudioChannel.navigation,
+                  child: Text(tr.s('ttsChannelNav')),
+                ),
+                DropdownMenuItem(
+                  value: TtsAudioChannel.media,
+                  child: Text(tr.s('ttsChannelMedia')),
+                ),
+                DropdownMenuItem(
+                  value: TtsAudioChannel.alarm,
+                  child: Text(tr.s('ttsChannelAlarm')),
+                ),
+              ],
+              onChanged: (next) {
+                if (next == null) return;
+                setState(() => _ttsAudioChannel = next);
+                _patch(StoredPreferences(ttsAudioChannel: next));
+              },
+            ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secParkingScheduleRules'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSwitchTile(
+            icon: Icons.alarm_add_rounded,
+            title: tr.s('autoReminderTitle'),
+            subtitle: tr.s('autoReminderSub'),
+            value: _remEnabled,
+            onChanged: (v) {
+              setState(() => _remEnabled = v);
+              _patch(StoredPreferences(remEnabled: v));
+            },
+          ),
+          BaquiaSettingsDropdownTile<int>(
+            icon: Icons.schedule_rounded,
+            title: tr.s('defaultStayTitle', {'hours': _stayHours}),
+            dropdownKey: const ValueKey('settings-stay-hours-dropdown'),
+            value: _stayPresets.contains(_stayHours) ? _stayHours : 3,
+            items: [
+              for (final h in _stayPresets)
+                DropdownMenuItem(value: h, child: Text('$h h')),
+            ],
+            onChanged: (h) {
+              if (h == null) return;
+              setState(() => _stayHours = h);
+              _patch(StoredPreferences(stayHours: h));
+            },
+          ),
+          BaquiaSettingsDropdownTile<int>(
+            icon: Icons.timer_outlined,
+            title: tr.s('defaultLeadTitle', {'min': _remLeadMin}),
+            dropdownKey: const ValueKey('settings-lead-min-dropdown'),
+            value: _leadPresets.contains(_remLeadMin) ? _remLeadMin : 30,
+            items: [
+              for (final m in _leadPresets)
+                DropdownMenuItem(value: m, child: Text('$m min')),
+            ],
+            onChanged: (m) {
+              if (m == null) return;
+              setState(() => _remLeadMin = m);
+              _patch(StoredPreferences(remLeadMin: m));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-escalated-reminders-tile'),
+            icon: Icons.notifications_active_outlined,
+            title: tr.s('escalatedRemindersTitle'),
+            subtitle: tr.s('escalatedRemindersSub'),
+            value: _escalatedReminders,
+            onChanged: (v) {
+              setState(() => _escalatedReminders = v);
+              _patch(StoredPreferences(escalatedReminders: v));
+            },
+          ),
+          if (_escalatedReminders)
+            BaquiaSettingsDropdownTile<int>(
+              icon: Icons.av_timer_rounded,
+              title: tr.s('secondaryLeadTitle'),
+              value: _secondaryLeadPresets.contains(_secondaryLeadMin)
+                  ? _secondaryLeadMin
+                  : 10,
+              items: [
+                for (final m in _secondaryLeadPresets)
+                  DropdownMenuItem(value: m, child: Text('$m min')),
+              ],
+              onChanged: (m) {
+                if (m == null) return;
+                setState(() => _secondaryLeadMin = m);
+                _patch(StoredPreferences(secondaryLeadMin: m));
+              },
+            ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-night-before-tile'),
+            icon: Icons.nights_stay_outlined,
+            title: tr.s('nightBeforeAlertTitle'),
+            subtitle: tr.s('nightBeforeAlertSub'),
+            value: _nightBeforeAlertEnabled,
+            onChanged: (v) {
+              setState(() => _nightBeforeAlertEnabled = v);
+              _patch(StoredPreferences(nightBeforeAlertEnabled: v));
+            },
+          ),
+          if (_nightBeforeAlertEnabled)
+            BaquiaSettingsDropdownTile<int>(
+              icon: Icons.access_time_rounded,
+              title: tr.s('nightBeforeHourLabel'),
+              value: _nightHourPresets.contains(_nightBeforeAlertHour)
+                  ? _nightBeforeAlertHour
+                  : 21,
+              items: [
+                for (final hr in _nightHourPresets)
+                  DropdownMenuItem(value: hr, child: Text('$hr:00')),
+              ],
+              onChanged: (hr) {
+                if (hr == null) return;
+                setState(() => _nightBeforeAlertHour = hr);
+                _patch(StoredPreferences(nightBeforeAlertHour: hr));
+              },
+            ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-bt-car-tile'),
+            icon: Icons.bluetooth_connected_rounded,
+            title: tr.s('btCarReminderTitle'),
+            subtitle: tr.s('btCarReminderSub'),
+            value: _btCarDisconnectReminder,
+            onChanged: (v) {
+              setState(() => _btCarDisconnectReminder = v);
+              _patch(StoredPreferences(btCarDisconnectReminder: v));
+            },
+          ),
+          if (_btCarDisconnectReminder)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: TextField(
+                controller: _btDeviceController,
+                maxLength: 60,
+                decoration: InputDecoration(
+                  isDense: true,
+                  counterText: '',
+                  labelText: tr.s('btCarDeviceLabel'),
+                  hintText: tr.s('btCarDeviceHint'),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('defaultLeadTitle', {'min': _remLeadMin}),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final m in _leadPresets)
-                  ChoiceChip(
-                    label: Text('$m min'),
-                    selected: _remLeadMin == m,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _remLeadMin = m);
-                      _patch(StoredPreferences(remLeadMin: m));
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    tr.s('alertProfileTitle'),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
                 ),
-                if (isAlertProfileCustomized(_alertProfiles, _alertProfile))
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      tr.s('alertProfileCustomizedBadge'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<AlertProfile>(
-              segments: [
-                ButtonSegment(
-                  value: AlertProfile.soft,
-                  label: Text(tr.s('profileSoft')),
-                ),
-                ButtonSegment(
-                  value: AlertProfile.medium,
-                  label: Text(tr.s('profileMedium')),
-                ),
-                ButtonSegment(
-                  value: AlertProfile.intense,
-                  label: Text(tr.s('profileIntense')),
-                ),
-              ],
-              selected: {_alertProfile},
-              onSelectionChanged: (sel) => _applyAlertProfile(sel.first),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                FilledButton.tonalIcon(
-                  key: const ValueKey('save-alert-profile-btn'),
-                  onPressed: () => _saveActiveAlertProfile(tr),
-                  icon: const Icon(Icons.save_outlined, size: 16),
-                  label: Text(tr.s('saveAlertProfileBtn')),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('reset-alert-profile-btn'),
-                  onPressed: () => _resetAlertProfiles(tr, all: false),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: Text(tr.s('resetAlertProfileBtn')),
-                ),
-                TextButton.icon(
-                  key: const ValueKey('reset-all-alert-profiles-btn'),
-                  onPressed: () => _resetAlertProfiles(tr, all: true),
-                  icon: const Icon(Icons.restore_rounded, size: 16),
-                  label: Text(tr.s('resetAllAlertProfilesBtn')),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              tr.s('alertProfileHelperHint'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('alarmToneTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (AlarmTone.defaultTone, tr.s('toneDefault')),
-                  (AlarmTone.chime, tr.s('toneChime')),
-                  (AlarmTone.bell, tr.s('toneBell')),
-                  (AlarmTone.urgent, tr.s('toneUrgent')),
-                ])
-                  ChoiceChip(
-                    label: Text(entry.$2),
-                    selected: _alarmTone == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) =>
-                        _patchAlertProfileField(alarmTone: entry.$1),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('vibrationPatternTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (VibrationPattern.off, tr.s('vibOff')),
-                  (VibrationPattern.gentle, tr.s('vibGentle')),
-                  (VibrationPattern.rapidPulses, tr.s('vibRapid')),
-                  (VibrationPattern.intense, tr.s('vibIntense')),
-                ])
-                  ChoiceChip(
-                    label: Text(entry.$2),
-                    selected: _vibrationPattern == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) =>
-                        _patchAlertProfileField(vibrationPattern: entry.$1),
-                  ),
-              ],
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _vibrationOnly,
-              onChanged: (v) => _patchAlertProfileField(vibrationOnly: v),
-              title: Text(tr.s('vibrationOnlyTitle')),
-              subtitle: Text(tr.s('vibrationOnlySub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _soundAlerts,
-              onChanged: _vibrationOnly
-                  ? null
-                  : (v) => _patchAlertProfileField(soundAlerts: v),
-              title: Text(tr.s('soundAlertsTitle')),
-              subtitle: Text(tr.s('soundAlertsSub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _hapticAlerts,
-              onChanged: (v) => _patchAlertProfileField(hapticAlerts: v),
-              title: Text(tr.s('hapticAlertsTitle')),
-              subtitle: Text(tr.s('hapticAlertsSub')),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-tts-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _ttsAlerts,
-              onChanged: (v) => _patchAlertProfileField(ttsAlerts: v),
-              title: Text(tr.s('ttsAlertsTitle')),
-              subtitle: Text(tr.s('ttsAlertsSub')),
-            ),
-            if (_ttsAlerts) ...[
-              Text(
-                tr.s('ttsSpeechRateTitle'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final entry in [
-                    (0.85, tr.s('ttsSpeechRateSlow')),
-                    (1.0, tr.s('ttsSpeechRateNormal')),
-                    (1.25, tr.s('ttsSpeechRateFast')),
-                  ])
-                    ChoiceChip(
-                      label: Text(entry.$2),
-                      selected: (_ttsSpeechRate - entry.$1).abs() < 0.05,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _ttsSpeechRate = entry.$1);
-                        _patch(StoredPreferences(ttsSpeechRate: entry.$1));
-                      },
-                    ),
-                ],
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _ttsAudioDucking,
                 onChanged: (v) {
-                  setState(() => _ttsAudioDucking = v);
-                  _patch(StoredPreferences(ttsAudioDucking: v));
+                  _patch(StoredPreferences(btCarDeviceName: v.trim()));
                 },
-                title: Text(tr.s('ttsAudioDuckingTitle')),
-                subtitle: Text(tr.s('ttsAudioDuckingSub')),
               ),
-              Text(
-                tr.s('ttsAudioChannelTitle'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final entry in [
-                    (TtsAudioChannel.navigation, tr.s('ttsChannelNav')),
-                    (TtsAudioChannel.media, tr.s('ttsChannelMedia')),
-                    (TtsAudioChannel.alarm, tr.s('ttsChannelAlarm')),
-                  ])
-                    ChoiceChip(
-                      label: Text(entry.$2),
-                      selected: _ttsAudioChannel == entry.$1,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _ttsAudioChannel = entry.$1);
-                        _patch(StoredPreferences(ttsAudioChannel: entry.$1));
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-            ],
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-escalated-reminders-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _escalatedReminders,
-              onChanged: (v) {
-                setState(() => _escalatedReminders = v);
-                _patch(StoredPreferences(escalatedReminders: v));
-              },
-              title: Text(tr.s('escalatedRemindersTitle')),
-              subtitle: Text(tr.s('escalatedRemindersSub')),
             ),
-            if (_escalatedReminders) ...[
-              Text(
-                tr.s('secondaryLeadTitle'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final m in _secondaryLeadPresets)
-                    ChoiceChip(
-                      label: Text('$m min'),
-                      selected: _secondaryLeadMin == m,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _secondaryLeadMin = m);
-                        _patch(StoredPreferences(secondaryLeadMin: m));
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-            ],
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-night-before-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _nightBeforeAlertEnabled,
-              onChanged: (v) {
-                setState(() => _nightBeforeAlertEnabled = v);
-                _patch(StoredPreferences(nightBeforeAlertEnabled: v));
-              },
-              title: Text(tr.s('nightBeforeAlertTitle')),
-              subtitle: Text(tr.s('nightBeforeAlertSub')),
-            ),
-            if (_nightBeforeAlertEnabled) ...[
-              Text(
-                tr.s('nightBeforeHourLabel'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final hr in _nightHourPresets)
-                    ChoiceChip(
-                      label: Text('$hr:00'),
-                      selected: _nightBeforeAlertHour == hr,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _nightBeforeAlertHour = hr);
-                        _patch(StoredPreferences(nightBeforeAlertHour: hr));
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-            ],
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-bt-car-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _btCarDisconnectReminder,
-              onChanged: (v) {
-                setState(() => _btCarDisconnectReminder = v);
-                _patch(StoredPreferences(btCarDisconnectReminder: v));
-              },
-              title: Text(tr.s('btCarReminderTitle')),
-              subtitle: Text(tr.s('btCarReminderSub')),
-            ),
-            if (_btCarDisconnectReminder) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: TextField(
-                  controller: _btDeviceController,
-                  maxLength: 60,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    counterText: '',
-                    labelText: tr.s('btCarDeviceLabel'),
-                    hintText: tr.s('btCarDeviceHint'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  onChanged: (v) {
-                    _patch(StoredPreferences(
-                      btCarDeviceName: v.trim(),
-                    ));
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-note-photo-tile'),
+            icon: Icons.add_a_photo_outlined,
+            title: tr.s('promptNotePhotoTitle'),
+            subtitle: tr.s('promptNotePhotoSub'),
+            value: _promptParkingNotePhoto,
+            onChanged: (v) {
+              setState(() => _promptParkingNotePhoto = v);
+              _patch(StoredPreferences(promptParkingNotePhoto: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-auto-ics-tile'),
+            icon: Icons.calendar_month_outlined,
+            title: tr.s('autoCalendarIcsTitle'),
+            subtitle: tr.s('autoCalendarIcsSub'),
+            value: _autoOfferCalendarIcs,
+            onChanged: (v) {
+              setState(() => _autoOfferCalendarIcs = v);
+              _patch(StoredPreferences(autoOfferCalendarIcs: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-confirm-finish-tile'),
+            icon: Icons.check_circle_outline_rounded,
+            title: tr.s('confirmFinishTitle'),
+            subtitle: tr.s('confirmFinishSub'),
+            value: _confirmFinishSession,
+            onChanged: (v) {
+              setState(() => _confirmFinishSession = v);
+              _patch(StoredPreferences(confirmFinishSession: v));
+            },
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      BaquiaDiagnosticsCard(
+        title: tr.s('androidPermissionsTitle'),
+        rows: [
+          BaquiaDiagnosticRow(
+            icon: notifOk
+                ? Icons.check_circle_rounded
+                : Icons.warning_amber_rounded,
+            label: tr.s('diagNotifLabel'),
+            statusText:
+                notifOk ? tr.s('diagStatusOk') : tr.s('diagStatusPending'),
+            tone: notifOk
+                ? BaquiaDiagnosticStatusTone.ok
+                : BaquiaDiagnosticStatusTone.warning,
+            onTap: notifOk
+                ? null
+                : () async {
+                    await widget.alarmService.requestNotificationPermission();
+                    await _refreshAndroidPermissions();
                   },
-                ),
-              ),
-            ],
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-note-photo-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _promptParkingNotePhoto,
-              onChanged: (v) {
-                setState(() => _promptParkingNotePhoto = v);
-                _patch(StoredPreferences(promptParkingNotePhoto: v));
-              },
-              title: Text(tr.s('promptNotePhotoTitle')),
-              subtitle: Text(tr.s('promptNotePhotoSub')),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-auto-ics-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _autoOfferCalendarIcs,
-              onChanged: (v) {
-                setState(() => _autoOfferCalendarIcs = v);
-                _patch(StoredPreferences(autoOfferCalendarIcs: v));
-              },
-              title: Text(tr.s('autoCalendarIcsTitle')),
-              subtitle: Text(tr.s('autoCalendarIcsSub')),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-confirm-finish-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _confirmFinishSession,
-              onChanged: (v) {
-                setState(() => _confirmFinishSession = v);
-                _patch(StoredPreferences(confirmFinishSession: v));
-              },
-              title: Text(tr.s('confirmFinishTitle')),
-              subtitle: Text(tr.s('confirmFinishSub')),
-            ),
-            const SizedBox(height: 6),
-            FilledButton.tonalIcon(
-              key: const ValueKey('settings-test-alarm-btn'),
-              onPressed: _testingAlarm ? null : () => _handleTestAlarm(tr),
-              icon: const Icon(Icons.notifications_active_rounded, size: 18),
-              label: Text(tr.s('testAlarmBtn')),
-            ),
-            const SizedBox(height: 10),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tr.s('androidPermissionsTitle'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          (_notifPermission ?? false)
-                              ? Icons.check_circle_rounded
-                              : Icons.warning_amber_rounded,
-                          size: 18,
-                          color: (_notifPermission ?? false)
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFF59E0B),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            (_notifPermission ?? false)
-                                ? tr.s('notifAllowed')
-                                : tr.s('notifPending'),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                        if (!(_notifPermission ?? false))
-                          TextButton(
-                            onPressed: () async {
-                              await widget.alarmService
-                                  .requestNotificationPermission();
-                              await _refreshAndroidPermissions();
-                            },
-                            child: Text(tr.s('enable')),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(
-                          (_exactAlarmGranted ?? false)
-                              ? Icons.check_circle_rounded
-                              : Icons.schedule_rounded,
-                          size: 18,
-                          color: (_exactAlarmGranted ?? false)
-                              ? const Color(0xFF10B981)
-                              : theme.colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            (_exactAlarmGranted ?? false)
-                                ? tr.s('exactAlarmsEnabled')
-                                : tr.s('exactAlarmsFallback'),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                        if (!(_exactAlarmGranted ?? false))
-                          TextButton(
-                            onPressed: () async {
-                              await widget.alarmService.openExactAlarmSettings();
-                              await _refreshAndroidPermissions();
-                            },
-                            child: Text(tr.s('configure')),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          ),
+          BaquiaDiagnosticRow(
+            icon: exactOk ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            label: tr.s('diagExactAlarmLabel'),
+            statusText:
+                exactOk ? tr.s('diagStatusOk') : tr.s('diagStatusOptional'),
+            tone: exactOk
+                ? BaquiaDiagnosticStatusTone.ok
+                : BaquiaDiagnosticStatusTone.warning,
+            onTap: exactOk
+                ? null
+                : () async {
+                    await widget.alarmService.openExactAlarmSettings();
+                    await _refreshAndroidPermissions();
+                  },
+          ),
+        ],
+      ),
     ];
   }
 
   // =========================================================================
-  // SUB-PAGE 3: VEHICLE, RESIDENT MIBA 300M & MAP
+  // SUB-PAGE 3: VEHICLE, RESIDENT MIBA 300M & MAP (100% GPS_Alarm design)
   // =========================================================================
   List<Widget> _buildVehicleMapChildren(
     BuildContext context,
@@ -2059,915 +1786,656 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     ParkingStrings tr,
   ) {
     return [
-            Text(
-              tr.s('vehicleProfileTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+      BaquiaSettingsSectionHeader(tr.s('secVehicleAndNav')),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSegmentedTile<VehicleProfile>(
+            icon: Icons.directions_car_outlined,
+            title: tr.s('vehicleProfileTitle'),
+            subtitle: tr.s('vehicleProfileSub'),
+            selected: _vehicleProfile,
+            segments: [
+              ButtonSegment(
+                value: VehicleProfile.car,
+                label: Text(tr.s('vehicleCar')),
               ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<VehicleProfile>(
-              segments: [
-                ButtonSegment(
-                  value: VehicleProfile.car,
-                  label: Text(tr.s('vehicleCar')),
-                ),
-                ButtonSegment(
-                  value: VehicleProfile.moto,
-                  label: Text(tr.s('vehicleMoto')),
-                ),
-                ButtonSegment(
-                  value: VehicleProfile.utility,
-                  label: Text(tr.s('vehicleUtility')),
-                ),
+              ButtonSegment(
+                value: VehicleProfile.moto,
+                label: Text(tr.s('vehicleMoto')),
+              ),
+              ButtonSegment(
+                value: VehicleProfile.utility,
+                label: Text(tr.s('vehicleUtility')),
+              ),
+            ],
+            onSelectionChanged: (next) {
+              setState(() => _vehicleProfile = next);
+              _patch(StoredPreferences(vehicleProfile: next));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-apply-vehicle-tile'),
+            icon: Icons.tune_rounded,
+            title: tr.s('applyVehicleProfileTitle'),
+            subtitle: tr.s('applyVehicleProfileSub'),
+            value: _applyVehicleProfileToMap,
+            onChanged: (v) {
+              setState(() => _applyVehicleProfileToMap = v);
+              _patch(StoredPreferences(applyVehicleProfileToMap: v));
+            },
+          ),
+          BaquiaSettingsDropdownTile<PreferredNavApp>(
+            icon: Icons.navigation_outlined,
+            title: tr.s('preferredNavAppTitle'),
+            helperText: tr.s('preferredNavAppSub'),
+            dropdownKey: const ValueKey('settings-navapp-dropdown'),
+            value: _preferredNavApp,
+            items: [
+              DropdownMenuItem(
+                value: PreferredNavApp.ask,
+                child: Text(tr.s('navAppAsk')),
+              ),
+              DropdownMenuItem(
+                value: PreferredNavApp.googleMaps,
+                child: Text(tr.s('navAppGoogle')),
+              ),
+              DropdownMenuItem(
+                value: PreferredNavApp.waze,
+                child: Text(tr.s('navAppWaze')),
+              ),
+              DropdownMenuItem(
+                value: PreferredNavApp.organicMaps,
+                child: Text(tr.s('navAppOrganic')),
+              ),
+              DropdownMenuItem(
+                value: PreferredNavApp.osmand,
+                child: Text(tr.s('navAppOsmand')),
+              ),
+            ],
+            onChanged: (next) {
+              if (next == null) return;
+              setState(() => _preferredNavApp = next);
+              _patch(StoredPreferences(preferredNavApp: next));
+            },
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('idealParkingTitle'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-prefer-free-tile'),
+            icon: Icons.savings_outlined,
+            title: tr.s('preferFreeTitle'),
+            subtitle: tr.s('preferFreeSub'),
+            value: _preferFreeOverMetered,
+            onChanged: (v) {
+              setState(() => _preferFreeOverMetered = v);
+              _patch(StoredPreferences(preferFreeOverMetered: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-avoid-night-crime-tile'),
+            icon: Icons.shield_outlined,
+            title: tr.s('avoidNightCrimeTitle'),
+            subtitle: tr.s('avoidNightCrimeSub'),
+            value: _avoidNightCrimeZones,
+            onChanged: (v) {
+              setState(() => _avoidNightCrimeZones = v);
+              _patch(StoredPreferences(avoidNightCrimeZones: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-weather-rain-tile'),
+            icon: Icons.water_drop_outlined,
+            title: tr.s('weatherRainAlertTitle'),
+            subtitle: tr.s('weatherRainMinLabel'),
+            value: _weatherRainAlertEnabled,
+            onChanged: (v) {
+              setState(() => _weatherRainAlertEnabled = v);
+              _patch(StoredPreferences(weatherRainAlertEnabled: v));
+            },
+          ),
+          if (_weatherRainAlertEnabled)
+            BaquiaSettingsDropdownTile<int>(
+              icon: Icons.umbrella_outlined,
+              title: tr.s('weatherRainMinLabel'),
+              value: _rainMmPresets.contains(_weatherRainMinMm)
+                  ? _weatherRainMinMm
+                  : 3,
+              items: [
+                for (final mm in _rainMmPresets)
+                  DropdownMenuItem(value: mm, child: Text('$mm mm')),
               ],
-              selected: {_vehicleProfile},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                setState(() => _vehicleProfile = next);
-                _patch(StoredPreferences(vehicleProfile: next));
+              onChanged: (mm) {
+                if (mm == null) return;
+                setState(() => _weatherRainMinMm = mm);
+                _patch(StoredPreferences(weatherRainMinMm: mm));
               },
             ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-apply-vehicle-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _applyVehicleProfileToMap,
-              onChanged: (v) {
-                setState(() => _applyVehicleProfileToMap = v);
-                _patch(StoredPreferences(applyVehicleProfileToMap: v));
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-weather-wind-tile'),
+            icon: Icons.air_rounded,
+            title: tr.s('weatherWindAlertTitle'),
+            subtitle: tr.s('weatherWindMinLabel'),
+            value: _weatherWindAlertEnabled,
+            onChanged: (v) {
+              setState(() => _weatherWindAlertEnabled = v);
+              _patch(StoredPreferences(weatherWindAlertEnabled: v));
+            },
+          ),
+          if (_weatherWindAlertEnabled)
+            BaquiaSettingsDropdownTile<int>(
+              icon: Icons.wind_power_outlined,
+              title: tr.s('weatherWindMinLabel'),
+              value: _windKmhPresets.contains(_weatherWindMinKmh)
+                  ? _weatherWindMinKmh
+                  : 45,
+              items: [
+                for (final kmh in _windKmhPresets)
+                  DropdownMenuItem(value: kmh, child: Text('$kmh km/h')),
+              ],
+              onChanged: (kmh) {
+                if (kmh == null) return;
+                setState(() => _weatherWindMinKmh = kmh);
+                _patch(StoredPreferences(weatherWindMinKmh: kmh));
               },
-              title: Text(tr.s('applyVehicleProfileTitle')),
-              subtitle: Text(tr.s('applyVehicleProfileSub')),
             ),
-            const SizedBox(height: 6),
-            Text(
-              tr.s('preferredNavAppTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-blinkay-budget-tile'),
+            icon: Icons.payments_outlined,
+            title: tr.s('blinkayBudgetTitle'),
+            subtitle: tr.s('blinkayBudgetSub'),
+            value: _blinkayBudgetAlertEnabled,
+            onChanged: (v) {
+              setState(() => _blinkayBudgetAlertEnabled = v);
+              _patch(StoredPreferences(blinkayBudgetAlertEnabled: v));
+            },
+          ),
+          if (_blinkayBudgetAlertEnabled)
+            BaquiaSettingsDropdownTile<int>(
+              icon: Icons.attach_money_rounded,
+              title: tr.s('blinkayBudgetMaxLabel'),
+              value: _budgetArsPresets.contains(_blinkayMaxBudgetArs)
+                  ? _blinkayMaxBudgetArs
+                  : 3000,
+              items: [
+                for (final ars in _budgetArsPresets)
+                  DropdownMenuItem(value: ars, child: Text('\$$ars')),
+              ],
+              onChanged: (ars) {
+                if (ars == null) return;
+                setState(() => _blinkayMaxBudgetArs = ars);
+                _patch(StoredPreferences(blinkayMaxBudgetArs: ars));
+              },
             ),
-            Text(
-              tr.s('preferredNavAppSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in [
-                  (PreferredNavApp.ask, tr.s('navAppAsk')),
-                  (PreferredNavApp.googleMaps, tr.s('navAppGoogle')),
-                  (PreferredNavApp.waze, tr.s('navAppWaze')),
-                  (PreferredNavApp.organicMaps, tr.s('navAppOrganic')),
-                  (PreferredNavApp.osmand, tr.s('navAppOsmand')),
-                ])
-                  ChoiceChip(
-                    key: ValueKey('settings-navapp-${entry.$1.key}'),
-                    label: Text(entry.$2),
-                    selected: _preferredNavApp == entry.$1,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() => _preferredNavApp = entry.$1);
-                      _patch(StoredPreferences(preferredNavApp: entry.$1));
-                    },
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secMibaAndMap'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-resident-miba-tile'),
+            icon: Icons.home_outlined,
+            title: tr.s('residentMibaTitle'),
+            subtitle: tr.s('residentMibaSub'),
+            value: _residentMibaEnabled,
+            onChanged: (v) {
+              setState(() => _residentMibaEnabled = v);
+              _patch(StoredPreferences(residentMibaEnabled: v));
+            },
+          ),
+          if (_residentMibaEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    (_residentMibaLat != null && _residentMibaLng != null)
+                        ? tr.s('residentMibaSaved', {
+                            'label': _residentMibaLabel ??
+                                formatCoordinates(
+                                  _residentMibaLat!,
+                                  _residentMibaLng!,
+                                  format: _coordinateFormat,
+                                ),
+                          })
+                        : tr.s('residentMibaNotSet'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              tr.s('idealParkingTitle'),
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-prefer-free-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _preferFreeOverMetered,
-              onChanged: (v) {
-                setState(() => _preferFreeOverMetered = v);
-                _patch(StoredPreferences(preferFreeOverMetered: v));
-              },
-              title: Text(tr.s('preferFreeTitle')),
-              subtitle: Text(tr.s('preferFreeSub')),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-avoid-night-crime-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _avoidNightCrimeZones,
-              onChanged: (v) {
-                setState(() => _avoidNightCrimeZones = v);
-                _patch(StoredPreferences(avoidNightCrimeZones: v));
-              },
-              title: Text(tr.s('avoidNightCrimeTitle')),
-              subtitle: Text(tr.s('avoidNightCrimeSub')),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-weather-rain-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _weatherRainAlertEnabled,
-              onChanged: (v) {
-                setState(() => _weatherRainAlertEnabled = v);
-                _patch(StoredPreferences(weatherRainAlertEnabled: v));
-              },
-              title: Text(tr.s('weatherRainAlertTitle')),
-              subtitle: Text(tr.s('weatherRainMinLabel')),
-            ),
-            if (_weatherRainAlertEnabled)
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final mm in _rainMmPresets)
-                    ChoiceChip(
-                      label: Text('$mm mm'),
-                      selected: _weatherRainMinMm == mm,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _weatherRainMinMm = mm);
-                        _patch(StoredPreferences(weatherRainMinMm: mm));
-                      },
-                    ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (widget.onSetResidentMibaHere != null)
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('settings-miba-set-btn'),
+                          onPressed: () async {
+                            final pt = await widget.onSetResidentMibaHere!();
+                            if (pt == null || !mounted) return;
+                            setState(() {
+                              _residentMibaEnabled = true;
+                              _residentMibaLat = pt.lat;
+                              _residentMibaLng = pt.lng;
+                              _residentMibaLabel = pt.label;
+                            });
+                          },
+                          icon: const Icon(Icons.home_rounded, size: 16),
+                          label: Text(tr.s('residentMibaSetHereBtn')),
+                        ),
+                      if (_residentMibaLat != null)
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            widget.onClearResidentMiba?.call();
+                            setState(() {
+                              _residentMibaEnabled = false;
+                              _residentMibaLat = null;
+                              _residentMibaLng = null;
+                              _residentMibaLabel = null;
+                            });
+                          },
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 16,
+                          ),
+                          label: Text(tr.s('residentMibaClearBtn')),
+                        ),
+                    ],
+                  ),
                 ],
               ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-weather-wind-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _weatherWindAlertEnabled,
-              onChanged: (v) {
-                setState(() => _weatherWindAlertEnabled = v);
-                _patch(StoredPreferences(weatherWindAlertEnabled: v));
-              },
-              title: Text(tr.s('weatherWindAlertTitle')),
-              subtitle: Text(tr.s('weatherWindMinLabel')),
             ),
-            if (_weatherWindAlertEnabled)
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final kmh in _windKmhPresets)
-                    ChoiceChip(
-                      label: Text('$kmh km/h'),
-                      selected: _weatherWindMinKmh == kmh,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _weatherWindMinKmh = kmh);
-                        _patch(StoredPreferences(weatherWindMinKmh: kmh));
-                      },
-                    ),
-                ],
-              ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-blinkay-budget-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _blinkayBudgetAlertEnabled,
+          BaquiaSettingsSwitchTile(
+            icon: Icons.radar_rounded,
+            title: tr.s('nearbyFilterTitle'),
+            subtitle: tr.s('nearbyFilterSub', {
+              'radius': _fmtRadius(_nearbyRadiusMeters),
+            }),
+            value: _nearbyEnabled,
+            onChanged: (v) {
+              setState(() => _nearbyEnabled = v);
+              _patch(StoredPreferences(nearbyEnabled: v));
+            },
+          ),
+          if (_nearbyEnabled)
+            BaquiaSettingsSliderTile(
+              icon: Icons.social_distance_rounded,
+              title: tr.s('nearbyRadiusLabel', {
+                'radius': _fmtRadius(_nearbyRadiusMeters),
+              }),
+              valueLabel: _fmtRadius(_nearbyRadiusMeters),
+              value: _nearbyRadiusMeters.toDouble().clamp(100, 3000),
+              min: 100,
+              max: 3000,
+              divisions: 58,
               onChanged: (v) {
-                setState(() => _blinkayBudgetAlertEnabled = v);
-                _patch(StoredPreferences(blinkayBudgetAlertEnabled: v));
+                final snapped = (v / 50).round() * 50;
+                setState(() => _nearbyRadiusMeters = snapped);
+                _patch(StoredPreferences(nearbyRadiusMeters: snapped));
               },
-              title: Text(tr.s('blinkayBudgetTitle')),
-              subtitle: Text(tr.s('blinkayBudgetSub')),
             ),
-            if (_blinkayBudgetAlertEnabled) ...[
-              Text(
-                tr.s('blinkayBudgetMaxLabel'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+          if (_nearbyEnabled)
+            BaquiaSettingsDropdownTile<NearbyAnchorMode>(
+              icon: Icons.my_location_rounded,
+              title: tr.s('nearbyOriginTitle'),
+              value: _nearbyAnchor,
+              items: [
+                DropdownMenuItem(
+                  value: NearbyAnchorMode.auto,
+                  child: Text(tr.s('anchorAuto')),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final ars in _budgetArsPresets)
-                    ChoiceChip(
-                      label: Text('\$$ars'),
-                      selected: _blinkayMaxBudgetArs == ars,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _blinkayMaxBudgetArs = ars);
-                        _patch(StoredPreferences(blinkayMaxBudgetArs: ars));
-                      },
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 10),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-resident-miba-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _residentMibaEnabled,
-              onChanged: (v) {
-                setState(() => _residentMibaEnabled = v);
-                _patch(StoredPreferences(residentMibaEnabled: v));
-              },
-              title: Text(tr.s('residentMibaTitle')),
-              subtitle: Text(tr.s('residentMibaSub')),
-            ),
-            if (_residentMibaEnabled) ...[
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                DropdownMenuItem(
+                  value: NearbyAnchorMode.gps,
+                  child: Text(
+                    widget.hasGps
+                        ? tr.s('anchorGps')
+                        : tr.s('anchorGpsNoFix'),
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (_residentMibaLat != null && _residentMibaLng != null)
-                          ? tr.s('residentMibaSaved', {
-                              'label': _residentMibaLabel ??
-                                  formatCoordinates(
-                                    _residentMibaLat!,
-                                    _residentMibaLng!,
-                                    format: _coordinateFormat,
-                                  ),
-                            })
-                          : tr.s('residentMibaNotSet'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (widget.onSetResidentMibaHere != null)
-                          FilledButton.tonalIcon(
-                            key: const ValueKey('settings-miba-set-btn'),
-                            onPressed: () async {
-                              final pt = await widget.onSetResidentMibaHere!();
-                              if (pt == null || !mounted) return;
-                              setState(() {
-                                _residentMibaEnabled = true;
-                                _residentMibaLat = pt.lat;
-                                _residentMibaLng = pt.lng;
-                                _residentMibaLabel = pt.label;
-                              });
-                            },
-                            icon: const Icon(Icons.home_rounded, size: 16),
-                            label: Text(tr.s('residentMibaSetHereBtn')),
-                          ),
-                        if (_residentMibaLat != null)
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              widget.onClearResidentMiba?.call();
-                              setState(() {
-                                _residentMibaEnabled = false;
-                                _residentMibaLat = null;
-                                _residentMibaLng = null;
-                                _residentMibaLabel = null;
-                              });
-                            },
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 16),
-                            label: Text(tr.s('residentMibaClearBtn')),
-                          ),
-                      ],
-                    ),
-                  ],
+                DropdownMenuItem(
+                  value: NearbyAnchorMode.search,
+                  child: Text(
+                    widget.hasSearchAnchor
+                        ? tr.s('anchorSearch')
+                        : tr.s('anchorSearchNone'),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _nearbyEnabled,
-              onChanged: (v) {
-                setState(() => _nearbyEnabled = v);
-                _patch(StoredPreferences(nearbyEnabled: v));
-              },
-              title: Text(tr.s('nearbyFilterTitle')),
-              subtitle: Text(
-                tr.s('nearbyFilterSub', {
-                  'radius': _fmtRadius(_nearbyRadiusMeters),
-                }),
-              ),
-            ),
-            if (_nearbyEnabled) ...[
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final r in _radiusPresets)
-                    ChoiceChip(
-                      label: Text(_fmtRadius(r)),
-                      selected: _nearbyRadiusMeters == r,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _nearbyRadiusMeters = r);
-                        _patch(StoredPreferences(nearbyRadiusMeters: r));
-                      },
-                    ),
-                ],
-              ),
-              Slider(
-                min: 100,
-                max: 3000,
-                divisions: 58,
-                value: _nearbyRadiusMeters.toDouble().clamp(100, 3000),
-                label: _fmtRadius(_nearbyRadiusMeters),
-                onChanged: (v) {
-                  final snapped = (v / 50).round() * 50;
-                  setState(() => _nearbyRadiusMeters = snapped);
-                },
-                onChangeEnd: (v) {
-                  final snapped = (v / 50).round() * 50;
-                  _patch(StoredPreferences(nearbyRadiusMeters: snapped));
-                },
-              ),
-              Text(
-                tr.s('nearbyOriginTitle'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final entry in [
-                    (NearbyAnchorMode.auto, tr.s('anchorAuto')),
-                    (
-                      NearbyAnchorMode.gps,
-                      widget.hasGps ? tr.s('anchorGps') : tr.s('anchorGpsNoFix'),
-                    ),
-                    (
-                      NearbyAnchorMode.search,
-                      widget.hasSearchAnchor
-                          ? tr.s('anchorSearch')
-                          : tr.s('anchorSearchNone'),
-                    ),
-                    (NearbyAnchorMode.center, tr.s('anchorCenter')),
-                  ])
-                    ChoiceChip(
-                      label: Text(entry.$2),
-                      selected: _nearbyAnchor == entry.$1,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _nearbyAnchor = entry.$1);
-                        _patch(StoredPreferences(nearbyAnchor: entry.$1));
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-            ],
-            Text(
-              tr.s('coordFormatTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<CoordinateFormat>(
-              segments: [
-                ButtonSegment(
-                  value: CoordinateFormat.decimal,
-                  label: Text(tr.s('coordDecimal')),
-                ),
-                ButtonSegment(
-                  value: CoordinateFormat.dms,
-                  label: Text(tr.s('coordDms')),
+                DropdownMenuItem(
+                  value: NearbyAnchorMode.center,
+                  child: Text(tr.s('anchorCenter')),
                 ),
               ],
-              selected: {_coordinateFormat},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                setState(() => _coordinateFormat = next);
-                _patch(StoredPreferences(coordinateFormat: next));
+              onChanged: (next) {
+                if (next == null) return;
+                setState(() => _nearbyAnchor = next);
+                _patch(StoredPreferences(nearbyAnchor: next));
               },
             ),
-            const SizedBox(height: 12),
-            Text(
-              tr.s('mapOrientationTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+          BaquiaSettingsSegmentedTile<CoordinateFormat>(
+            icon: Icons.pin_drop_outlined,
+            title: tr.s('coordFormatTitle'),
+            selected: _coordinateFormat,
+            segments: [
+              ButtonSegment(
+                value: CoordinateFormat.decimal,
+                label: Text(tr.s('coordDecimal')),
               ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<MapOrientation>(
-              segments: [
-                ButtonSegment(
-                  value: MapOrientation.northUp,
-                  label: Text(tr.s('mapOrientNorth')),
-                ),
-                ButtonSegment(
-                  value: MapOrientation.headingUp,
-                  label: Text(tr.s('mapOrientHeading')),
-                ),
-              ],
-              selected: {_mapOrientation},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                setState(() => _mapOrientation = next);
-                _patch(StoredPreferences(mapOrientation: next));
-              },
-            ),
+              ButtonSegment(
+                value: CoordinateFormat.dms,
+                label: Text(tr.s('coordDms')),
+              ),
+            ],
+            onSelectionChanged: (next) {
+              setState(() => _coordinateFormat = next);
+              _patch(StoredPreferences(coordinateFormat: next));
+            },
+          ),
+          BaquiaSettingsSegmentedTile<MapOrientation>(
+            icon: Icons.explore_outlined,
+            title: tr.s('mapOrientationTitle'),
+            selected: _mapOrientation,
+            segments: [
+              ButtonSegment(
+                value: MapOrientation.northUp,
+                label: Text(tr.s('mapOrientNorth')),
+              ),
+              ButtonSegment(
+                value: MapOrientation.headingUp,
+                label: Text(tr.s('mapOrientHeading')),
+              ),
+            ],
+            onSelectionChanged: (next) {
+              setState(() => _mapOrientation = next);
+              _patch(StoredPreferences(mapOrientation: next));
+            },
+          ),
+        ],
+      ),
     ];
   }
 
   // =========================================================================
-  // SUB-PAGE 4: ACCOUNT, CLOUD BACKUP, SEARCH HISTORY & OFFLINE
+  // SUB-PAGE 4: ACCOUNT, CLOUD BACKUP, CACHE & DIAGNOSTICS (100% GPS_Alarm)
   // =========================================================================
   List<Widget> _buildCloudOfflineChildren(
     BuildContext context,
     ThemeData theme,
     ParkingStrings tr,
   ) {
+    final clockSynced = _clockStatus.source != ClockSource.device;
     return [
-            if (widget.onOpenAccount != null) ...[
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: Icon(
-                    widget.authSession != null
-                        ? Icons.cloud_done_rounded
-                        : Icons.account_circle_outlined,
-                    color: widget.authSession != null
-                        ? const Color(0xFF10B981)
-                        : theme.colorScheme.primary,
-                  ),
-                  title: Text(
-                    widget.authSession != null
-                        ? widget.authSession!.bestDisplayName
-                        : tr.s('accountOptionalTitle'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    widget.authSession != null
-                        ? (widget.authSession!.email ??
-                            tr.s('accountConnectedSub'))
-                        : tr.s('accountOptionalSub'),
-                    style: theme.textTheme.labelSmall,
-                  ),
-                  trailing: FilledButton.tonal(
-                    onPressed: widget.onOpenAccount,
-                    child: Text(
-                      widget.authSession != null
-                          ? tr.s('manage')
-                          : tr.s('signIn'),
-                    ),
-                  ),
+      BaquiaSettingsSectionHeader(tr.s('secAccountAndCloud')),
+      BaquiaSettingsCard(
+        children: [
+          if (widget.onOpenAccount != null)
+            BaquiaSettingsActionTile(
+              icon: widget.authSession != null
+                  ? Icons.cloud_done_rounded
+                  : Icons.account_circle_outlined,
+              iconColor: widget.authSession != null
+                  ? const Color(0xFF10B981)
+                  : theme.colorScheme.primary,
+              title: widget.authSession != null
+                  ? widget.authSession!.bestDisplayName
+                  : tr.s('accountOptionalTitle'),
+              subtitle: widget.authSession != null
+                  ? (widget.authSession!.email ?? tr.s('accountConnectedSub'))
+                  : tr.s('accountOptionalSub'),
+              trailing: FilledButton.tonal(
+                onPressed: widget.onOpenAccount,
+                child: Text(
+                  widget.authSession != null
+                      ? tr.s('manage')
+                      : tr.s('signIn'),
                 ),
               ),
-              const SizedBox(height: 10),
-            ],
-            Text(
-              tr.s('cloudBackupTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
             ),
-            Text(
-              widget.authSession == null
-                  ? tr.s('cloudBackupNeedsLogin')
-                  : tr.s('cloudBackupSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                FilledButton.tonalIcon(
-                  key: const ValueKey('settings-cloud-backup-btn'),
-                  onPressed: (widget.authSession == null ||
-                          _offlineMode ||
-                          _cloudBusy ||
-                          widget.onBackupPreferencesToCloud == null)
-                      ? null
-                      : () => _handleCloudBackup(tr),
-                  icon: const Icon(Icons.cloud_upload_outlined, size: 16),
-                  label: Text(tr.s('cloudBackupBtn')),
+                Text(
+                  tr.s('cloudBackupTitle'),
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                OutlinedButton.icon(
-                  key: const ValueKey('settings-cloud-restore-btn'),
-                  onPressed: (widget.authSession == null ||
-                          _offlineMode ||
-                          _cloudBusy ||
-                          widget.onRestorePreferencesFromCloud == null)
-                      ? null
-                      : () => _handleCloudRestore(tr),
-                  icon: const Icon(Icons.cloud_download_outlined, size: 16),
-                  label: Text(tr.s('cloudRestoreBtn')),
+                const SizedBox(height: 2),
+                Text(
+                  widget.authSession == null
+                      ? tr.s('cloudBackupNeedsLogin')
+                      : tr.s('cloudBackupSub'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _saveSearchHistory,
-              onChanged: (v) {
-                setState(() => _saveSearchHistory = v);
-                _patch(StoredPreferences(saveSearchHistory: v));
-              },
-              title: Text(tr.s('searchHistoryTitle')),
-              subtitle: Text(
-                tr.s('searchHistorySub', {'count': _searchHistoryCount}),
-              ),
-            ),
-            if (widget.onClearSearchHistory != null && _searchHistoryCount > 0)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('settings-clear-history-btn'),
-                  onPressed: () async {
-                    await widget.onClearSearchHistory!();
-                    if (!mounted) return;
-                    setState(() => _searchHistoryCount = 0);
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                      SnackBar(
-                        content: Text(tr.s('searchHistoryCleared')),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                  label: Text(tr.s('clearSearchHistoryBtn')),
-                ),
-              ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('settings-wifi-only-tile'),
-              contentPadding: EdgeInsets.zero,
-              value: _wifiOnlyHeavyDownloads,
-              onChanged: (v) {
-                setState(() => _wifiOnlyHeavyDownloads = v);
-                _patch(StoredPreferences(wifiOnlyHeavyDownloads: v));
-              },
-              title: Text(tr.s('wifiOnlyTitle')),
-              subtitle: Text(tr.s('wifiOnlySub')),
-            ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: _offlineMode,
-              onChanged: (v) {
-                setState(() => _offlineMode = v);
-                _patch(StoredPreferences(offlineMode: v));
-              },
-              title: Text(tr.s('offlineModeTitle')),
-              subtitle: Text(tr.s('offlineModeSub')),
-            ),
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Text(
-                      tr.s('storageCacheTitle'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('settings-cloud-backup-btn'),
+                      onPressed: (widget.authSession == null ||
+                              _offlineMode ||
+                              _cloudBusy ||
+                              widget.onBackupPreferencesToCloud == null)
+                          ? null
+                          : () => _handleCloudBackup(tr),
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
+                      label: Text(tr.s('cloudBackupBtn')),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      tr.s('storageCacheSub', {
-                        'size': widget.cacheSizeLabel ?? '6.5 MB',
-                        'max': _cacheMaxMb,
-                      }),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      tr.s('cacheMaxTitle'),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final mb in _cacheMaxPresets)
-                          ChoiceChip(
-                            label: Text('$mb MB'),
-                            selected: _cacheMaxMb == mb,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) {
-                              setState(() => _cacheMaxMb = mb);
-                              _patch(StoredPreferences(cacheMaxMb: mb));
-                            },
-                          ),
-                      ],
-                    ),
-                    if (widget.onClearTempCache != null) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const ValueKey('settings-clear-cache-btn'),
-                        onPressed: () async {
-                          await widget.onClearTempCache!();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(
-                              content: Text(tr.s('cacheClearedMsg')),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.cleaning_services_outlined,
-                            size: 16),
-                        label: Text(tr.s('clearCacheBtn')),
-                      ),
-                    ],
-                    const Divider(height: 18),
-                    Text(
-                      tr.s('quickDiagnosticsTitle'),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        Chip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            widget.hasGps
-                                ? '✓ ${tr.s('diagGpsReady')}'
-                                : '• ${tr.s('diagGpsIdle')}',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                        ),
-                        Chip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            _clockStatus.source != ClockSource.device
-                                ? '✓ ${tr.s('diagClockSynced')}'
-                                : '• ${tr.s('diagClockDevice')}',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                        ),
-                        Chip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            '✓ ${tr.s('diagLayersCount')}',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                        ),
-                      ],
+                    OutlinedButton.icon(
+                      key: const ValueKey('settings-cloud-restore-btn'),
+                      onPressed: (widget.authSession == null ||
+                              _offlineMode ||
+                              _cloudBusy ||
+                              widget.onRestorePreferencesFromCloud == null)
+                          ? null
+                          : () => _handleCloudRestore(tr),
+                      icon: const Icon(Icons.cloud_download_outlined, size: 17),
+                      label: Text(tr.s('cloudRestoreBtn')),
                     ),
                   ],
                 ),
-              ),
-            ),
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                dense: true,
-                leading: const Icon(Icons.access_time_rounded),
-                title: Text(
-                  tr.s('officialClockTitle'),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  switch (_clockStatus.source) {
-                    ClockSource.server => tr.s('clockSourceServer'),
-                    ClockSource.gps => tr.s('clockSourceGps'),
-                    ClockSource.device => tr.s('clockSourceDevice'),
-                  },
-                ),
-                trailing: _offlineMode
-                    ? null
-                    : TextButton(
-                        onPressed: _syncingClock
-                            ? null
-                            : () async {
-                                setState(() => _syncingClock = true);
-                                try {
-                                  final next = await widget.onSyncClock();
-                                  if (mounted) {
-                                    setState(() => _clockStatus = next);
-                                  }
-                                } finally {
-                                  if (mounted) {
-                                    setState(() => _syncingClock = false);
-                                  }
-                                }
-                              },
-                        child: _syncingClock
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(tr.s('syncClockBtn')),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr.s('jsonBackupTitle'),
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _handleExportJson(tr),
-                  icon: const Icon(Icons.copy_all_rounded, size: 16),
-                  label: Text(tr.s('exportJsonBtn')),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _handleImportJson(tr),
-                  icon: const Icon(Icons.download_rounded, size: 16),
-                  label: Text(tr.s('importJsonBtn')),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _handleResetDefaults(tr),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: theme.colorScheme.error,
-                  ),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: Text(tr.s('resetDefaultsBtn')),
-                ),
               ],
             ),
-    ];
-  }
-
-  // =========================================================================
-  // SUB-PAGE 6: ABOUT, RATE US & BAQUIA ECOSYSTEM
-  // =========================================================================
-  List<Widget> _buildAboutEcosystemChildren(
-    BuildContext context,
-    ThemeData theme,
-    ParkingStrings tr,
-  ) {
-    return [
-            Card(
-              key: const ValueKey('settings-rate-ecosystem-card'),
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tr.s('rateAndEcosystemTitle'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      tr.s('rateUsTitle'),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      tr.s('rateUsSub'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('settings-rate-us-btn'),
-                          onPressed: () {
-                            const playUrl =
-                                'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.estacionar';
-                            if (widget.onOpenExternalUrl != null) {
-                              widget.onOpenExternalUrl!(
-                                playUrl,
-                                tr.s('rateUsBtn'),
-                              );
-                            } else {
-                              widget.alarmService.openExternalUrl(playUrl);
-                            }
-                          },
-                          icon: const Icon(Icons.star_rate_rounded, size: 17),
-                          label: Text(tr.s('rateUsBtn')),
-                        ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('settings-repeat-guide-btn'),
-                          onPressed: () {
-                            if (widget.onRepeatQuickGuide != null) {
-                              widget.onRepeatQuickGuide!.call();
-                            } else {
-                              showDialog<void>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: Text(tr.s('quickGuideTitle')),
-                                  content: Text(tr.s('quickGuideBody')),
-                                  actions: [
-                                    FilledButton(
-                                      onPressed: () => Navigator.of(ctx).pop(),
-                                      child: Text(tr.s('close')),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.help_outline_rounded, size: 16),
-                          label: Text(tr.s('repeatGuideBtn')),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 18),
-                    Text(
-                      tr.s('ecosystemAppsTitle'),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.local_parking_rounded),
-                      title: Text(
-                        'Baquía Estacionar (${tr.s('ecosystemCurrentBadge')})',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        tr.s('ecosystemParkingDesc'),
-                        style: theme.textTheme.labelSmall,
-                      ),
-                    ),
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.radar_rounded),
-                      title: const Text(
-                        'Baquía Radar',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        tr.s('ecosystemRadarDesc'),
-                        style: theme.textTheme.labelSmall,
-                      ),
-                      trailing: TextButton(
-                        onPressed: () {
-                          const url =
-                              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.radar';
-                          if (widget.onOpenExternalUrl != null) {
-                            widget.onOpenExternalUrl!(url, 'Baquía Radar');
-                          } else {
-                            widget.alarmService.openExternalUrl(url);
-                          }
-                        },
-                        child: Text(tr.s('ecosystemOpenBtn')),
-                      ),
-                    ),
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.alarm_on_rounded),
-                      title: const Text(
-                        'Baquía Alarma',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        tr.s('ecosystemAlarmDesc'),
-                        style: theme.textTheme.labelSmall,
-                      ),
-                      trailing: TextButton(
-                        onPressed: () {
-                          const url =
-                              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.alarma';
-                          if (widget.onOpenExternalUrl != null) {
-                            widget.onOpenExternalUrl!(url, 'Baquía Alarma');
-                          } else {
-                            widget.alarmService.openExternalUrl(url);
-                          }
-                        },
-                        child: Text(tr.s('ecosystemOpenBtn')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secNetworkStorageHistory'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsSwitchTile(
+            icon: Icons.history_rounded,
+            title: tr.s('searchHistoryTitle'),
+            subtitle: tr.s('searchHistorySub', {'count': _searchHistoryCount}),
+            value: _saveSearchHistory,
+            onChanged: (v) {
+              setState(() => _saveSearchHistory = v);
+              _patch(StoredPreferences(saveSearchHistory: v));
+            },
+          ),
+          if (widget.onClearSearchHistory != null && _searchHistoryCount > 0)
+            BaquiaSettingsActionTile(
+              key: const ValueKey('settings-clear-history-btn'),
+              icon: Icons.delete_sweep_outlined,
+              title: tr.s('clearSearchHistoryBtn'),
+              onTap: () async {
+                await widget.onClearSearchHistory!();
+                if (!mounted) return;
+                setState(() => _searchHistoryCount = 0);
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(tr.s('searchHistoryCleared')),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
             ),
+          BaquiaSettingsSwitchTile(
+            key: const ValueKey('settings-wifi-only-tile'),
+            icon: Icons.wifi_rounded,
+            title: tr.s('wifiOnlyTitle'),
+            subtitle: tr.s('wifiOnlySub'),
+            value: _wifiOnlyHeavyDownloads,
+            onChanged: (v) {
+              setState(() => _wifiOnlyHeavyDownloads = v);
+              _patch(StoredPreferences(wifiOnlyHeavyDownloads: v));
+            },
+          ),
+          BaquiaSettingsSwitchTile(
+            icon: Icons.wifi_off_rounded,
+            title: tr.s('offlineModeTitle'),
+            subtitle: tr.s('offlineModeSub'),
+            value: _offlineMode,
+            onChanged: (v) {
+              setState(() => _offlineMode = v);
+              _patch(StoredPreferences(offlineMode: v));
+            },
+          ),
+          BaquiaSettingsActionTile(
+            icon: Icons.access_time_rounded,
+            title: tr.s('officialClockTitle'),
+            subtitle: switch (_clockStatus.source) {
+              ClockSource.server => tr.s('clockSourceServer'),
+              ClockSource.gps => tr.s('clockSourceGps'),
+              ClockSource.device => tr.s('clockSourceDevice'),
+            },
+            trailing: _offlineMode
+                ? null
+                : TextButton(
+                    onPressed: _syncingClock
+                        ? null
+                        : () async {
+                            setState(() => _syncingClock = true);
+                            try {
+                              final next = await widget.onSyncClock();
+                              if (mounted) {
+                                setState(() => _clockStatus = next);
+                              }
+                            } finally {
+                              if (mounted) {
+                                setState(() => _syncingClock = false);
+                              }
+                            }
+                          },
+                    child: _syncingClock
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(tr.s('syncClockBtn')),
+                  ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      BaquiaCacheManagerCard(
+        title: tr.s('storageCacheTitle'),
+        subtitle: tr.s('storageCacheSub', {
+          'size': widget.cacheSizeLabel ?? '6.5 MB',
+          'max': _cacheMaxMb,
+        }),
+        clearButtonLabel: tr.s('clearCacheBtn'),
+        clearButtonKey: const ValueKey('settings-clear-cache-btn'),
+        onClearCache: () async {
+          if (widget.onClearTempCache != null) {
+            await widget.onClearTempCache!();
+          }
+          if (!mounted) return;
+          ScaffoldMessenger.of(this.context).showSnackBar(
+            SnackBar(
+              content: Text(tr.s('cacheClearedMsg')),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+        maxCacheTitle: tr.s('cacheMaxTitle'),
+        maxCacheMb: _cacheMaxMb,
+        maxCacheOptionsMb: _cacheMaxPresets,
+        onMaxCacheChanged: (mb) {
+          setState(() => _cacheMaxMb = mb);
+          _patch(StoredPreferences(cacheMaxMb: mb));
+        },
+      ),
+      const SizedBox(height: 12),
+      BaquiaDiagnosticsCard(
+        title: tr.s('quickDiagnosticsTitle'),
+        rows: [
+          BaquiaDiagnosticRow(
+            icon: Icons.gps_fixed_rounded,
+            label: tr.s('diagGpsLabel'),
+            statusText:
+                widget.hasGps ? tr.s('diagGpsReady') : tr.s('diagGpsIdle'),
+            tone: widget.hasGps
+                ? BaquiaDiagnosticStatusTone.ok
+                : BaquiaDiagnosticStatusTone.neutral,
+          ),
+          BaquiaDiagnosticRow(
+            icon: Icons.schedule_rounded,
+            label: tr.s('diagClockLabel'),
+            statusText: clockSynced
+                ? tr.s('diagClockSynced')
+                : tr.s('diagClockDevice'),
+            tone: clockSynced
+                ? BaquiaDiagnosticStatusTone.ok
+                : BaquiaDiagnosticStatusTone.warning,
+          ),
+          BaquiaDiagnosticRow(
+            icon: Icons.layers_outlined,
+            label: tr.s('diagLayersLabel'),
+            statusText: tr.s('diagLayersCount'),
+            tone: BaquiaDiagnosticStatusTone.ok,
+          ),
+          BaquiaDiagnosticRow(
+            icon: Icons.tune_rounded,
+            label: tr.s('diagActiveProfileLabel'),
+            statusText: _alertProfileName(tr, _alertProfile),
+            tone: BaquiaDiagnosticStatusTone.ok,
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secLocalBackup'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsActionTile(
+            icon: Icons.copy_all_rounded,
+            title: tr.s('exportJsonBtn'),
+            onTap: () => _handleExportJson(tr),
+          ),
+          BaquiaSettingsActionTile(
+            icon: Icons.download_rounded,
+            title: tr.s('importJsonBtn'),
+            onTap: () => _handleImportJson(tr),
+          ),
+          BaquiaSettingsActionTile(
+            icon: Icons.restart_alt_rounded,
+            iconColor: theme.colorScheme.error,
+            titleColor: theme.colorScheme.error,
+            title: tr.s('resetDefaultsBtn'),
+            onTap: () => _handleResetDefaults(tr),
+          ),
+        ],
+      ),
     ];
   }
 
@@ -2980,206 +2448,290 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     ParkingStrings tr,
   ) {
     return [
-            Text(
-              tr.s('cabaUsefulTitle'),
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            Text(
-              tr.s('cabaUsefulSub'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final contact in cabaUsefulContacts)
-              Card(
-                key: ValueKey('settings-contact-${contact.id}'),
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      BaquiaSettingsSectionHeader(tr.s('cabaUsefulTitle')),
+      Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 10),
+        child: Text(
+          tr.s('cabaUsefulSub'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      BaquiaSettingsCard(
+        children: [
+          for (final contact in cabaUsefulContacts)
+            Padding(
+              key: ValueKey('settings-contact-${contact.id}'),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            contact.isWhatsApp
-                                ? Icons.chat_rounded
-                                : Icons.phone_in_talk_rounded,
-                            size: 18,
-                            color: contact.isWhatsApp
-                                ? const Color(0xFF16A34A)
-                                : theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              tr.s(contact.titleKey),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
+                      Icon(
+                        contact.isWhatsApp
+                            ? Icons.chat_rounded
+                            : Icons.phone_in_talk_rounded,
+                        size: 20,
+                        color: contact.isWhatsApp
+                            ? const Color(0xFF16A34A)
+                            : theme.colorScheme.primary,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        tr.s(contact.subtitleKey),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tr.s(contact.titleKey),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: () {
-                              if (contact.isWhatsApp) {
-                                if (widget.onOpenExternalUrl != null) {
-                                  widget.onOpenExternalUrl!(
-                                    contact.href,
-                                    tr.s(contact.titleKey),
-                                  );
-                                } else {
-                                  widget.alarmService
-                                      .openExternalUrl(contact.href);
-                                }
-                              } else {
-                                widget.alarmService
-                                    .dialPhoneNumber(contact.number);
-                              }
-                            },
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            icon: Icon(
-                              contact.isWhatsApp
-                                  ? Icons.open_in_new_rounded
-                                  : Icons.call_rounded,
-                              size: 15,
-                            ),
-                            label: Text(
-                              contact.isWhatsApp
-                                  ? tr.s('whatsappAction')
-                                  : tr.s('callAction'),
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await Clipboard.setData(
-                                ClipboardData(text: contact.number),
-                              );
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    tr.s('copiedToast', {
-                                      'label': tr.s(contact.titleKey),
-                                      'value': contact.number,
-                                    }),
-                                  ),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            icon: const Icon(Icons.content_copy_rounded,
-                                size: 14),
-                            label: Text(
-                              '${tr.s('copyNumberAction')} (${contact.number})',
-                            ),
-                          ),
-                        ],
                       ),
                     ],
                   ),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.verified_user_outlined,
-                          size: 18,
-                          color: theme.colorScheme.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            tr.s('privacySectionTitle'),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
+                  const SizedBox(height: 3),
+                  Text(
+                    tr.s(contact.subtitleKey),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      tr.s('privacyBullets'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        height: 1.4,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          if (contact.isWhatsApp) {
+                            if (widget.onOpenExternalUrl != null) {
+                              widget.onOpenExternalUrl!(
+                                contact.href,
+                                tr.s(contact.titleKey),
+                              );
+                            } else {
+                              widget.alarmService.openExternalUrl(contact.href);
+                            }
+                          } else {
+                            widget.alarmService.dialPhoneNumber(contact.number);
+                          }
+                        },
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: Icon(
+                          contact.isWhatsApp
+                              ? Icons.open_in_new_rounded
+                              : Icons.call_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          contact.isWhatsApp
+                              ? tr.s('whatsappAction')
+                              : tr.s('callAction'),
+                        ),
                       ),
-                    ),
-                    if (widget.onOpenPrivacyPolicy != null ||
-                        widget.onOpenTerms != null) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          if (widget.onOpenPrivacyPolicy != null)
-                            OutlinedButton.icon(
-                              key: const ValueKey('settings-privacy-policy-btn'),
-                              onPressed: widget.onOpenPrivacyPolicy,
-                              icon: const Icon(
-                                Icons.privacy_tip_outlined,
-                                size: 16,
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: contact.number),
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                tr.s('copiedToast', {
+                                  'label': tr.s(contact.titleKey),
+                                  'value': contact.number,
+                                }),
                               ),
-                              label: Text(tr.s('privacyPolicyBtn')),
+                              behavior: SnackBarBehavior.floating,
                             ),
-                          if (widget.onOpenTerms != null)
-                            OutlinedButton.icon(
-                              key: const ValueKey('settings-terms-btn'),
-                              onPressed: widget.onOpenTerms,
-                              icon: const Icon(Icons.gavel_rounded, size: 16),
-                              label: Text(tr.s('termsBtn')),
-                            ),
-                        ],
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.content_copy_rounded, size: 15),
+                        label: Text(
+                          '${tr.s('copyNumberAction')} (${contact.number})',
+                        ),
                       ),
                     ],
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-            Text(
-              tr.s('legalSectionTitle'),
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('privacySectionTitle'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              tr.s('privacyBullets'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.45,
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
+          ),
+          if (widget.onOpenPrivacyPolicy != null)
+            BaquiaSettingsActionTile(
+              key: const ValueKey('settings-privacy-policy-btn'),
+              icon: Icons.privacy_tip_outlined,
+              title: tr.s('privacyPolicyBtn'),
+              onTap: widget.onOpenPrivacyPolicy,
+            ),
+          if (widget.onOpenTerms != null)
+            BaquiaSettingsActionTile(
+              key: const ValueKey('settings-terms-btn'),
+              icon: Icons.gavel_rounded,
+              title: tr.s('termsBtn'),
+              onTap: widget.onOpenTerms,
+            ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('legalSectionTitle'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
               tr.s('legalBullets'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 height: 1.45,
               ),
             ),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  // =========================================================================
+  // SUB-PAGE 6: ABOUT, RATE US & BAQUIA ECOSYSTEM (100% GPS_Alarm 3-card)
+  // =========================================================================
+  List<Widget> _buildAboutEcosystemChildren(
+    BuildContext context,
+    ThemeData theme,
+    ParkingStrings tr,
+  ) {
+    void openExternal(String url, String label) {
+      if (widget.onOpenExternalUrl != null) {
+        widget.onOpenExternalUrl!(url, label);
+      } else {
+        widget.alarmService.openExternalUrl(url);
+      }
+    }
+
+    return [
+      BaquiaRateUsCard(
+        key: const ValueKey('settings-rate-ecosystem-card'),
+        title: tr.s('rateUsTitle'),
+        subtitle: tr.s('rateUsSub'),
+        buttonLabel: tr.s('rateUsBtn'),
+        buttonKey: const ValueKey('settings-rate-us-btn'),
+        onRate: () => openExternal(
+          'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.estacionar',
+          tr.s('rateUsBtn'),
+        ),
+      ),
+      const SizedBox(height: 12),
+      BaquiaEcosystemAppsCard(
+        title: tr.s('ecosystemAppsTitle'),
+        currentApp: BaquiaEcosystemAppId.parking,
+        currentBadgeLabel: tr.s('ecosystemCurrentBadge'),
+        openButtonLabel: tr.s('ecosystemOpenBtn'),
+        apps: [
+          BaquiaEcosystemAppEntry(
+            id: BaquiaEcosystemAppId.parking,
+            name: 'Baquía Estacionar',
+            description: tr.s('ecosystemParkingDesc'),
+            icon: Icons.local_parking_rounded,
+          ),
+          BaquiaEcosystemAppEntry(
+            id: BaquiaEcosystemAppId.alarm,
+            name: 'Baquía Alarma GPS',
+            description: tr.s('ecosystemAlarmDesc'),
+            icon: Icons.alarm_on_rounded,
+            onOpen: () => openExternal(
+              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.alarma',
+              'Baquía Alarma GPS',
+            ),
+          ),
+          BaquiaEcosystemAppEntry(
+            id: BaquiaEcosystemAppId.radar,
+            name: 'Baquía Radar',
+            description: tr.s('ecosystemRadarDesc'),
+            icon: Icons.radar_rounded,
+            onOpen: () => openExternal(
+              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.radar',
+              'Baquía Radar',
+            ),
+          ),
+        ],
+      ),
+      BaquiaSettingsSectionHeader(
+        tr.s('secHelpAndLegal'),
+        topSpacing: 16,
+      ),
+      BaquiaSettingsCard(
+        children: [
+          BaquiaSettingsActionTile(
+            key: const ValueKey('settings-repeat-guide-btn'),
+            icon: Icons.help_outline_rounded,
+            title: tr.s('repeatGuideBtn'),
+            onTap: () {
+              if (widget.onRepeatQuickGuide != null) {
+                widget.onRepeatQuickGuide!.call();
+              } else {
+                showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(tr.s('quickGuideTitle')),
+                    content: Text(tr.s('quickGuideBody')),
+                    actions: [
+                      FilledButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        child: Text(tr.s('close')),
+                      ),
+                    ],
+                  ),
+                );
+              }
+            },
+          ),
+          BaquiaSettingsActionTile(
+            icon: Icons.description_outlined,
+            title: tr.s('openLicensesBtn'),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'Baquía Estacionar',
+            ),
+          ),
+          if (widget.onOpenPrivacyPolicy != null)
+            BaquiaSettingsActionTile(
+              icon: Icons.privacy_tip_outlined,
+              title: tr.s('privacyPolicyBtn'),
+              onTap: widget.onOpenPrivacyPolicy,
+            ),
+          if (widget.onOpenTerms != null)
+            BaquiaSettingsActionTile(
+              icon: Icons.gavel_rounded,
+              title: tr.s('termsBtn'),
+              onTap: widget.onOpenTerms,
+            ),
+        ],
+      ),
     ];
   }
 }
@@ -3191,105 +2743,4 @@ enum _ParkingSettingsSection {
   appearance,
   contactsPrivacy,
   aboutEcosystem,
-}
-
-class _ParkingSearchEntry {
-  const _ParkingSearchEntry({
-    required this.title,
-    required this.description,
-    required this.sectionTitle,
-    required this.icon,
-    required this.keywords,
-    required this.section,
-  });
-
-  final String title;
-  final String description;
-  final String sectionTitle;
-  final IconData icon;
-  final String keywords;
-  final _ParkingSettingsSection section;
-}
-
-class _ParkingSettingsHubTile extends StatelessWidget {
-  const _ParkingSettingsHubTile({
-    super.key,
-    required this.icon,
-    required this.iconBg,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final Color iconBg;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        leading: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: iconBg,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: iconColor),
-        ),
-        title: Text(
-          title,
-          style: Theme.of(context)
-              .textTheme
-              .titleSmall
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
-class _ParkingSettingsCategoryPage extends StatelessWidget {
-  const _ParkingSettingsCategoryPage({
-    required this.rev,
-    required this.titleBuilder,
-    required this.childrenBuilder,
-  });
-
-  final ValueNotifier<int> rev;
-  final String Function() titleBuilder;
-  final List<Widget> Function(BuildContext context) childrenBuilder;
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: rev,
-      builder: (ctx, _, _) {
-        return Scaffold(
-          appBar: AppBar(title: Text(titleBuilder())),
-          body: SafeArea(
-            top: false,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
-              children: childrenBuilder(ctx),
-            ),
-          ),
-        );
-      },
-    );
-  }
 }

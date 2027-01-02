@@ -12,19 +12,20 @@ import {
   formatCabaAddress,
   toArtParts,
 } from '../core/parkingRules';
-import { AppLang, t } from '../core/i18n';
+import { AppLang, localizeParkingText, t } from '../core/i18n';
+import {
+  evaluateWebParkHereRestrictions,
+  type ParkRestrictionAssessment,
+  type ParkRestrictionSeverity,
+  type WebParkHereDraft,
+} from '../core/parkHereRestrictions';
 
-export interface WebParkHereDraft {
-  lat: number;
-  lng: number;
-  street: string;
-  altura: string;
-  lado: 'I' | 'D' | '';
-  barrio: string;
-  rule: RuleCode;
-  tarifa: '' | 'simple' | 'progresiva';
-  conv?: number;
-}
+export {
+  evaluateWebParkHereRestrictions,
+  type ParkRestrictionAssessment,
+  type ParkRestrictionSeverity,
+  type WebParkHereDraft,
+};
 
 export interface WebParkHereSubmitData {
   street: string;
@@ -148,6 +149,11 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
         Number(draft.conv || 0),
       ),
     [draft.rule, draft.conv, startMs, effectiveStayHours, holidayMap, liveNowMs],
+  );
+
+  const restrictions = useMemo(
+    () => evaluateWebParkHereRestrictions(draft, ev, lang),
+    [draft, ev, lang],
   );
 
   const alarmTarget = useMemo(
@@ -274,6 +280,67 @@ export const ParkHereModal: React.FC<ParkHereModalProps> = ({
             <X size={16} />
           </button>
         </div>
+
+        {restrictions.severity !== 'none' && (
+          <div
+            data-testid="park-restriction-header-warning"
+            role="alert"
+            style={{
+              marginTop: 10,
+              padding: '9px 11px',
+              borderRadius: 10,
+              background:
+                restrictions.severity === 'prohibited'
+                  ? 'rgba(220,38,38,0.13)'
+                  : 'rgba(217,119,6,0.13)',
+              border: `1.5px solid ${
+                restrictions.severity === 'prohibited'
+                  ? 'rgba(220,38,38,0.55)'
+                  : 'rgba(217,119,6,0.50)'
+              }`,
+              fontSize: 11.5,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontWeight: 800,
+                color: restrictions.severity === 'prohibited' ? '#dc2626' : '#b45309',
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+              <span>
+                {t(
+                  lang,
+                  restrictions.severity === 'prohibited'
+                    ? 'parkRestrictionHeaderTitle'
+                    : 'parkRestrictionCautionTitle',
+                )}
+              </span>
+            </div>
+            {restrictions.reasons.map((reason, idx) => (
+              <div key={idx} style={{ paddingLeft: 21, lineHeight: 1.35 }}>
+                • {reason}
+              </div>
+            ))}
+            <div
+              style={{
+                paddingLeft: 21,
+                fontSize: 10.5,
+                color: 'var(--muted)',
+                lineHeight: 1.35,
+                marginTop: 2,
+              }}
+            >
+              {t(lang, 'parkRestrictionOrientativeNote')}
+            </div>
+          </div>
+        )}
 
         {existingSession && !isEditing && (
           <div

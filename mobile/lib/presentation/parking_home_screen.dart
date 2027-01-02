@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/i18n/parking_strings.dart';
-import '../core/street_links.dart';
 import '../data/parking_session_repository.dart';
 import '../data/preferences_repository.dart';
 import '../domain/parking_rules.dart';
@@ -14,9 +13,11 @@ import '../services/geocode_service.dart';
 import '../services/location_service.dart';
 import '../services/parking_alarm_service.dart';
 import '../services/parking_cloud_service.dart';
+import '../services/parking_routing_service.dart';
 import 'map/parking_map_style.dart';
 import 'providers/parking_providers.dart';
 import 'widgets/account_cloud_sheet.dart';
+import 'widgets/active_route_banner.dart';
 import 'widgets/active_session_banner.dart';
 import 'widgets/layer_chips_bar.dart';
 import 'widgets/park_here_sheet.dart';
@@ -169,6 +170,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   bool _locating = false;
   ParkingSession? _activeSession;
   bool _activeSessionShowOngoing = true;
+  ParkingRouteResult? _activeRoute;
+  bool _routeLoading = false;
 
   // Phase 4: Cloud Auth (1-tap deep-link), Community Reports & Votes
   ParkingAuthSession? _authSession;
@@ -737,6 +740,77 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
   }
 
+  Future<void> _calculateRouteTo({
+    required LngLat destination,
+    required String label,
+    required ParkingRouteMode mode,
+    bool isToParkedCar = false,
+  }) async {
+    if (_routeLoading) return;
+    final lang = _resolvedLang(context);
+    final tr = ParkingStrings(lang);
+
+    LngLat? origin = _userLocation;
+    if (origin == null) {
+      setState(() => _routeLoading = true);
+      try {
+        final locationSvc = ref.read(locationServiceProvider);
+        final clock = ref.read(officialClockServiceProvider);
+        final res = await locationSvc.getCurrentLocation(
+          requestPermissionIfNeeded: true,
+          promptEnableIfDisabled: true,
+        );
+        if (!mounted) return;
+        if (res.status == LocationRequestStatus.success && res.fix != null) {
+          origin = LngLat(res.fix!.lng, res.fix!.lat);
+          setState(() {
+            _userLocation = origin;
+            _liveNowMs = clock.getOfficialNowMs();
+          });
+          _startLocationStream();
+        } else {
+          setState(() => _routeLoading = false);
+          _showSnack(res.message ?? tr.s('routeNeedGpsToast'));
+          return;
+        }
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _routeLoading = false);
+        _showSnack(tr.s('routeNeedGpsToast'));
+        return;
+      }
+    } else {
+      setState(() => _routeLoading = true);
+    }
+
+    try {
+      final routingSvc = ref.read(parkingRoutingServiceProvider);
+      final result = await routingSvc.calculateRoute(
+        origin: origin,
+        destination: destination,
+        destinationLabel: label,
+        mode: mode,
+        offlineMode: _offlineMode,
+        isToParkedCar: isToParkedCar,
+      );
+      if (!mounted) return;
+      setState(() {
+        _activeRoute = result;
+        _routeLoading = false;
+      });
+      final b = result.bounds;
+      await _mapHandle?.fitBounds(b.west, b.south, b.east, b.north);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _routeLoading = false);
+    }
+  }
+
+  void _clearActiveRoute() {
+    if (_activeRoute == null) return;
+    setState(() => _activeRoute = null);
+  }
+
   Future<void> _handleSearchSubmit(String query) async {
     if (_searching) return;
     setState(() => _searching = true);
@@ -1042,26 +1116,47 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         patch.vibrationPattern != null ||
         patch.vibrationOnly != null ||
         patch.ttsAlerts != null ||
+        patch.ttsSpeechRate != null ||
+        patch.ttsAudioDucking != null ||
+        patch.ttsAudioChannel != null ||
         patch.soundAlerts != null ||
         patch.hapticAlerts != null;
     final active = _activeSession;
     if (alertPrefsChanged && active != null && active.reminderEnabled) {
-      final alarmSvc = ref.read(parkingAlarmServiceProvider);
       unawaited(
-        alarmSvc.scheduleForSession(
+        _scheduleSessionAlarm(
           active,
-          soundEnabled: _soundAlerts,
-          hapticEnabled: _hapticAlerts,
-          nowMs: _liveNowMs,
           showOngoing: _activeSessionShowOngoing,
-          lang: _resolvedLang(context),
-          alarmTone: _alarmTone,
-          vibrationPattern: _vibrationPattern,
-          vibrationOnly: _vibrationOnly,
-          ttsEnabled: _ttsAlerts,
         ),
       );
     }
+  }
+
+  Future<AlarmScheduleOutcome> _scheduleSessionAlarm(
+    ParkingSession session, {
+    required bool showOngoing,
+    AppLang? lang,
+  }) {
+    final alarmSvc = ref.read(parkingAlarmServiceProvider);
+    final resolvedLang = lang ??
+        (mounted
+            ? _resolvedLang(context)
+            : resolveAppLang(_languagePref));
+    return alarmSvc.scheduleForSession(
+      session,
+      soundEnabled: _soundAlerts,
+      hapticEnabled: _hapticAlerts,
+      nowMs: _liveNowMs,
+      showOngoing: showOngoing,
+      lang: resolvedLang,
+      alarmTone: _alarmTone,
+      vibrationPattern: _vibrationPattern,
+      vibrationOnly: _vibrationOnly,
+      ttsEnabled: _ttsAlerts,
+      ttsSpeechRate: _ttsSpeechRate,
+      ttsAudioDucking: _ttsAudioDucking,
+      ttsAudioChannel: _ttsAudioChannel,
+    );
   }
 
   Future<({double lat, double lng, String label})?>
@@ -1714,12 +1809,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           );
           await _sessionRepo?.saveActiveSession(synced);
           // Re-anchor native alarm payload with the cloud sessionId so notification "Ya salí" matches.
-          await alarmSvc.scheduleForSession(
+          await _scheduleSessionAlarm(
             synced,
-            soundEnabled: _soundAlerts,
-            hapticEnabled: _hapticAlerts,
-            nowMs: _liveNowMs,
-            showOngoing: true,
+            showOngoing: _activeSessionShowOngoing,
           );
           if (!mounted) return;
           setState(() => _activeSession = synced);
@@ -1729,12 +1821,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         case SessionMergeAction.adoptRemote:
           final remote = decision.session!;
           await _sessionRepo?.saveActiveSession(remote);
-          await alarmSvc.scheduleForSession(
+          await _scheduleSessionAlarm(
             remote,
-            soundEnabled: _soundAlerts,
-            hapticEnabled: _hapticAlerts,
-            nowMs: _liveNowMs,
-            showOngoing: true,
+            showOngoing: _activeSessionShowOngoing,
           );
           if (!mounted) return;
           setState(() => _activeSession = remote);
@@ -2015,6 +2104,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         rule: vereda.props.rule,
         tarifa: vereda.props.tar,
         conv: vereda.props.conv,
+        contextAlerts: vereda.contextAlerts,
+        hasBusStop: vereda.props.bus > 0,
+        hasCajon: vereda.props.caj > 0,
+        hasMapillaryConflict: vereda.props.mcnf == 2,
         source: ParkHereSource.selectedCurb,
       );
     } else if (point != null) {
@@ -2087,17 +2180,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
 
     // 1. Always persist offline + schedule native AlarmManager immediately (no login-wall).
     await _sessionRepo?.saveActiveSession(session);
-    final outcome = await alarmSvc.scheduleForSession(
+    final outcome = await _scheduleSessionAlarm(
       session,
-      soundEnabled: _soundAlerts,
-      hapticEnabled: _hapticAlerts,
-      nowMs: _liveNowMs,
       showOngoing: submission.showOngoingNotification,
       lang: lang,
-      alarmTone: _alarmTone,
-      vibrationPattern: _vibrationPattern,
-      vibrationOnly: _vibrationOnly,
-      ttsEnabled: _ttsAlerts,
     );
 
     if (!mounted) return;
@@ -2135,17 +2221,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         session = synced;
         syncedToCloud = true;
         await _sessionRepo?.saveActiveSession(synced);
-        await alarmSvc.scheduleForSession(
+        await _scheduleSessionAlarm(
           synced,
-          soundEnabled: _soundAlerts,
-          hapticEnabled: _hapticAlerts,
-          nowMs: _liveNowMs,
           showOngoing: submission.showOngoingNotification,
           lang: lang,
-          alarmTone: _alarmTone,
-          vibrationPattern: _vibrationPattern,
-          vibrationOnly: _vibrationOnly,
-          ttsEnabled: _ttsAlerts,
         );
         if (mounted) {
           setState(() => _activeSession = synced);
@@ -2233,17 +2312,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
     }
 
     await _sessionRepo?.saveActiveSession(session);
-    final outcome = await alarmSvc.scheduleForSession(
+    final outcome = await _scheduleSessionAlarm(
       session,
-      soundEnabled: _soundAlerts,
-      hapticEnabled: _hapticAlerts,
-      nowMs: _liveNowMs,
       showOngoing: submission.showOngoingNotification,
       lang: lang,
-      alarmTone: _alarmTone,
-      vibrationPattern: _vibrationPattern,
-      vibrationOnly: _vibrationOnly,
-      ttsEnabled: _ttsAlerts,
     );
 
     if (!mounted) return;
@@ -2276,17 +2348,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         );
         session = synced;
         await _sessionRepo?.saveActiveSession(synced);
-        await alarmSvc.scheduleForSession(
+        await _scheduleSessionAlarm(
           synced,
-          soundEnabled: _soundAlerts,
-          hapticEnabled: _hapticAlerts,
-          nowMs: _liveNowMs,
           showOngoing: submission.showOngoingNotification,
           lang: lang,
-          alarmTone: _alarmTone,
-          vibrationPattern: _vibrationPattern,
-          vibrationOnly: _vibrationOnly,
-          ttsEnabled: _ttsAlerts,
         );
         if (mounted) {
           setState(() => _activeSession = synced);
@@ -2358,7 +2423,12 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       );
     }
     if (!mounted) return;
-    setState(() => _activeSession = null);
+    setState(() {
+      _activeSession = null;
+      if (_activeRoute?.isToParkedCar ?? false) {
+        _activeRoute = null;
+      }
+    });
     _syncKeepScreenOn();
     _showSnack(tr.s('sessionFinishedToast'));
   }
@@ -2533,6 +2603,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
       residentMibaCenter: _residentMibaCenter,
       mapOrientation: _mapOrientation,
       activeSession: _activeSession,
+      activeRoute: _activeRoute,
       reports: _reports,
       reportPickMode: _reportPickMode,
       onPickReportLocation: _handlePickReportLocation,
@@ -2547,6 +2618,10 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
   }
 
   Future<void> _handleBackPressed(ParkingStrings tr) async {
+    if (_activeRoute != null) {
+      _clearActiveRoute();
+      return;
+    }
     if (_selectedFeature != null) {
       _handleSelectFeatures(const []);
       return;
@@ -3130,6 +3205,29 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                           ),
                         ),
                       ),
+                    if (_activeRoute != null &&
+                        !_selectionCardExpanded &&
+                        !_isFullscreen)
+                      ActiveRouteBanner(
+                        route: _activeRoute!,
+                        loading: _routeLoading,
+                        preferredNavApp: _preferredNavApp,
+                        lang: lang,
+                        onOpenExternalNav: _handleOpenExternalUrl,
+                        onChangeMode: (nextMode) {
+                          final cur = _activeRoute;
+                          if (cur == null) return;
+                          unawaited(
+                            _calculateRouteTo(
+                              destination: cur.destination,
+                              label: cur.destinationLabel,
+                              mode: nextMode,
+                              isToParkedCar: cur.isToParkedCar,
+                            ),
+                          );
+                        },
+                        onClose: _clearActiveRoute,
+                      ),
                     if (_activeSession != null &&
                         !_selectionCardExpanded &&
                         !_isFullscreen)
@@ -3149,13 +3247,18 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         onEditSession: _openEditActiveSessionFlow,
                         onNavigateWalking: () {
                           final s = _activeSession!;
-                          final nav = buildPreferredNavLink(
-                            s.lat,
-                            s.lng,
-                            preferredNavAppKey: _preferredNavApp.value,
-                            travelMode: 'walking',
+                          final addr = formatCabaAddress(s.street, s.altura);
+                          final label = addr.isNotEmpty
+                              ? addr
+                              : tr.s('parkedCarLabel');
+                          unawaited(
+                            _calculateRouteTo(
+                              destination: LngLat(s.lng, s.lat),
+                              label: label,
+                              mode: ParkingRouteMode.walking,
+                              isToParkedCar: true,
+                            ),
                           );
-                          _handleOpenExternalUrl(nav.url, nav.label);
                         },
                         onOpenBlinkay: _activeSession!.blinkayAddress.isNotEmpty
                             ? () => _handleOpenBlinkay(
@@ -3183,6 +3286,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                         blinkayMaxBudgetArs: _blinkayMaxBudgetArs,
                         preferredNavApp: _preferredNavApp,
                         residentMibaDistanceMeters: mibaDistance,
+                        onCalculateRoute: (target, label) {
+                          unawaited(
+                            _calculateRouteTo(
+                              destination: target,
+                              label: label,
+                              mode: ParkingRouteMode.driving,
+                            ),
+                          );
+                        },
+                        routeLoading: _routeLoading,
                         onSelectIndex: (idx) {
                           setState(() => _selectedFeatureIndex = idx);
                           final nextFeat = _selectedFeature;

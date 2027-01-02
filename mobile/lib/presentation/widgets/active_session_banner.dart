@@ -151,6 +151,19 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   icon: const Icon(Icons.edit_notifications_outlined, size: 18),
                 ),
+              IconButton(
+                key: const ValueKey('walk-to-car-compact-btn'),
+                onPressed: widget.onNavigateWalking,
+                tooltip: tr.s('routeWalkToCarBtn'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: const Icon(
+                  Icons.directions_walk_rounded,
+                  size: 18,
+                  color: Color(0xFFFF0080),
+                ),
+              ),
               TextButton(
                 onPressed: widget.onCenterOnCar,
                 style: TextButton.styleFrom(
@@ -270,6 +283,19 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                     icon: const Icon(Icons.my_location_rounded, size: 15),
                     label: Text(tr.s('goToCarBtn')),
                   ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    key: const ValueKey('walk-to-car-btn'),
+                    onPressed: widget.onNavigateWalking,
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      foregroundColor: const Color(0xFFFF0080),
+                      side: const BorderSide(color: Color(0x88FF0080)),
+                    ),
+                    icon: const Icon(Icons.directions_walk_rounded, size: 15),
+                    label: Text(tr.s('walkBtn')),
+                  ),
                   if (widget.onEditSession != null) ...[
                     const SizedBox(width: 6),
                     OutlinedButton.icon(
@@ -286,16 +312,6 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                       label: Text(tr.s('editAlarmBtn')),
                     ),
                   ],
-                  const SizedBox(width: 6),
-                  OutlinedButton.icon(
-                    onPressed: widget.onNavigateWalking,
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    icon: const Icon(Icons.directions_walk_rounded, size: 15),
-                    label: Text(tr.s('walkBtn')),
-                  ),
                   if (isMetered && widget.onOpenBlinkay != null) ...[
                     const SizedBox(width: 6),
                     OutlinedButton.icon(

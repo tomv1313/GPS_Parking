@@ -339,9 +339,11 @@ void main() {
       expect(resetBtn, findsOneWidget);
       expect(resetAllBtn, findsOneWidget);
 
-      // Change tone to "Timbre clásico" (bell) while on Medium
-      final bellChip = find.text('Timbre clásico');
-      await tester.tap(bellChip);
+      // Change tone to "Timbre clásico" (bell) while on Medium via Alarm-parity DropdownButton
+      final toneDropdown = find.byKey(const ValueKey('settings-alarm-tone-dropdown'));
+      await tester.tap(toneDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Timbre clásico').last);
       await tester.pumpAndSettle();
 
       // Explicitly tap Save to profile

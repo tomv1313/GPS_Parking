@@ -57,6 +57,9 @@ object ParkingAlarmScheduler {
     private const val KEY_TTS_ENABLED = "ttsEnabled"
     private const val KEY_TTS_TEXT = "ttsText"
     private const val KEY_TTS_LOCALE = "ttsLocale"
+    private const val KEY_TTS_SPEECH_RATE = "ttsSpeechRate"
+    private const val KEY_TTS_AUDIO_DUCKING = "ttsAudioDucking"
+    private const val KEY_TTS_AUDIO_CHANNEL = "ttsAudioChannel"
     private const val KEY_MARK_LEFT_LABEL = "markLeftLabel"
     private const val KEY_OPEN_MAP_LABEL = "openMapLabel"
     private const val KEY_OPEN_BLINKAY_LABEL = "openBlinkayLabel"
@@ -66,10 +69,10 @@ object ParkingAlarmScheduler {
     private const val KEY_FIRED = "fired"
     private const val KEY_DISMISSED_SESSION_ID = "dismissedSessionId"
 
-    private const val CHANNEL_ALERT_SOUND_VIB = "baquia_parking_alert_sv_v1"
-    private const val CHANNEL_ALERT_SOUND_ONLY = "baquia_parking_alert_s_v1"
-    private const val CHANNEL_ALERT_VIB_ONLY = "baquia_parking_alert_v_v1"
-    private const val CHANNEL_ALERT_SILENT = "baquia_parking_alert_q_v1"
+    internal const val CHANNEL_ALERT_SOUND_VIB = "baquia_parking_alert_sv_v1"
+    internal const val CHANNEL_ALERT_SOUND_ONLY = "baquia_parking_alert_s_v1"
+    internal const val CHANNEL_ALERT_VIB_ONLY = "baquia_parking_alert_v_v1"
+    internal const val CHANNEL_ALERT_SILENT = "baquia_parking_alert_q_v1"
     private const val CHANNEL_ONGOING = "baquia_parking_ongoing_v1"
 
     private const val REQ_CODE_ALARM = 7101
@@ -102,10 +105,69 @@ object ParkingAlarmScheduler {
         val ttsEnabled: Boolean = false,
         val ttsText: String = "",
         val ttsLocale: String = "es-AR",
+        val ttsSpeechRate: Float = 1.0f,
+        val ttsAudioDucking: Boolean = true,
+        val ttsAudioChannel: String = "navigation",
         val markLeftLabel: String = "Ya salí",
         val openMapLabel: String = "Abrir mapa",
         val openBlinkayLabel: String = "Abrir Blinkay",
     )
+
+    data class AlarmFeedbackPlan(
+        val effectiveSound: Boolean,
+        val effectiveVibration: Boolean,
+        val shouldPlayCustomTone: Boolean,
+        val useAlarmStream: Boolean,
+        val shouldSpeakTts: Boolean,
+        val clampedSpeechRate: Float,
+        val audioChannel: String,
+        val audioDucking: Boolean,
+        val vibrationTimings: LongArray?,
+        val notificationChannelId: String,
+    )
+
+    /**
+     * Pure deterministic resolver mapping user alert configuration into exact
+     * native feedback actions (sound, custom tone, vibration waveform, TTS,
+     * and Android notification channel). Covered directly by JVM unit tests.
+     */
+    fun resolveAlarmFeedbackPlan(
+        soundEnabled: Boolean,
+        hapticEnabled: Boolean,
+        alarmTone: String,
+        vibrationPattern: String,
+        vibrationOnly: Boolean,
+        ttsEnabled: Boolean,
+        ttsText: String,
+        ttsSpeechRate: Float = 1.0f,
+        ttsAudioDucking: Boolean = true,
+        ttsAudioChannel: String = "navigation",
+        customTonePlayed: Boolean = false,
+    ): AlarmFeedbackPlan {
+        val effectiveSound = soundEnabled && !vibrationOnly
+        val timings = if (hapticEnabled) vibrationTimingsFor(vibrationPattern) else null
+        val effectiveVib = timings != null
+        val shouldPlayCustomTone = effectiveSound && alarmTone != "default"
+        val useAlarmStream = alarmTone == "urgent"
+        val channelSound = effectiveSound && !(shouldPlayCustomTone && customTonePlayed)
+        val channelId = selectAlertChannelId(sound = channelSound, haptic = effectiveVib)
+        val normalizedChannel = when (ttsAudioChannel) {
+            "alarm", "media", "navigation" -> ttsAudioChannel
+            else -> "navigation"
+        }
+        return AlarmFeedbackPlan(
+            effectiveSound = effectiveSound,
+            effectiveVibration = effectiveVib,
+            shouldPlayCustomTone = shouldPlayCustomTone,
+            useAlarmStream = useAlarmStream,
+            shouldSpeakTts = ttsEnabled && !vibrationOnly && ttsText.isNotBlank(),
+            clampedSpeechRate = ttsSpeechRate.coerceIn(0.75f, 1.4f),
+            audioChannel = normalizedChannel,
+            audioDucking = ttsAudioDucking,
+            vibrationTimings = timings,
+            notificationChannelId = channelId,
+        )
+    }
 
     data class ScheduleResult(
         val scheduled: Boolean,
@@ -201,7 +263,7 @@ object ParkingAlarmScheduler {
         }
     }
 
-    private fun selectAlertChannelId(sound: Boolean, haptic: Boolean): String {
+    internal fun selectAlertChannelId(sound: Boolean, haptic: Boolean): String {
         return when {
             sound && haptic -> CHANNEL_ALERT_SOUND_VIB
             sound && !haptic -> CHANNEL_ALERT_SOUND_ONLY
@@ -210,7 +272,7 @@ object ParkingAlarmScheduler {
         }
     }
 
-    private fun vibrationTimingsFor(pattern: String): LongArray? {
+    internal fun vibrationTimingsFor(pattern: String): LongArray? {
         return when (pattern) {
             "off" -> null
             "gentle" -> longArrayOf(0L, 180L, 140L, 180L)
@@ -240,21 +302,28 @@ object ParkingAlarmScheduler {
         }
     }
 
-    private fun playToneSample(alarmTone: String) {
-        runCatching {
+    private fun playToneSample(alarmTone: String, useAlarmStream: Boolean = false): Boolean {
+        return runCatching {
             val (toneType, durationMs) = when (alarmTone) {
                 "chime" -> ToneGenerator.TONE_PROP_ACK to 280
                 "bell" -> ToneGenerator.TONE_PROP_BEEP2 to 360
                 "urgent" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD to 520
                 else -> ToneGenerator.TONE_PROP_BEEP to 300
             }
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            val stream = if (useAlarmStream || alarmTone == "urgent") {
+                AudioManager.STREAM_ALARM
+            } else {
+                AudioManager.STREAM_NOTIFICATION
+            }
+            val volume = if (alarmTone == "urgent") 95 else 85
+            val tg = ToneGenerator(stream, volume)
             tg.startTone(toneType, durationMs)
             Handler(Looper.getMainLooper()).postDelayed(
                 { runCatching { tg.release() } },
-                (durationMs + 220).toLong(),
+                (durationMs + 240).toLong(),
             )
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun speakAnnouncement(
@@ -264,9 +333,13 @@ object ParkingAlarmScheduler {
         speechRate: Float = 1.0f,
         audioDucking: Boolean = true,
         audioChannel: String = "navigation",
+        onComplete: (() -> Unit)? = null,
     ) {
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            onComplete?.invoke()
+            return
+        }
         val appCtx = context.applicationContext
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val usage = when (audioChannel) {
@@ -296,9 +369,13 @@ object ParkingAlarmScheduler {
                 runCatching { am.abandonAudioFocusRequest(focusReq!!) }
             }
             runCatching { ttsRef?.shutdown() }
+            onComplete?.invoke()
         }
         ttsRef = TextToSpeech(appCtx) { status ->
-            val engine = ttsRef ?: return@TextToSpeech
+            val engine = ttsRef ?: run {
+                cleanup()
+                return@TextToSpeech
+            }
             if (status != TextToSpeech.SUCCESS) {
                 cleanup()
                 return@TextToSpeech
@@ -348,6 +425,9 @@ object ParkingAlarmScheduler {
             .putBoolean(KEY_TTS_ENABLED, payload.ttsEnabled)
             .putString(KEY_TTS_TEXT, payload.ttsText)
             .putString(KEY_TTS_LOCALE, payload.ttsLocale)
+            .putFloat(KEY_TTS_SPEECH_RATE, payload.ttsSpeechRate.coerceIn(0.75f, 1.4f))
+            .putBoolean(KEY_TTS_AUDIO_DUCKING, payload.ttsAudioDucking)
+            .putString(KEY_TTS_AUDIO_CHANNEL, payload.ttsAudioChannel)
             .putString(KEY_MARK_LEFT_LABEL, payload.markLeftLabel)
             .putString(KEY_OPEN_MAP_LABEL, payload.openMapLabel)
             .putString(KEY_OPEN_BLINKAY_LABEL, payload.openBlinkayLabel)
@@ -411,25 +491,63 @@ object ParkingAlarmScheduler {
         ttsEnabled: Boolean,
         ttsText: String,
         ttsLocale: String,
+        ttsSpeechRate: Float = 1.0f,
+        ttsAudioDucking: Boolean = true,
+        ttsAudioChannel: String = "navigation",
     ): Boolean {
         ensureNotificationChannels(context)
-        val effectiveSound = soundEnabled && !vibrationOnly
-        val effectiveVib = hapticEnabled && vibrationPattern != "off"
+        val initialPlan = resolveAlarmFeedbackPlan(
+            soundEnabled = soundEnabled,
+            hapticEnabled = hapticEnabled,
+            alarmTone = alarmTone,
+            vibrationPattern = vibrationPattern,
+            vibrationOnly = vibrationOnly,
+            ttsEnabled = ttsEnabled,
+            ttsText = ttsText,
+            ttsSpeechRate = ttsSpeechRate,
+            ttsAudioDucking = ttsAudioDucking,
+            ttsAudioChannel = ttsAudioChannel,
+            customTonePlayed = false,
+        )
 
-        if (effectiveVib) {
+        if (initialPlan.effectiveVibration) {
             triggerVibration(context, vibrationPattern)
         }
-        if (effectiveSound) {
-            playToneSample(alarmTone)
+        var customTonePlayed = false
+        if (initialPlan.effectiveSound) {
+            customTonePlayed = playToneSample(
+                alarmTone = alarmTone,
+                useAlarmStream = initialPlan.useAlarmStream,
+            )
         }
-        if (ttsEnabled && !vibrationOnly && ttsText.isNotBlank()) {
-            speakAnnouncement(context, ttsText, ttsLocale)
+        if (initialPlan.shouldSpeakTts) {
+            speakAnnouncement(
+                context = context,
+                text = ttsText,
+                localeTag = ttsLocale,
+                speechRate = initialPlan.clampedSpeechRate,
+                audioDucking = initialPlan.audioDucking,
+                audioChannel = initialPlan.audioChannel,
+            )
         }
 
+        val finalPlan = resolveAlarmFeedbackPlan(
+            soundEnabled = soundEnabled,
+            hapticEnabled = hapticEnabled,
+            alarmTone = alarmTone,
+            vibrationPattern = vibrationPattern,
+            vibrationOnly = vibrationOnly,
+            ttsEnabled = ttsEnabled,
+            ttsText = ttsText,
+            ttsSpeechRate = ttsSpeechRate,
+            ttsAudioDucking = ttsAudioDucking,
+            ttsAudioChannel = ttsAudioChannel,
+            customTonePlayed = customTonePlayed,
+        )
+
         if (hasNotificationPermission(context)) {
-            val channelId = selectAlertChannelId(effectiveSound, effectiveVib)
             val openAppPi = buildOpenAppPendingIntent(context)
-            val builder = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -492,6 +610,9 @@ object ParkingAlarmScheduler {
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, false),
             ttsText = prefs.getString(KEY_TTS_TEXT, "") ?: "",
             ttsLocale = prefs.getString(KEY_TTS_LOCALE, "es-AR") ?: "es-AR",
+            ttsSpeechRate = prefs.getFloat(KEY_TTS_SPEECH_RATE, 1.0f),
+            ttsAudioDucking = prefs.getBoolean(KEY_TTS_AUDIO_DUCKING, true),
+            ttsAudioChannel = prefs.getString(KEY_TTS_AUDIO_CHANNEL, "navigation") ?: "navigation",
             markLeftLabel = prefs.getString(KEY_MARK_LEFT_LABEL, "Ya salí") ?: "Ya salí",
             openMapLabel = prefs.getString(KEY_OPEN_MAP_LABEL, "Abrir mapa") ?: "Abrir mapa",
             openBlinkayLabel = prefs.getString(KEY_OPEN_BLINKAY_LABEL, "Abrir Blinkay") ?: "Abrir Blinkay",
@@ -511,57 +632,109 @@ object ParkingAlarmScheduler {
     }
 
     @SuppressLint("MissingPermission")
-    fun handleAlarmFired(context: Context) {
+    fun handleAlarmFired(
+        context: Context,
+        onFeedbackFinished: (() -> Unit)? = null,
+    ) {
         ensureNotificationChannels(context)
-        val payload = loadSavedPayload(context) ?: return
+        val payload = loadSavedPayload(context)
+        if (payload == null) {
+            onFeedbackFinished?.invoke()
+            return
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_FIRED, true).apply()
 
-        val effectiveSound = payload.soundEnabled && !payload.vibrationOnly
-        val effectiveVib = payload.hapticEnabled && payload.vibrationPattern != "off"
+        val speech = payload.ttsText.ifBlank { "${payload.title}. ${payload.body}" }
+        val initialPlan = resolveAlarmFeedbackPlan(
+            soundEnabled = payload.soundEnabled,
+            hapticEnabled = payload.hapticEnabled,
+            alarmTone = payload.alarmTone,
+            vibrationPattern = payload.vibrationPattern,
+            vibrationOnly = payload.vibrationOnly,
+            ttsEnabled = payload.ttsEnabled,
+            ttsText = speech,
+            ttsSpeechRate = payload.ttsSpeechRate,
+            ttsAudioDucking = payload.ttsAudioDucking,
+            ttsAudioChannel = payload.ttsAudioChannel,
+            customTonePlayed = false,
+        )
 
-        if (effectiveVib) {
+        if (initialPlan.effectiveVibration) {
             triggerVibration(context, payload.vibrationPattern)
         }
-        if (effectiveSound && payload.alarmTone != "default") {
-            playToneSample(payload.alarmTone)
-        }
-        if (payload.ttsEnabled && !payload.vibrationOnly) {
-            val speech = payload.ttsText.ifBlank { "${payload.title}. ${payload.body}" }
-            speakAnnouncement(context, speech, payload.ttsLocale)
-        }
-
-        if (!hasNotificationPermission(context)) return
-
-        val channelId = selectAlertChannelId(effectiveSound, effectiveVib)
-        val openAppPi = buildOpenAppPendingIntent(context)
-        val markLeftPi = buildMarkLeftPendingIntent(context, payload.sessionId)
-
-        val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(payload.title)
-            .setContentText(payload.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setAutoCancel(true)
-            .setContentIntent(openAppPi)
-            .addAction(0, payload.markLeftLabel, markLeftPi)
-
-        if (payload.isMetered) {
-            val blinkayPi = buildOpenBlinkayPendingIntent(context)
-            builder.addAction(0, payload.openBlinkayLabel, blinkayPi)
+        var customTonePlayed = false
+        if (initialPlan.shouldPlayCustomTone) {
+            customTonePlayed = playToneSample(
+                alarmTone = payload.alarmTone,
+                useAlarmStream = initialPlan.useAlarmStream,
+            )
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            var defaults = 0
-            if (effectiveSound) defaults = defaults or Notification.DEFAULT_SOUND
-            if (effectiveVib) defaults = defaults or Notification.DEFAULT_VIBRATE
-            builder.setDefaults(defaults)
+        val finalPlan = resolveAlarmFeedbackPlan(
+            soundEnabled = payload.soundEnabled,
+            hapticEnabled = payload.hapticEnabled,
+            alarmTone = payload.alarmTone,
+            vibrationPattern = payload.vibrationPattern,
+            vibrationOnly = payload.vibrationOnly,
+            ttsEnabled = payload.ttsEnabled,
+            ttsText = speech,
+            ttsSpeechRate = payload.ttsSpeechRate,
+            ttsAudioDucking = payload.ttsAudioDucking,
+            ttsAudioChannel = payload.ttsAudioChannel,
+            customTonePlayed = customTonePlayed,
+        )
+
+        if (hasNotificationPermission(context)) {
+            val openAppPi = buildOpenAppPendingIntent(context)
+            val markLeftPi = buildMarkLeftPendingIntent(context, payload.sessionId)
+
+            val builder = NotificationCompat.Builder(context, finalPlan.notificationChannelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(payload.title)
+                .setContentText(payload.body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(openAppPi)
+                .addAction(0, payload.markLeftLabel, markLeftPi)
+
+            if (payload.isMetered) {
+                val blinkayPi = buildOpenBlinkayPendingIntent(context)
+                builder.addAction(0, payload.openBlinkayLabel, blinkayPi)
+            }
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                var defaults = 0
+                if (finalPlan.effectiveSound && !customTonePlayed) {
+                    defaults = defaults or Notification.DEFAULT_SOUND
+                }
+                if (finalPlan.effectiveVibration) {
+                    defaults = defaults or Notification.DEFAULT_VIBRATE
+                }
+                builder.setDefaults(defaults)
+            }
+
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ALARM, builder.build())
         }
 
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ALARM, builder.build())
+        if (finalPlan.shouldSpeakTts) {
+            speakAnnouncement(
+                context = context,
+                text = speech,
+                localeTag = payload.ttsLocale,
+                speechRate = finalPlan.clampedSpeechRate,
+                audioDucking = finalPlan.audioDucking,
+                audioChannel = finalPlan.audioChannel,
+                onComplete = onFeedbackFinished,
+            )
+        } else if (customTonePlayed) {
+            Handler(Looper.getMainLooper()).postDelayed({ onFeedbackFinished?.invoke() }, 900L)
+        } else {
+            onFeedbackFinished?.invoke()
+        }
     }
 
     @SuppressLint("MissingPermission")

@@ -9,6 +9,7 @@ import '../../services/location_service.dart';
 import '../../services/official_clock_service.dart';
 import '../../services/parking_alarm_service.dart';
 import '../../services/parking_cloud_service.dart';
+import '../../services/parking_routing_service.dart';
 
 final officialClockServiceProvider = Provider<OfficialClockService>((ref) {
   final service = OfficialClockService();
@@ -41,6 +42,12 @@ final parkingAlarmServiceProvider = Provider<ParkingAlarmService>((ref) {
 
 final parkingCloudServiceProvider = Provider<ParkingCloudService>((ref) {
   final service = ParkingCloudService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final parkingRoutingServiceProvider = Provider<ParkingRoutingService>((ref) {
+  final service = ParkingRoutingService();
   ref.onDispose(service.dispose);
   return service;
 });

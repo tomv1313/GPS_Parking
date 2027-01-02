@@ -549,16 +549,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byType(ListTile).first);
         await tester.pumpAndSettle();
-        final listScrollable = find.descendant(
-          of: find.byType(ListView),
-          matching: find.byType(Scrollable),
-        );
         final fsTile = find.byKey(const ValueKey('settings-fullscreen-tile'));
-        await tester.scrollUntilVisible(
-          fsTile,
-          300,
-          scrollable: listScrollable,
-        );
+        await tester.ensureVisible(fsTile);
+        await tester.pumpAndSettle();
         expect(fsTile, findsOneWidget);
         await tester.tap(fsTile);
         await tester.pumpAndSettle();
@@ -576,8 +569,12 @@ void main() {
         await tester.scrollUntilVisible(
           privacyBtn,
           300,
-          scrollable: listScrollable,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
         );
+        await tester.ensureVisible(privacyBtn);
         await tester.pumpAndSettle();
         await tester.tap(privacyBtn);
         expect(privacyOpened, isTrue);

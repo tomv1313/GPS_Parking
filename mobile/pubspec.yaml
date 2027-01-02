@@ -19,6 +19,8 @@ dependencies:
   path_provider: ^2.1.7
   path: ^1.9.1
   intl: ^0.20.3
+  baquia_settings_ui:
+    path: packages/baquia_settings_ui
 
 dev_dependencies:
   flutter_test:

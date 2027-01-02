@@ -204,7 +204,7 @@ const CSP_HEADER = [
   "font-src 'self' data: https://tiles.openfreemap.org",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
-  "connect-src 'self' data: blob: https://tiles.openfreemap.org https://nominatim.openstreetmap.org https://*.googleapis.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com",
+  "connect-src 'self' data: blob: https://tiles.openfreemap.org https://nominatim.openstreetmap.org https://router.project-osrm.org https://valhalla1.openstreetmap.de https://*.googleapis.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com",
   "frame-src 'self' https://booming-nimbus-45v9p.firebaseapp.com https://accounts.google.com",
   "object-src 'none'",
   "base-uri 'self'",

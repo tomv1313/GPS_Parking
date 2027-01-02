@@ -213,6 +213,9 @@ class ParkingAlarmService {
     VibrationPattern vibrationPattern = VibrationPattern.rapidPulses,
     bool vibrationOnly = false,
     bool ttsEnabled = false,
+    double ttsSpeechRate = 1.0,
+    bool ttsAudioDucking = true,
+    TtsAudioChannel ttsAudioChannel = TtsAudioChannel.navigation,
   }) async {
     final tr = ParkingStrings(lang);
     final target = computeSessionAlarmTarget(session, nowMs: nowMs);
@@ -368,6 +371,9 @@ class ParkingAlarmService {
           'ttsEnabled': ttsEnabled,
           'ttsText': ttsText,
           'ttsLocale': lang.bcp47,
+          'ttsSpeechRate': ttsSpeechRate,
+          'ttsAudioDucking': ttsAudioDucking,
+          'ttsAudioChannel': ttsAudioChannel.key,
           'markLeftLabel': markLeftLabel,
           'openMapLabel': openMapLabel,
           'openBlinkayLabel': openBlinkayLabel,
@@ -424,6 +430,9 @@ class ParkingAlarmService {
     required VibrationPattern vibrationPattern,
     required bool vibrationOnly,
     required bool ttsEnabled,
+    double ttsSpeechRate = 1.0,
+    bool ttsAudioDucking = true,
+    TtsAudioChannel ttsAudioChannel = TtsAudioChannel.navigation,
   }) async {
     final tr = ParkingStrings(lang);
     try {
@@ -440,6 +449,9 @@ class ParkingAlarmService {
               'ttsEnabled': ttsEnabled,
               'ttsText': tr.s('testAlarmVoiceText'),
               'ttsLocale': lang.bcp47,
+              'ttsSpeechRate': ttsSpeechRate,
+              'ttsAudioDucking': ttsAudioDucking,
+              'ttsAudioChannel': ttsAudioChannel.key,
             },
           ) ??
           false;

@@ -517,6 +517,8 @@ void main() {
       final editBtn = find.byKey(const ValueKey('edit-session-btn'));
       expect(editBtn, findsOneWidget);
 
+      await tester.ensureVisible(editBtn);
+      await tester.pumpAndSettle();
       await tester.tap(editBtn);
       await tester.pumpAndSettle();
 
@@ -549,6 +551,8 @@ void main() {
 
       // Now edit again after SnackBar dismisses and disable reminder -> verify native alarm is cleared (triggerAtMs == 0)
       await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(editBtn);
       await tester.pumpAndSettle();
       await tester.tap(editBtn);
       await tester.pumpAndSettle();

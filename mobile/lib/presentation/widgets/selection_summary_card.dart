@@ -35,6 +35,8 @@ class SelectionSummaryCard extends StatefulWidget {
     this.onParkHere,
     this.onParkAtPoint,
     this.onReportAtPoint,
+    this.onCalculateRoute,
+    this.routeLoading = false,
     this.onOpenBlinkay,
     this.onOpenExternalUrl,
     this.currentUserUid,
@@ -72,6 +74,8 @@ class SelectionSummaryCard extends StatefulWidget {
   final ValueChanged<SelectedVereda>? onParkHere;
   final ValueChanged<SelectedPoint>? onParkAtPoint;
   final ValueChanged<SelectedPoint>? onReportAtPoint;
+  final void Function(LngLat target, String label)? onCalculateRoute;
+  final bool routeLoading;
   final void Function(String normalizedAddress, String rawLabel)? onOpenBlinkay;
   final void Function(String url, String label)? onOpenExternalUrl;
   final String? currentUserUid;
@@ -214,6 +218,16 @@ class _SelectionSummaryCardState extends State<SelectionSummaryCard> {
                         address: _inspectAddressFor(widget.feature),
                         showMapillaryAttribution: showMlyAttr,
                         preferredNavApp: widget.preferredNavApp,
+                        onCalculateRoute: widget.onCalculateRoute == null
+                            ? null
+                            : () => widget.onCalculateRoute!(
+                                  widget.feature.lngLat,
+                                  _routeDestinationLabel(
+                                    widget.feature,
+                                    widget.lang,
+                                  ),
+                                ),
+                        routeLoading: widget.routeLoading,
                         onOpenExternalUrl: widget.onOpenExternalUrl!,
                         lang: widget.lang,
                         coordinateFormat: widget.coordinateFormat,
@@ -1754,6 +1768,26 @@ String _inspectAddressFor(SelectedFeature feat) {
     SelectedReserva5m() => '',
     SelectedPoint(:final label) => label.trim(),
   };
+}
+
+String _routeDestinationLabel(SelectedFeature feat, AppLang lang) {
+  final addr = _inspectAddressFor(feat);
+  final name = switch (feat) {
+    SelectedEntorno(:final props) => props.nombre.trim(),
+    SelectedGarage(:final props) => props.nombre.trim(),
+    SelectedExtraUrbano(:final props) => props.nombre.trim(),
+    SelectedPlayaPublica(:final props) => props.nombre.trim(),
+    SelectedCargadorEv(:final props) => props.nombre.trim(),
+    SelectedEstadioAcarreo(:final props) => props.nombre.trim(),
+    SelectedZonaRestringida(:final props) => props.nombre.trim(),
+    SelectedViaRestringida(:final props) => props.nombre.trim(),
+    SelectedRiesgoHidrico(:final props) => props.nombre.trim(),
+    SelectedCorteObra(:final props) => props.nombre.trim(),
+    _ => '',
+  };
+  if (name.isNotEmpty) return name;
+  if (addr.isNotEmpty) return addr;
+  return _shortLayerTag(feat, lang);
 }
 
 String _shortLayerTag(SelectedFeature feat, AppLang lang) {

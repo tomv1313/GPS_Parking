@@ -13,12 +13,14 @@ import {
   Copy,
   ExternalLink,
   Flag,
+  Footprints,
   Lock,
   LogIn,
   LogOut,
   MapPin,
   Moon,
   RefreshCw,
+  Route,
   Search,
   Settings,
   Sun,
@@ -29,11 +31,20 @@ import {
   X,
 } from 'lucide-react';
 import { ParkingMap, type ParkingMapHandle } from './components/ParkingMap';
-import { StreetInspectBar } from './components/StreetInspectBar';
+import { StreetInspectBar, StreetRouteContext } from './components/StreetInspectBar';
 import { ParkHereModal, type WebParkHereDraft, type WebParkHereSubmitData } from './components/ParkHereModal';
 import { LegalScrollwrapModal } from './components/LegalScrollwrapModal';
 import type { ParkingSettingsState } from './components/SettingsModal';
 import { downloadParkingReminderIcs } from './core/calendarIcs';
+import {
+  calculateParkingRoute,
+  computeRouteBounds,
+  formatRouteDistance,
+  formatRouteDuration,
+  type ParkingRouteMode,
+  type ParkingRouteResult,
+} from './core/routing';
+import { buildPreferredNavLink } from './core/streetLinks';
 import {
   getClockStatus,
   getOfficialNowMs,
@@ -594,6 +605,8 @@ export function App() {
 
   // Reference anchors for the nearby radius filter & Resident MiBA
   const [gpsCenter, setGpsCenter] = useState<{ lng: number; lat: number } | null>(null);
+  const [activeRoute, setActiveRoute] = useState<ParkingRouteResult | null>(null);
+  const [routeLoading, setRouteLoading] = useState<boolean>(false);
   const [searchAnchor, setSearchAnchor] = useState<{ lng: number; lat: number; label: string } | null>(null);
   const [mapCenter, setMapCenter] = useState<{ lng: number; lat: number }>(() => ({
     lng: initialMapViewRef.current.lng,
@@ -1622,8 +1635,12 @@ export function App() {
       rule: RuleCode;
       tar: '' | 'simple' | 'progresiva';
       conv?: number;
+      bus?: number;
+      caj?: number;
+      mcnf?: number;
     };
     lngLat: [number, number];
+    contextAlerts?: string[];
   }) => {
     setEditingSession(null);
     setParkHereDraft({
@@ -1636,6 +1653,10 @@ export function App() {
       rule: vereda.props.rule,
       tarifa: vereda.props.tar,
       conv: vereda.props.conv,
+      contextAlerts: vereda.contextAlerts,
+      hasBusStop: (vereda.props.bus ?? 0) > 0,
+      hasCajon: (vereda.props.caj ?? 0) > 0,
+      hasMapillaryConflict: vereda.props.mcnf === 2,
     });
   };
 
@@ -2166,6 +2187,68 @@ export function App() {
     }
   }, []);
 
+  const handleCalculateRoute = useCallback(
+    async (
+      destination: { lng: number; lat: number },
+      destinationLabel: string,
+      mode: ParkingRouteMode,
+      isToParkedCar = false,
+    ) => {
+      if (routeLoading) return;
+      let origin = gpsCenter;
+      if (!origin) {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+          pushToast(t(lang, 'routeOnMapBtn'), t(lang, 'routeNeedGpsToast'), 'warn');
+          return;
+        }
+        setRouteLoading(true);
+        origin = await new Promise<{ lng: number; lat: number } | null>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const fix = { lng: pos.coords.longitude, lat: pos.coords.latitude };
+              setGpsCenter(fix);
+              resolve(fix);
+            },
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 30_000 },
+          );
+        });
+        if (!origin) {
+          setRouteLoading(false);
+          pushToast(t(lang, 'routeOnMapBtn'), t(lang, 'routeNeedGpsToast'), 'warn');
+          return;
+        }
+      } else {
+        setRouteLoading(true);
+      }
+      try {
+        const result = await calculateParkingRoute({
+          origin,
+          destination,
+          destinationLabel,
+          mode,
+          offlineMode: appSettings.offlineMode,
+          isToParkedCar,
+        });
+        setActiveRoute(result);
+        mapHandleRef.current?.fitBounds?.(computeRouteBounds(result));
+      } finally {
+        setRouteLoading(false);
+      }
+    },
+    [appSettings.offlineMode, gpsCenter, lang, pushToast, routeLoading],
+  );
+
+  const streetRouteContextValue = useMemo(
+    () => ({
+      onCalculateRoute: (target: { lng: number; lat: number; label: string }) => {
+        void handleCalculateRoute({ lng: target.lng, lat: target.lat }, target.label, 'driving', false);
+      },
+      routeLoading,
+    }),
+    [handleCalculateRoute, routeLoading],
+  );
+
   // Derive active nearby distance anchor (only active when nearbyEnabled === true)
   const nearbyCenter = useMemo<{ lng: number; lat: number } | null>(() => {
     if (!appSettings.nearbyEnabled) return null;
@@ -2694,6 +2777,7 @@ export function App() {
       </div>
 
       {/* Main Workspace */}
+      <StreetRouteContext.Provider value={streetRouteContextValue}>
       <div className="workspace">
         <div className="map-pane">
           <ParkingMap
@@ -2713,6 +2797,7 @@ export function App() {
             liveCortesFeatures={liveCortes}
             reports={reports}
             activeSession={activeSession}
+            activeRoute={activeRoute}
             reportPickMode={Boolean(user && reportPickMode)}
             nearbyCenter={nearbyCenter}
             nearbyRadiusMeters={nearbyRadiusMeters}
@@ -2728,6 +2813,124 @@ export function App() {
             onGpsUpdate={handleMapGpsUpdate}
             mapHandleRef={mapHandleRef}
           />
+
+          {/* Floating Active In-App Route Summary Card */}
+          {activeRoute && (
+            <div
+              className="glass-box"
+              style={{
+                position: 'absolute',
+                left: 12,
+                bottom: 52,
+                zIndex: 18,
+                maxWidth: 'min(360px, calc(100% - 24px))',
+                padding: '9px 11px',
+                borderRadius: 12,
+                border: `1.5px solid ${
+                  activeRoute.isToParkedCar
+                    ? '#ff0080'
+                    : activeRoute.mode === 'walking'
+                      ? '#059669'
+                      : '#2563eb'
+                }`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <Route size={14} color={activeRoute.isToParkedCar ? '#ff0080' : '#2563eb'} />
+                    {activeRoute.isToParkedCar
+                      ? t(lang, 'routeToParkedCarTitle')
+                      : t(lang, 'routeToSelectedTitle', { dest: activeRoute.destinationLabel })}
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: activeRoute.isToParkedCar ? '#ff0080' : 'var(--accent)', marginTop: 1 }}>
+                    {formatRouteDistance(activeRoute.distanceMeters)} · {formatRouteDuration(activeRoute.durationSeconds)}
+                    {activeRoute.isStraightLineFallback && (
+                      <span className="badge info" style={{ marginLeft: 6, fontSize: 10 }}>
+                        {t(lang, 'routeOfflineStraightLine')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn chip"
+                  aria-label={t(lang, 'routeClearTooltip')}
+                  title={t(lang, 'routeClearTooltip')}
+                  onClick={() => setActiveRoute(null)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`btn chip ${activeRoute.mode === 'driving' ? 'on primary' : ''}`}
+                  disabled={routeLoading}
+                  onClick={() => {
+                    if (activeRoute.mode !== 'driving') {
+                      void handleCalculateRoute(
+                        activeRoute.destination,
+                        activeRoute.destinationLabel,
+                        'driving',
+                        activeRoute.isToParkedCar,
+                      );
+                    }
+                  }}
+                >
+                  <Car size={12} /> {t(lang, 'routeDriveMode')}
+                </button>
+                <button
+                  type="button"
+                  className={`btn chip ${activeRoute.mode === 'walking' ? 'on primary' : ''}`}
+                  disabled={routeLoading}
+                  onClick={() => {
+                    if (activeRoute.mode !== 'walking') {
+                      void handleCalculateRoute(
+                        activeRoute.destination,
+                        activeRoute.destinationLabel,
+                        'walking',
+                        activeRoute.isToParkedCar,
+                      );
+                    }
+                  }}
+                >
+                  <Footprints size={12} /> {t(lang, 'routeWalkMode')}
+                </button>
+                {(() => {
+                  const nav = buildPreferredNavLink(
+                    activeRoute.destination.lat,
+                    activeRoute.destination.lng,
+                    appSettings.preferredNavApp,
+                  );
+                  return (
+                    <a
+                      href={nav.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn chip"
+                    >
+                      {t(lang, 'routeExternalNavBtn', { app: nav.appLabel })} <ExternalLink size={10} />
+                    </a>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
 
           {/* Floating Layer Toggles (custom order + ES/EN/PT) + Compass North-Reset + Quick Distance Filter */}
           <div className="map-floating-top">
@@ -3201,6 +3404,22 @@ export function App() {
                   </button>
                   <button
                     type="button"
+                    className="btn chip primary"
+                    disabled={routeLoading}
+                    onClick={() =>
+                      void handleCalculateRoute(
+                        { lng: activeSession.lng, lat: activeSession.lat },
+                        formatCabaAddress(activeSession.street, activeSession.altura) || t(lang, 'parkedCarLabel'),
+                        'walking',
+                        true,
+                      )
+                    }
+                    title={t(lang, 'routeWalkToCarBtn')}
+                  >
+                    <Footprints size={12} /> {t(lang, 'routeWalkToCarBtn')}
+                  </button>
+                  <button
+                    type="button"
                     className="btn chip"
                     onClick={handleEditActiveSession}
                     title={t(lang, 'editAlarmBtn')}
@@ -3223,6 +3442,7 @@ export function App() {
                       const removedId = activeSession.id;
                       await fb.clearParkingSession(removedId);
                       setSessions((prev) => prev.filter((s) => s.id !== removedId));
+                      setActiveRoute((cur) => (cur?.isToParkedCar ? null : cur));
                       handleClearParkedPhoto();
                       pushToast(t(lang, 'iLeft'), t(lang, 'sessionFinishedToast'), 'info');
                     }}
@@ -3377,6 +3597,15 @@ export function App() {
                   lang={lang}
                   coordinateFormat={appSettings.coordinateFormat}
                   preferredNavApp={appSettings.preferredNavApp}
+                  onCalculateRoute={() =>
+                    void handleCalculateRoute(
+                      { lng: activeSession.lng, lat: activeSession.lat },
+                      formatCabaAddress(activeSession.street, activeSession.altura) || t(lang, 'parkedCarLabel'),
+                      'walking',
+                      true,
+                    )
+                  }
+                  routeLoading={routeLoading}
                   onCopied={handleCopiedField}
                 />
               </div>
@@ -3482,7 +3711,13 @@ export function App() {
                         type="button"
                         className="btn primary"
                         disabled={savingParking}
-                        onClick={() => handleParkHere({ props: p, lngLat: selected.lngLat })}
+                        onClick={() =>
+                          handleParkHere({
+                            props: p,
+                            lngLat: selected.lngLat,
+                            contextAlerts: selected.contextAlerts,
+                          })
+                        }
                       >
                         <Car size={13} /> {savingParking ? t(lang, 'loading') : t(lang, 'parkHere')}
                       </button>
@@ -5512,6 +5747,7 @@ export function App() {
           }}
         />
       )}
+      </StreetRouteContext.Provider>
     </div>
   );
 }

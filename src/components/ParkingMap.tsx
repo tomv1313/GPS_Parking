@@ -35,6 +35,7 @@ import {
   type RegimeWindowResult,
 } from '../core/parkingRules';
 import type { MapOrientation, MapViewport } from '../core/preferences';
+import type { ParkingRouteResult } from '../core/routing';
 
 let pmtilesProtocol: Protocol | null = null;
 function ensurePmtilesProtocol(archiveHttpUrl: string) {
@@ -54,6 +55,7 @@ const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
 export interface ParkingMapHandle {
   flyTo: (lng: number, lat: number, zoom?: number) => void;
   resetNorth?: () => void;
+  fitBounds?: (bounds: [[number, number], [number, number]]) => void;
 }
 
 interface ParkingMapProps {
@@ -73,6 +75,7 @@ interface ParkingMapProps {
   liveCortesFeatures?: GeoJSON.Feature[];
   reports: SignReport[];
   activeSession: ParkingSession | null;
+  activeRoute?: ParkingRouteResult | null;
   reportPickMode: boolean;
   nearbyCenter: { lng: number; lat: number } | null;
   nearbyRadiusMeters: number | null;
@@ -322,6 +325,7 @@ export const ParkingMap = memo(function ParkingMap({
   liveCortesFeatures = [],
   reports,
   activeSession,
+  activeRoute = null,
   reportPickMode,
   nearbyCenter,
   nearbyRadiusMeters,
@@ -360,6 +364,7 @@ export const ParkingMap = memo(function ParkingMap({
     liveCortesFeatures,
     reports,
     activeSession,
+    activeRoute,
     reportPickMode,
     nearbyCenter,
     nearbyRadiusMeters,
@@ -390,6 +395,7 @@ export const ParkingMap = memo(function ParkingMap({
     liveCortesFeatures,
     reports,
     activeSession,
+    activeRoute,
     reportPickMode,
     nearbyCenter,
     nearbyRadiusMeters,
@@ -833,6 +839,33 @@ export const ParkingMap = memo(function ParkingMap({
             },
           ]
         : [],
+    });
+  }
+
+  function syncActiveRouteSource(map: maplibregl.Map) {
+    if (!styleReadyRef.current) return;
+    const routeSrc = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
+    if (!routeSrc) return;
+    const route = propsRef.current.activeRoute;
+    routeSrc.setData({
+      type: 'FeatureCollection',
+      features:
+        route && route.points.length >= 2
+          ? [
+              {
+                type: 'Feature',
+                geometry: {
+                  type: 'LineString',
+                  coordinates: route.points,
+                },
+                properties: {
+                  mode: route.mode,
+                  isToParkedCar: Boolean(route.isToParkedCar),
+                  isStraightLineFallback: Boolean(route.isStraightLineFallback),
+                },
+              },
+            ]
+          : [],
     });
   }
 
@@ -1870,6 +1903,53 @@ export const ParkingMap = memo(function ParkingMap({
       },
     });
 
+    // 8b. Active In-App Route (driving solid blue, walking dashed emerald, walking-to-car dashed magenta)
+    map.addSource('active-route', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'active-route-casing',
+      type: 'line',
+      source: 'active-route',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': propsRef.current.darkMode ? '#0f172a' : '#ffffff',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 7.5, 15, 9.5, 18, 12],
+        'line-opacity': 0.92,
+      },
+    });
+    map.addLayer({
+      id: 'active-route-solid',
+      type: 'line',
+      source: 'active-route',
+      filter: ['==', ['get', 'mode'], 'driving'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': propsRef.current.darkMode ? '#38bdf8' : '#2563eb',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4.2, 15, 5.6, 18, 7.2],
+        'line-opacity': 0.95,
+      },
+    });
+    map.addLayer({
+      id: 'active-route-dashed',
+      type: 'line',
+      source: 'active-route',
+      filter: ['==', ['get', 'mode'], 'walking'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          ['==', ['get', 'isToParkedCar'], true],
+          '#ff0080',
+          propsRef.current.darkMode ? '#34d399' : '#059669',
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4, 15, 5.2, 18, 6.8],
+        'line-dasharray': [1.8, 1.4],
+        'line-opacity': 0.95,
+      },
+    });
+
     // 9. Active Parked Car marker (high-contrast electric magenta beacon, unused on map layers)
     map.addSource('parked-car', {
       type: 'geojson',
@@ -2151,6 +2231,7 @@ export const ParkingMap = memo(function ParkingMap({
     syncLiveCortesSource(map);
     syncReportsSource(map);
     syncParkedCarSource(map);
+    syncActiveRouteSource(map);
     syncSelectionHighlight(map);
   }
 
@@ -2475,6 +2556,13 @@ export const ParkingMap = memo(function ParkingMap({
       resetNorth: () => {
         map.easeTo({ bearing: 0, pitch: 0, duration: propsRef.current.reducedMotion ? 0 : 350 });
       },
+      fitBounds: (bounds: [[number, number], [number, number]]) => {
+        map.fitBounds(bounds, {
+          padding: 48,
+          maxZoom: 17.5,
+          duration: propsRef.current.reducedMotion ? 0 : 650,
+        });
+      },
     };
 
     return () => {
@@ -2503,7 +2591,6 @@ export const ParkingMap = memo(function ParkingMap({
     nearbyCenter && nearbyRadiusMeters && nearbyRadiusMeters > 0
       ? `${nearbyCenter.lng.toFixed(5)},${nearbyCenter.lat.toFixed(5)},${nearbyRadiusMeters}`
       : 'off';
-
   const regimeStyleKey = [
     aveWindow.nowActive,
     aveWindow.crossesIntoActive,
@@ -2581,6 +2668,12 @@ export const ParkingMap = memo(function ParkingMap({
     const map = mapRef.current;
     if (map) syncParkedCarSource(map);
   }, [activeSession?.id, activeSession?.lat, activeSession?.lng]);
+
+  // 3a. Update active in-app route GeoJSON when route changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) syncActiveRouteSource(map);
+  }, [activeRoute]);
 
   // 3b. Update selection highlight border when selected feature, toggle, or layers change
   useEffect(() => {

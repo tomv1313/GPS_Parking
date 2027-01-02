@@ -10,6 +10,7 @@ import 'dart:ui' show Color;
 import 'package:maplibre/maplibre.dart';
 
 import '../../domain/parking_rules.dart';
+import '../../services/parking_routing_service.dart';
 
 const String styleUrlLight = 'https://tiles.openfreemap.org/styles/positron';
 const String styleUrlDark = 'https://tiles.openfreemap.org/styles/dark';
@@ -26,6 +27,7 @@ const String userGpsSourceId = 'user-gps';
 const String searchAnchorSourceId = 'search-anchor';
 const String nearbyRadiusSourceId = 'nearby-radius';
 const String residentMibaSourceId = 'resident-miba-radius';
+const String activeRouteSourceId = 'active-route';
 
 /// Bounding box around CABA + Gran Buenos Aires margin matching web `maxBounds`.
 const GeoBox cabaMaxBounds = GeoBox(
@@ -1830,6 +1832,79 @@ List<Map<String, Object?>> buildParkingLayerJsonSpecs({
       },
     },
 
+    // 9b. Active In-App Route (driving solid blue, walking dashed emerald, walking-to-car dashed magenta)
+    {
+      'id': 'active-route-casing',
+      'type': 'line',
+      'source': activeRouteSourceId,
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': darkMode ? '#0f172a' : '#ffffff',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          7.5,
+          15,
+          9.5,
+          18,
+          12.0,
+        ],
+        'line-opacity': 0.92,
+      },
+    },
+    {
+      'id': 'active-route-solid',
+      'type': 'line',
+      'source': activeRouteSourceId,
+      'filter': ['==', ['get', 'mode'], 'driving'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': darkMode ? '#38bdf8' : '#2563eb',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          4.2,
+          15,
+          5.6,
+          18,
+          7.2,
+        ],
+        'line-opacity': 0.95,
+      },
+    },
+    {
+      'id': 'active-route-dashed',
+      'type': 'line',
+      'source': activeRouteSourceId,
+      'filter': ['==', ['get', 'mode'], 'walking'],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {
+        'line-color': [
+          'case',
+          ['==', ['get', 'isToParkedCar'], true],
+          '#ff0080',
+          darkMode ? '#34d399' : '#059669',
+        ],
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          12,
+          4.0,
+          15,
+          5.2,
+          18,
+          6.8,
+        ],
+        'line-dasharray': [1.8, 1.4],
+        'line-opacity': 0.95,
+      },
+    },
+
     // 10. Active Parked Car marker (high-contrast electric magenta beacon, unused on map layers)
     {
       'id': 'parked-car-halo',
@@ -3068,6 +3143,35 @@ GeoJsonData buildNearbyRadiusFeatureCollection(
           'coordinates': [ring],
         },
         'properties': {'radiusMeters': radiusMeters},
+      },
+    ],
+  });
+}
+
+/// Builds a GeoJSON LineString FeatureCollection for the active in-app route.
+GeoJsonData buildRouteFeatureCollection(ParkingRouteResult? route) {
+  if (route == null || route.points.length < 2) {
+    return GeoJsonData.json(const {
+      'type': 'FeatureCollection',
+      'features': <Object>[],
+    });
+  }
+  return GeoJsonData.json({
+    'type': 'FeatureCollection',
+    'features': [
+      {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'LineString',
+          'coordinates': [
+            for (final p in route.points) [p.lng, p.lat],
+          ],
+        },
+        'properties': {
+          'mode': route.mode.value,
+          'isToParkedCar': route.isToParkedCar,
+          'isStraightLineFallback': route.isStraightLineFallback,
+        },
       },
     ],
   });

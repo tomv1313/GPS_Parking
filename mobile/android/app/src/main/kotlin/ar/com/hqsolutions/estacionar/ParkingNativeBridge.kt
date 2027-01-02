@@ -221,6 +221,9 @@ class ParkingNativeBridge(
         val ttsEnabled = args["ttsEnabled"] as? Boolean ?: false
         val ttsText = (args["ttsText"] as? String).orEmpty()
         val ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" }
+        val ttsSpeechRate = (args["ttsSpeechRate"] as? Number)?.toFloat() ?: 1.0f
+        val ttsAudioDucking = args["ttsAudioDucking"] as? Boolean ?: true
+        val ttsAudioChannel = (args["ttsAudioChannel"] as? String).orEmpty().ifBlank { "navigation" }
         val markLeftLabel = (args["markLeftLabel"] as? String).orEmpty().ifBlank { "Ya salí" }
         val openMapLabel = (args["openMapLabel"] as? String).orEmpty().ifBlank { "Abrir mapa" }
         val openBlinkayLabel = (args["openBlinkayLabel"] as? String).orEmpty().ifBlank { "Abrir Blinkay" }
@@ -245,6 +248,9 @@ class ParkingNativeBridge(
                 ttsEnabled = ttsEnabled,
                 ttsText = ttsText,
                 ttsLocale = ttsLocale,
+                ttsSpeechRate = ttsSpeechRate,
+                ttsAudioDucking = ttsAudioDucking,
+                ttsAudioChannel = ttsAudioChannel,
                 markLeftLabel = markLeftLabel,
                 openMapLabel = openMapLabel,
                 openBlinkayLabel = openBlinkayLabel,
@@ -273,6 +279,9 @@ class ParkingNativeBridge(
             ttsEnabled = args["ttsEnabled"] as? Boolean ?: false,
             ttsText = (args["ttsText"] as? String).orEmpty(),
             ttsLocale = (args["ttsLocale"] as? String).orEmpty().ifBlank { "es-AR" },
+            ttsSpeechRate = (args["ttsSpeechRate"] as? Number)?.toFloat() ?: 1.0f,
+            ttsAudioDucking = args["ttsAudioDucking"] as? Boolean ?: true,
+            ttsAudioChannel = (args["ttsAudioChannel"] as? String).orEmpty().ifBlank { "navigation" },
         )
         result.success(ok)
     }

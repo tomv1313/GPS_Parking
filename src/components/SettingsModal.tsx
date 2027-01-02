@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  GripHorizontal,
   HelpCircle,
   Home,
   Maximize2,
@@ -198,6 +199,8 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<ParkingSettingsTab>('vehicle');
   const [searchQuery, setSearchQuery] = useState('');
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [draggingChipIdx, setDraggingChipIdx] = useState<number | null>(null);
+  const [dragOverChipIdx, setDragOverChipIdx] = useState<number | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
 
@@ -813,24 +816,64 @@ export function SettingsModal({
               <div
                 style={{
                   border: '1px solid var(--border)',
-                  borderRadius: 10,
-                  maxHeight: 220,
+                  borderRadius: 12,
+                  maxHeight: 260,
                   overflowY: 'auto',
                 }}
               >
                 {settings.layerChipOrder.map((chip, idx) => {
                   const visible = settings.visibleLayerChips.includes(chip);
+                  const isDragging = draggingChipIdx === idx;
+                  const isDropTarget = dragOverChipIdx === idx && draggingChipIdx !== null && draggingChipIdx !== idx;
                   return (
                     <div
                       key={chip}
+                      draggable
+                      onDragStart={(e) => {
+                        setDraggingChipIdx(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        try {
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        } catch {
+                          // ignore in restricted environments
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverChipIdx !== idx) setDragOverChipIdx(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverChipIdx === idx) setDragOverChipIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromIdx = draggingChipIdx;
+                        setDraggingChipIdx(null);
+                        setDragOverChipIdx(null);
+                        if (fromIdx === null || fromIdx === idx) return;
+                        const next = [...settings.layerChipOrder];
+                        const [moved] = next.splice(fromIdx, 1);
+                        next.splice(idx, 0, moved);
+                        onChange({ layerChipOrder: next });
+                      }}
+                      onDragEnd={() => {
+                        setDraggingChipIdx(null);
+                        setDragOverChipIdx(null);
+                      }}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 8,
-                        padding: '5px 8px',
+                        padding: '6px 10px',
                         borderTop: idx > 0 ? '1px solid var(--border)' : 'none',
+                        boxShadow: isDropTarget ? 'inset 0 2px 0 var(--accent)' : 'none',
+                        background: isDragging ? 'rgba(14,165,233,0.12)' : 'transparent',
+                        opacity: isDragging ? 0.65 : 1,
+                        cursor: 'grab',
                         fontSize: 12,
+                        userSelect: 'none',
                       }}
                     >
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: 1 }}>
@@ -844,13 +887,15 @@ export function SettingsModal({
                           {localizeLayerChipLabel(chip, lang)}
                         </span>
                       </label>
-                      <div style={{ display: 'inline-flex', gap: 3 }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                         <button
                           type="button"
                           className="btn chip"
                           disabled={idx === 0}
-                          aria-label="Up"
+                          aria-label={t(lang, 'chipsMoveUp')}
+                          title={t(lang, 'chipsMoveUp')}
                           onClick={() => moveChip(idx, -1)}
+                          style={{ padding: '2px 4px' }}
                         >
                           <ArrowUp size={11} />
                         </button>
@@ -858,11 +903,26 @@ export function SettingsModal({
                           type="button"
                           className="btn chip"
                           disabled={idx === settings.layerChipOrder.length - 1}
-                          aria-label="Down"
+                          aria-label={t(lang, 'chipsMoveDown')}
+                          title={t(lang, 'chipsMoveDown')}
                           onClick={() => moveChip(idx, 1)}
+                          style={{ padding: '2px 4px' }}
                         >
                           <ArrowDown size={11} />
                         </button>
+                        <span
+                          title={t(lang, 'dragHandleTooltip')}
+                          aria-label={t(lang, 'dragHandleTooltip')}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '2px 4px',
+                            color: 'var(--muted)',
+                            cursor: 'grab',
+                          }}
+                        >
+                          <GripHorizontal size={15} />
+                        </span>
                       </div>
                     </div>
                   );

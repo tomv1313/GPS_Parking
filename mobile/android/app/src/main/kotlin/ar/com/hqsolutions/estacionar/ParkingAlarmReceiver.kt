@@ -4,6 +4,9 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Receives native AlarmManager firings, ongoing-notification "Ya salí"
@@ -14,7 +17,20 @@ class ParkingAlarmReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         when (action) {
             ParkingAlarmScheduler.ACTION_PARKING_ALARM -> {
-                ParkingAlarmScheduler.handleAlarmFired(context)
+                val pendingResult = goAsync()
+                val finished = AtomicBoolean(false)
+                val mainHandler = Handler(Looper.getMainLooper())
+                val finishOnce = {
+                    if (finished.compareAndSet(false, true)) {
+                        runCatching { pendingResult.finish() }
+                    }
+                }
+                // Guarantee Android broadcast completion window is never exceeded.
+                mainHandler.postDelayed({ finishOnce() }, 6_500L)
+                ParkingAlarmScheduler.handleAlarmFired(
+                    context = context,
+                    onFeedbackFinished = { finishOnce() },
+                )
             }
             ParkingAlarmScheduler.ACTION_MARK_LEFT -> {
                 val sessionId = intent.getStringExtra("sessionId")

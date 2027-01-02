@@ -6,13 +6,20 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/preferences_repository.dart';
 import '../../domain/parking_rules.dart';
 import '../../services/local_pmtiles_provider.dart';
+import '../../services/parking_routing_service.dart';
 import '../map/parking_map_style.dart';
 
 class ParkingMapHandle {
-  ParkingMapHandle(this._flyTo, [this._resetNorth]);
+  ParkingMapHandle(this._flyTo, [this._resetNorth, this._fitBounds]);
 
   final Future<void> Function(double lng, double lat, {double zoom}) _flyTo;
   final Future<void> Function()? _resetNorth;
+  final Future<void> Function(
+    double west,
+    double south,
+    double east,
+    double north,
+  )? _fitBounds;
 
   Future<void> flyTo(double lng, double lat, {double zoom = 16.0}) {
     return _flyTo(lng, lat, zoom: zoom);
@@ -20,6 +27,19 @@ class ParkingMapHandle {
 
   Future<void> resetNorth() async {
     await _resetNorth?.call();
+  }
+
+  Future<void> fitBounds(
+    double west,
+    double south,
+    double east,
+    double north,
+  ) async {
+    if (_fitBounds != null) {
+      await _fitBounds(west, south, east, north);
+    } else {
+      await _flyTo((west + east) / 2, (south + north) / 2, zoom: 15.0);
+    }
   }
 }
 
@@ -45,6 +65,7 @@ class ParkingMapWidget extends StatefulWidget {
     this.residentMibaCenter,
     this.mapOrientation = MapOrientation.northUp,
     this.activeSession,
+    this.activeRoute,
     this.reports = const [],
     this.reportPickMode = false,
     this.onPickReportLocation,
@@ -70,6 +91,7 @@ class ParkingMapWidget extends StatefulWidget {
   final LngLat? residentMibaCenter;
   final MapOrientation mapOrientation;
   final ParkingSession? activeSession;
+  final ParkingRouteResult? activeRoute;
   final List<SignReport> reports;
   final bool reportPickMode;
   final void Function(LngLat point, VeredaProps? prefillVereda)?
@@ -171,6 +193,10 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       _syncParkedCar(_style!);
     }
 
+    if (oldWidget.activeRoute != widget.activeRoute) {
+      _syncActiveRoute(_style!);
+    }
+
     if (oldWidget.reports != widget.reports) {
       _syncCommunityReports(_style!);
     }
@@ -207,6 +233,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       await _syncNearbyRadius(style);
       await _syncResidentMiba(style);
       await _syncParkedCar(style);
+      await _syncActiveRoute(style);
       await _syncCommunityReports(style);
     } catch (err) {
       debugPrint('ParkingMapWidget style setup error: $err');
@@ -238,6 +265,7 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       searchAnchorSourceId,
       nearbyRadiusSourceId,
       residentMibaSourceId,
+      activeRouteSourceId,
     ]) {
       if (style.sources[srcId] == null) {
         await style.sources.add(
@@ -357,6 +385,14 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
       buildPointFeatureCollection(
         sess == null ? null : LngLat(sess.lng, sess.lat),
       ),
+    );
+  }
+
+  Future<void> _syncActiveRoute(StyleController style) async {
+    if (style.sources[activeRouteSourceId] == null) return;
+    await style.sources.updateGeoJsonData(
+      activeRouteSourceId,
+      buildRouteFeatureCollection(widget.activeRoute),
     );
   }
 
@@ -600,6 +636,28 @@ class _ParkingMapWidgetState extends State<ParkingMapWidget> {
                   update,
                   animation: const CameraAnimation.ease(
                     duration: Duration(milliseconds: 350),
+                  ),
+                );
+              }
+            },
+            (west, south, east, north) async {
+              final update = CameraUpdate.bounds(
+                GeoBox(
+                  west: west,
+                  south: south,
+                  east: east,
+                  north: north,
+                ),
+                margin: const EdgeInsets.all(32),
+                maxZoom: 17.5,
+              );
+              if (widget.reducedMotion) {
+                await controller.moveCamera(update);
+              } else {
+                await controller.animateCamera(
+                  update,
+                  animation: const CameraAnimation.ease(
+                    duration: Duration(milliseconds: 650),
                   ),
                 );
               }

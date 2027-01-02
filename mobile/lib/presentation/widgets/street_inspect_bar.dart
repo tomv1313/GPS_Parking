@@ -22,6 +22,8 @@ class StreetInspectBar extends StatelessWidget {
     this.showDirections = true,
     this.travelMode = 'driving',
     this.preferredNavApp = PreferredNavApp.ask,
+    this.onCalculateRoute,
+    this.routeLoading = false,
     this.onCopied,
     this.lang = AppLang.es,
     this.coordinateFormat = CoordinateFormat.decimal,
@@ -35,6 +37,8 @@ class StreetInspectBar extends StatelessWidget {
   final bool showDirections;
   final String travelMode;
   final PreferredNavApp preferredNavApp;
+  final VoidCallback? onCalculateRoute;
+  final bool routeLoading;
   final void Function(String url, String label) onOpenExternalUrl;
   final void Function(String label, String value)? onCopied;
   final AppLang lang;
@@ -144,6 +148,19 @@ class StreetInspectBar extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
+                if (onCalculateRoute != null) ...[
+                  _InspectLinkChip(
+                    key: const ValueKey('street-inspect-route-in-app'),
+                    icon: Icons.alt_route_rounded,
+                    label: routeLoading
+                        ? tr.s('routeCalculating')
+                        : tr.s('routeOnMapBtn'),
+                    highlighted: true,
+                    showExternalIcon: false,
+                    onTap: routeLoading ? () {} : onCalculateRoute!,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 if (showDirections) ...[
                   Builder(
                     builder: (_) {
@@ -157,7 +174,7 @@ class StreetInspectBar extends StatelessWidget {
                         key: const ValueKey('street-inspect-directions'),
                         icon: Icons.directions_rounded,
                         label: '${tr.s('directionsBtn')} · ${nav.label}',
-                        highlighted: true,
+                        highlighted: onCalculateRoute == null,
                         onTap: () => onOpenExternalUrl(nav.url, nav.label),
                       );
                     },
@@ -268,6 +285,7 @@ class _InspectLinkChip extends StatelessWidget {
     required this.onTap,
     this.tooltip,
     this.highlighted = false,
+    this.showExternalIcon = true,
   });
 
   final IconData icon;
@@ -275,6 +293,7 @@ class _InspectLinkChip extends StatelessWidget {
   final VoidCallback onTap;
   final String? tooltip;
   final bool highlighted;
+  final bool showExternalIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -311,12 +330,14 @@ class _InspectLinkChip extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 3),
-              Icon(
-                Icons.open_in_new_rounded,
-                size: 10.5,
-                color: fg.withValues(alpha: 0.75),
-              ),
+              if (showExternalIcon) ...[
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.open_in_new_rounded,
+                  size: 10.5,
+                  color: fg.withValues(alpha: 0.75),
+                ),
+              ],
             ],
           ),
         ),

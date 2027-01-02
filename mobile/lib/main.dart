@@ -1,3 +1,4 @@
+import 'package:baquia_settings_ui/baquia_settings_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,7 +33,12 @@ class BaquiaParkingApp extends ConsumerWidget {
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
-      scaffoldBackgroundColor: highContrast ? Colors.white : null,
+      scaffoldBackgroundColor: highContrast ? Colors.white : scheme.surface,
+      appBarTheme: BaquiaSettingsTheme.appBarTheme(scheme),
+      cardTheme: BaquiaSettingsTheme.cardTheme(
+        scheme,
+        highContrast: highContrast,
+      ),
       dividerTheme: highContrast
           ? const DividerThemeData(color: Colors.black87, thickness: 1.4)
           : null,
@@ -52,11 +58,11 @@ class BaquiaParkingApp extends ConsumerWidget {
       surfaceContainerLowest:
           amoledBlack ? Colors.black : baseScheme.surfaceContainerLowest,
       surfaceContainerLow:
-          amoledBlack ? const Color(0xFF050505) : baseScheme.surfaceContainerLow,
+          amoledBlack ? const Color(0xFF0A0A0A) : baseScheme.surfaceContainerLow,
       surfaceContainer:
-          amoledBlack ? const Color(0xFF0A0A0A) : baseScheme.surfaceContainer,
+          amoledBlack ? const Color(0xFF121212) : baseScheme.surfaceContainer,
       surfaceContainerHigh:
-          amoledBlack ? const Color(0xFF111111) : baseScheme.surfaceContainerHigh,
+          amoledBlack ? const Color(0xFF161616) : baseScheme.surfaceContainerHigh,
       onSurface: highContrast ? Colors.white : baseScheme.onSurface,
       primary: highContrast ? const Color(0xFF38BDF8) : baseScheme.primary,
       outline: highContrast ? Colors.white : baseScheme.outline,
@@ -64,13 +70,22 @@ class BaquiaParkingApp extends ConsumerWidget {
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
-      scaffoldBackgroundColor: amoledBlack ? Colors.black : null,
+      scaffoldBackgroundColor: amoledBlack ? Colors.black : scheme.surface,
       canvasColor: amoledBlack ? Colors.black : null,
+      appBarTheme: BaquiaSettingsTheme.appBarTheme(
+        scheme,
+        amoledBlack: amoledBlack,
+      ),
+      cardTheme: BaquiaSettingsTheme.cardTheme(
+        scheme,
+        amoledBlack: amoledBlack,
+        highContrast: highContrast,
+      ),
       dialogTheme: amoledBlack
-          ? const DialogThemeData(backgroundColor: Color(0xFF0A0A0A))
+          ? const DialogThemeData(backgroundColor: Color(0xFF0E0E0E))
           : null,
       bottomSheetTheme: amoledBlack
-          ? const BottomSheetThemeData(backgroundColor: Color(0xFF0A0A0A))
+          ? const BottomSheetThemeData(backgroundColor: Color(0xFF0E0E0E))
           : null,
       dividerTheme: highContrast
           ? const DividerThemeData(color: Colors.white70, thickness: 1.4)

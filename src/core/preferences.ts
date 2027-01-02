@@ -272,12 +272,21 @@ export function saveAlertProfileConfig(
   },
   patch?: Partial<AlertProfileConfig>,
 ): AlertProfilePatch {
+  const nextVibrationOnly = patch?.vibrationOnly ?? current.vibrationOnly;
+  let nextHaptic = patch?.hapticAlerts ?? current.hapticAlerts;
+  let nextVibPattern = patch?.vibrationPattern ?? current.vibrationPattern;
+  if (patch?.vibrationOnly === true) {
+    nextHaptic = true;
+    if (nextVibPattern === 'off') {
+      nextVibPattern = 'gentle';
+    }
+  }
   const nextCfg: AlertProfileConfig = {
     alarmTone: patch?.alarmTone ?? current.alarmTone,
-    vibrationPattern: patch?.vibrationPattern ?? current.vibrationPattern,
-    vibrationOnly: patch?.vibrationOnly ?? current.vibrationOnly,
+    vibrationPattern: nextVibPattern,
+    vibrationOnly: nextVibrationOnly,
     soundAlerts: patch?.soundAlerts ?? current.soundAlerts,
-    hapticAlerts: patch?.hapticAlerts ?? current.hapticAlerts,
+    hapticAlerts: nextHaptic,
     ttsAlerts: patch?.ttsAlerts ?? current.ttsAlerts,
   };
   const profiles = resolveAlertProfiles(current.alertProfiles);

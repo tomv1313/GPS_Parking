@@ -14,6 +14,24 @@ enum ParkHereSource {
   activeSession,
 }
 
+enum ParkRestrictionSeverity {
+  none,
+  caution,
+  prohibited,
+}
+
+class ParkRestrictionAssessment {
+  const ParkRestrictionAssessment({
+    required this.severity,
+    required this.reasons,
+  });
+
+  final ParkRestrictionSeverity severity;
+  final List<String> reasons;
+
+  bool get hasRestrictions => severity != ParkRestrictionSeverity.none;
+}
+
 class ParkHereDraft {
   const ParkHereDraft({
     required this.lat,
@@ -25,6 +43,10 @@ class ParkHereDraft {
     required this.rule,
     required this.tarifa,
     this.conv = 0,
+    this.contextAlerts = const [],
+    this.hasBusStop = false,
+    this.hasCajon = false,
+    this.hasMapillaryConflict = false,
     this.source = ParkHereSource.selectedCurb,
   });
 
@@ -37,7 +59,74 @@ class ParkHereDraft {
   final RuleCode rule;
   final TarifaType tarifa;
   final int conv;
+  final List<String> contextAlerts;
+  final bool hasBusStop;
+  final bool hasCajon;
+  final bool hasMapillaryConflict;
   final ParkHereSource source;
+}
+
+/// Evaluates whether the selected parking spot has active or upcoming
+/// restrictions/prohibitions/tariffs/alerts during the planned stay.
+ParkRestrictionAssessment evaluateParkHereRestrictions({
+  required ParkHereDraft draft,
+  required VeredaEvaluation evaluation,
+  required AppLang lang,
+}) {
+  final tr = ParkingStrings(lang);
+  var severity = ParkRestrictionSeverity.none;
+  final reasons = <String>[];
+
+  void elevate(ParkRestrictionSeverity next) {
+    if (next.index > severity.index) severity = next;
+  }
+
+  void addReason(String text) {
+    final clean = text.trim();
+    if (clean.isNotEmpty && !reasons.contains(clean)) {
+      reasons.add(clean);
+    }
+  }
+
+  if (evaluation.severity == EvaluationSeverity.danger ||
+      (evaluation.severity == EvaluationSeverity.warn &&
+          evaluation.regimeKind == RegimeKind.aveCross)) {
+    elevate(ParkRestrictionSeverity.prohibited);
+    final headline = localizeParkingText(evaluation.headline, lang);
+    final detail = localizeParkingText(evaluation.detail, lang);
+    addReason(detail.isNotEmpty ? '$headline — $detail' : headline);
+  } else if (evaluation.severity == EvaluationSeverity.paid ||
+      evaluation.severity == EvaluationSeverity.warn) {
+    elevate(ParkRestrictionSeverity.caution);
+    final headline = localizeParkingText(evaluation.headline, lang);
+    final detail = localizeParkingText(evaluation.detail, lang);
+    addReason(detail.isNotEmpty ? '$headline — $detail' : headline);
+  }
+
+  if (draft.hasMapillaryConflict) {
+    elevate(ParkRestrictionSeverity.prohibited);
+    addReason(tr.s('parkRestrictionMapillaryConflict'));
+  }
+
+  if (draft.hasBusStop) {
+    elevate(ParkRestrictionSeverity.caution);
+    addReason(tr.s('parkRestrictionBusStop'));
+  }
+
+  if (draft.hasCajon) {
+    elevate(ParkRestrictionSeverity.caution);
+    addReason(tr.s('parkRestrictionCajon'));
+  }
+
+  for (final alert in draft.contextAlerts) {
+    elevate(ParkRestrictionSeverity.caution);
+    addReason(localizeParkingText(alert, lang));
+  }
+
+  return ParkRestrictionAssessment(
+    severity: severity,
+    reasons: reasons.take(4).toList(growable: false),
+  );
 }
 
 class ParkHereSubmission {
@@ -341,6 +430,11 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
       referenceMs: widget.liveNowMs,
       conv: widget.draft.conv,
     );
+    final restrictions = evaluateParkHereRestrictions(
+      draft: widget.draft,
+      evaluation: ev,
+      lang: widget.lang,
+    );
     final previewSession = _buildSession(ev);
     final alarmTarget = computeSessionAlarmTarget(
       previewSession,
@@ -505,6 +599,10 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                   ),
                 ],
               ),
+              if (restrictions.hasRestrictions) ...[
+                const SizedBox(height: 8),
+                _buildRestrictionHeaderBanner(theme, tr, restrictions),
+              ],
               if (existing != null && widget.editingSession == null) ...[
                 const SizedBox(height: 8),
                 Container(
@@ -1035,6 +1133,80 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRestrictionHeaderBanner(
+    ThemeData theme,
+    ParkingStrings tr,
+    ParkRestrictionAssessment assessment,
+  ) {
+    final isProhibited =
+        assessment.severity == ParkRestrictionSeverity.prohibited;
+    final accent =
+        isProhibited ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+    final bg = accent.withValues(alpha: 0.13);
+    final border = accent.withValues(alpha: 0.55);
+
+    return Container(
+      key: const ValueKey('park-restriction-header-warning'),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 18, color: accent),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  tr.s(
+                    isProhibited
+                        ? 'parkRestrictionHeaderTitle'
+                        : 'parkRestrictionCautionTitle',
+                  ),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (assessment.reasons.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            for (final reason in assessment.reasons)
+              Padding(
+                padding: const EdgeInsets.only(left: 25, bottom: 2),
+                child: Text(
+                  '• $reason',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.only(left: 25),
+            child: Text(
+              tr.s('parkRestrictionOrientativeNote'),
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 10.5,
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

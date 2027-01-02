@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Copy, ExternalLink, Eye } from 'lucide-react';
+import { createContext, useContext, useRef } from 'react';
+import { Copy, ExternalLink, Eye, Route } from 'lucide-react';
 import {
   formatCoordinates,
   t,
@@ -9,12 +9,21 @@ import {
 import { buildPreferredNavLink, buildStreetInspectLinks } from '../core/streetLinks';
 import type { PreferredNavApp } from '../core/preferences';
 
+export interface StreetRouteContextValue {
+  onCalculateRoute: (target: { lng: number; lat: number; label: string }) => void;
+  routeLoading: boolean;
+}
+
+export const StreetRouteContext = createContext<StreetRouteContextValue | null>(null);
+
 interface StreetInspectBarProps {
   lat: number;
   lng: number;
   address?: string;
   caption?: string;
   showMapillaryAttribution?: boolean;
+  onCalculateRoute?: () => void;
+  routeLoading?: boolean;
   onCopied?: (label: string, value: string) => void;
   lang?: AppLang;
   coordinateFormat?: CoordinateFormat;
@@ -105,11 +114,14 @@ export function StreetInspectBar({
   address,
   caption,
   showMapillaryAttribution = false,
+  onCalculateRoute,
+  routeLoading,
   onCopied,
   lang = 'es',
   coordinateFormat = 'decimal',
   preferredNavApp = 'ask',
 }: StreetInspectBarProps) {
+  const routeCtx = useContext(StreetRouteContext);
   const links = buildStreetInspectLinks(lat, lng);
   const navLink = buildPreferredNavLink(lat, lng, preferredNavApp);
   const coordsText = formatCoordinates(lat, lng, coordinateFormat);
@@ -117,6 +129,17 @@ export function StreetInspectBar({
   const addrLabel = t(lang, 'inspectAddressPrefix');
   const locLabel = t(lang, 'inspectLocationPrefix');
   const effectiveCaption = caption ?? t(lang, 'inspectCaptionDefault');
+  const effectiveLoading = routeLoading ?? routeCtx?.routeLoading ?? false;
+  const effectiveRouteAction =
+    onCalculateRoute ??
+    (routeCtx
+      ? () =>
+          routeCtx.onCalculateRoute({
+            lng,
+            lat,
+            label: cleanAddress || coordsText,
+          })
+      : undefined);
 
   return (
     <div
@@ -165,11 +188,23 @@ export function StreetInspectBar({
         )}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+        {effectiveRouteAction && (
+          <button
+            type="button"
+            className="btn chip primary"
+            disabled={effectiveLoading}
+            onClick={effectiveRouteAction}
+            title={t(lang, 'routeOnMapBtn')}
+          >
+            <Route size={12} />{' '}
+            {effectiveLoading ? t(lang, 'routeCalculating') : t(lang, 'routeOnMapBtn')}
+          </button>
+        )}
         <a
           href={navLink.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="btn chip primary"
+          className={effectiveRouteAction ? 'btn chip' : 'btn chip primary'}
           title={`${t(lang, 'directionsBtn')} (${navLink.appLabel})`}
         >
           {t(lang, 'directionsBtn')} · {navLink.appLabel} <ExternalLink size={10} />
