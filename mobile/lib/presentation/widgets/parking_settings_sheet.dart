@@ -1,4 +1,6 @@
+import 'package:baquia_android_engine/baquia_android_engine.dart';
 import 'package:baquia_core/baquia_core.dart';
+import 'package:baquia_i18n_common/baquia_i18n_common.dart';
 import 'package:baquia_settings_ui/baquia_settings_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -843,11 +845,23 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   Future<void> _handleExportJson(ParkingStrings tr) async {
     final json = exportPreferencesJson(_currentSnapshot());
-    await Clipboard.setData(ClipboardData(text: json));
+    final shared = BaquiaSharedStrings.forCode(widget.lang.name);
+    final savedNatively = await BaquiaAndroidEngine().saveJsonDocument(
+      fileName: 'baquia_parking_backup.json',
+      content: json,
+    );
+    if (!savedNatively) {
+      await Clipboard.setData(ClipboardData(text: json));
+    }
     if (!mounted) return;
+    final savedLabel = switch (widget.lang) {
+      AppLang.en => '${shared.exportJsonAction} · Saved',
+      AppLang.pt => '${shared.exportJsonAction} · Salvo',
+      AppLang.es => '${shared.exportJsonAction} · Guardado',
+    };
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(tr.s('jsonCopiedToast')),
+        content: Text(savedNatively ? savedLabel : tr.s('jsonCopiedToast')),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -879,6 +893,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
 
   Future<void> _handleImportJson(ParkingStrings tr) async {
     final controller = TextEditingController();
+    final shared = BaquiaSharedStrings.forCode(widget.lang.name);
     final imported = await showDialog<ParsedPreferencesImport>(
       context: context,
       builder: (dialogCtx) {
@@ -894,6 +909,21 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                   Text(
                     tr.s('jsonImportHint'),
                     style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('parking_import_json_file_btn'),
+                    onPressed: () async {
+                      final picked =
+                          await BaquiaAndroidEngine().openJsonDocument();
+                      if (picked == null || picked.content.trim().isEmpty) {
+                        return;
+                      }
+                      controller.text = picked.content;
+                      setDialogState(() => errorText = null);
+                    },
+                    icon: const Icon(Icons.folder_open_outlined, size: 18),
+                    label: Text(shared.importJsonAction),
                   ),
                   const SizedBox(height: 8),
                   TextField(

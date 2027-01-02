@@ -1,3 +1,5 @@
+import 'package:baquia_i18n_common/baquia_i18n_common.dart';
+import 'package:baquia_ui_kit/baquia_ui_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/parking_strings.dart';
@@ -538,45 +540,18 @@ class _MapillaryValidationCardState extends State<MapillaryValidationCard> {
               ),
             ],
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    result.attribution.text,
-                    key: const ValueKey('admin-mapillary-attribution'),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10.5,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                InkWell(
-                  onTap: () => widget.onOpenExternalUrl(
-                    result.attribution.url,
-                    'Mapillary',
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Mapillary',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.open_in_new_rounded,
-                        size: 11,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            BaquiaMapillaryAttributionCard(
+              key: const ValueKey('admin-mapillary-attribution'),
+              compact: true,
+              text: result.attribution.text.isNotEmpty
+                  ? result.attribution.text
+                  : BaquiaSharedStrings.forCode(
+                      widget.lang.name,
+                    ).mapillaryAttributionText,
+              onTap: () => widget.onOpenExternalUrl(
+                result.attribution.url,
+                'Mapillary',
+              ),
             ),
           ],
         ],
