@@ -25,12 +25,23 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
+  baquia_core:
+    dependency: "direct main"
+    description:
+      path: "packages/dart/baquia_core"
+      ref: "v1.0.0"
+      resolved-ref: "900b7b5881aaf4336cd148fb854c7198e5a89b16"
+      url: "https://github.com/tomv1313/baquia-kit.git"
+    source: git
+    version: "1.0.0"
   baquia_settings_ui:
     dependency: "direct main"
     description:
-      path: "packages/baquia_settings_ui"
-      relative: true
-    source: path
+      path: "packages/dart/baquia_settings_ui"
+      ref: "v1.0.0"
+      resolved-ref: "900b7b5881aaf4336cd148fb854c7198e5a89b16"
+      url: "https://github.com/tomv1313/baquia-kit.git"
+    source: git
     version: "1.0.0"
   boolean_selector:
     dependency: transitive

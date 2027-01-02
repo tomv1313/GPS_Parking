@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:baquia_core/baquia_core.dart'
+    show BaquiaBackupCodec, BaquiaBackupSourceApp;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/i18n/parking_strings.dart';
 import '../domain/models/parking_models.dart';
+
+export 'package:baquia_core/baquia_core.dart' show BaquiaBackupSourceApp;
 
 /// Local preference & search-history persistence (theme/AMOLED, language, UI scale,
 /// accessibility, back-exit behavior, visible & ordered layer chips, alert profiles,
@@ -1347,10 +1351,8 @@ StoredPreferences sanitizePreferences(Object? raw) {
   );
 }
 
-const String baquiaEcosystemBackupSchema = 'baquia-ecosystem-backup';
-const int baquiaEcosystemBackupVersion = 1;
-
-enum BaquiaBackupSourceApp { parking, alarm, radar, unknown }
+const String baquiaEcosystemBackupSchema = BaquiaBackupCodec.schema;
+const int baquiaEcosystemBackupVersion = BaquiaBackupCodec.schemaVersion;
 
 class ParsedPreferencesImport {
   const ParsedPreferencesImport({
@@ -1379,47 +1381,14 @@ int _snapAutoDimSeconds(int seconds) {
   return best;
 }
 
-String? _normalizeCrossAppPreferredNavApp(dynamic raw) {
-  if (raw is! String) return null;
-  switch (raw) {
-    case 'ask':
-      return 'ask';
-    case 'google_maps':
-    case 'googleMaps':
-      return 'google_maps';
-    case 'waze':
-      return 'waze';
-    case 'organic_maps':
-    case 'organicMaps':
-      return 'organic_maps';
-    case 'osmand':
-      return 'osmand';
-    default:
-      return null;
-  }
-}
+String? _normalizeCrossAppPreferredNavApp(dynamic raw) =>
+    BaquiaBackupCodec.normalizePreferredNavAppWire(raw);
 
-String? _normalizeCrossAppBackExit(dynamic raw) {
-  if (raw is! String) return null;
-  switch (raw) {
-    case 'doubleTap':
-    case 'double_tap':
-      return 'doubleTap';
-    case 'confirmDialog':
-    case 'confirm_dialog':
-      return 'confirmDialog';
-    case 'instant':
-      return 'instant';
-    default:
-      return null;
-  }
-}
+String? _normalizeCrossAppBackExit(dynamic raw) =>
+    BaquiaBackupCodec.normalizeBackExitWire(raw);
 
-bool _isPortableAlarmToneUri(String? uri) {
-  if (uri == null) return false;
-  final trimmed = uri.trim();
-  return trimmed.isNotEmpty && !trimmed.startsWith('web-audio://');
-}
+bool _isPortableAlarmToneUri(String? uri) =>
+    BaquiaBackupCodec.isPortableAlarmToneUri(uri);
 
 Map<String, dynamic> buildParkingSharedBackup(StoredPreferences prefs) {
   final shared = <String, dynamic>{};

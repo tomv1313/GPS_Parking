@@ -1,3 +1,4 @@
+import 'package:baquia_core/baquia_core.dart';
 import 'package:baquia_settings_ui/baquia_settings_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -3108,7 +3109,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         buttonLabel: tr.s('rateUsBtn'),
         buttonKey: const ValueKey('settings-rate-us-btn'),
         onRate: () => openExternal(
-          'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.estacionar',
+          BaquiaEcosystemCatalog.parking.playStoreUrl,
           tr.s('rateUsBtn'),
         ),
       ),
@@ -3121,28 +3122,28 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         apps: [
           BaquiaEcosystemAppEntry(
             id: BaquiaEcosystemAppId.parking,
-            name: 'Baquía Estacionar',
+            name: BaquiaEcosystemCatalog.parking.name,
             description: tr.s('ecosystemParkingDesc'),
-            icon: Icons.local_parking_rounded,
+            icon: BaquiaIcons.brandParking,
           ),
           BaquiaEcosystemAppEntry(
             id: BaquiaEcosystemAppId.alarm,
-            name: 'Baquía Alarma GPS',
+            name: BaquiaEcosystemCatalog.alarm.name,
             description: tr.s('ecosystemAlarmDesc'),
-            icon: Icons.alarm_on_rounded,
+            icon: BaquiaIcons.brandAlarm,
             onOpen: () => openExternal(
-              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.alarma',
-              'Baquía Alarma GPS',
+              BaquiaEcosystemCatalog.alarm.playStoreUrl,
+              BaquiaEcosystemCatalog.alarm.name,
             ),
           ),
           BaquiaEcosystemAppEntry(
             id: BaquiaEcosystemAppId.radar,
-            name: 'Baquía Radar',
+            name: BaquiaEcosystemCatalog.radar.name,
             description: tr.s('ecosystemRadarDesc'),
-            icon: Icons.radar_rounded,
+            icon: BaquiaIcons.brandRadar,
             onOpen: () => openExternal(
-              'https://play.google.com/store/apps/details?id=ar.com.hqsolutions.radar',
-              'Baquía Radar',
+              BaquiaEcosystemCatalog.radar.playStoreUrl,
+              BaquiaEcosystemCatalog.radar.name,
             ),
           ),
         ],
@@ -3155,7 +3156,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         children: [
           BaquiaSettingsActionTile(
             key: const ValueKey('settings-repeat-guide-btn'),
-            icon: Icons.help_outline_rounded,
+            icon: BaquiaIcons.quickGuide,
             title: tr.s('repeatGuideBtn'),
             onTap: () {
               if (widget.onRepeatQuickGuide != null) {
@@ -3182,18 +3183,18 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             title: tr.s('openLicensesBtn'),
             onTap: () => showLicensePage(
               context: context,
-              applicationName: 'Baquía Estacionar',
+              applicationName: BaquiaEcosystemCatalog.parking.name,
             ),
           ),
           if (widget.onOpenPrivacyPolicy != null)
             BaquiaSettingsActionTile(
-              icon: Icons.privacy_tip_outlined,
+              icon: BaquiaIcons.privacy,
               title: tr.s('privacyPolicyBtn'),
               onTap: widget.onOpenPrivacyPolicy,
             ),
           if (widget.onOpenTerms != null)
             BaquiaSettingsActionTile(
-              icon: Icons.gavel_rounded,
+              icon: BaquiaIcons.legalNotice,
               title: tr.s('termsBtn'),
               onTap: widget.onOpenTerms,
             ),
