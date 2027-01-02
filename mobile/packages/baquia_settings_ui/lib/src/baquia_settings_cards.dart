@@ -127,7 +127,7 @@ class BaquiaAlertProfilesCard<T> extends StatelessWidget {
               FilledButton.tonalIcon(
                 key: testButtonKey,
                 onPressed: onTestProfile,
-                icon: const Icon(Icons.notifications_active_outlined),
+                icon: const Icon(Icons.play_arrow_rounded),
                 label: Text(testButtonLabel!),
               ),
             ],
@@ -150,14 +150,14 @@ class BaquiaAlertProfilesCard<T> extends StatelessWidget {
                     OutlinedButton.icon(
                       key: resetButtonKey,
                       onPressed: onResetProfile,
-                      icon: const Icon(Icons.restore_rounded, size: 17),
+                      icon: const Icon(Icons.restart_alt_rounded, size: 17),
                       label: Text(resetButtonLabel!),
                     ),
                   if (onResetAllProfiles != null && resetAllButtonLabel != null)
                     TextButton.icon(
                       key: resetAllButtonKey,
                       onPressed: onResetAllProfiles,
-                      icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                      icon: const Icon(Icons.restore_rounded, size: 17),
                       label: Text(resetAllButtonLabel!),
                     ),
                 ],
@@ -455,7 +455,7 @@ class BaquiaRateUsCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  Icons.star_rate_rounded,
+                  Icons.rate_review_outlined,
                   color: theme.colorScheme.primary,
                   size: 26,
                 ),
@@ -729,13 +729,13 @@ class BaquiaCloudBackupCard extends StatelessWidget {
                 if (onExport != null && exportLabel != null)
                   OutlinedButton.icon(
                     onPressed: busy ? null : onExport,
-                    icon: const Icon(Icons.file_upload_outlined, size: 18),
+                    icon: const Icon(Icons.file_download_outlined, size: 18),
                     label: Text(exportLabel!),
                   ),
                 if (onImport != null && importLabel != null)
                   OutlinedButton.icon(
                     onPressed: busy ? null : onImport,
-                    icon: const Icon(Icons.file_download_outlined, size: 18),
+                    icon: const Icon(Icons.file_open_outlined, size: 18),
                     label: Text(importLabel!),
                   ),
                 if (signedIn && onSignOut != null && signOutLabel != null)

@@ -4,13 +4,16 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  BellRing,
   CalendarPlus,
   Car,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Compass,
   Copy,
+  CreditCard,
   ExternalLink,
   Flag,
   Footprints,
@@ -24,6 +27,7 @@ import {
   Search,
   Settings,
   Sun,
+  Target,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -87,7 +91,8 @@ import {
   exportPreferencesJson,
   loadPreferences,
   loadSearchHistory,
-  parseImportedPreferencesJson,
+  parseImportedPreferencesEnvelope,
+  replaceAllPreferences,
   resolveAlertProfiles,
   savePreferencesPatch,
   type AlarmTone,
@@ -922,8 +927,17 @@ export function App() {
   );
 
   const handleImportPreferences = useCallback(
-    (prefs: StoredPreferences) => {
+    (prefs: StoredPreferences, options?: { replace?: boolean }) => {
       setAppSettings((prev) => {
+        if (options?.replace) {
+          const existingMapView = loadPreferences().mapView;
+          const nextStored: StoredPreferences = {
+            ...(existingMapView ? { mapView: existingMapView } : {}),
+            ...prefs,
+          };
+          const replaced = replaceAllPreferences(nextStored);
+          return buildSettingsFromPrefs(replaced);
+        }
         const merged: StoredPreferences = { ...prev, ...prefs };
         const next = buildSettingsFromPrefs(merged);
         savePreferencesPatch(merged);
@@ -1732,7 +1746,7 @@ export function App() {
     const authCtx = await ensureSignedIn();
     if (!authCtx) return;
     try {
-      const json = exportPreferencesJson(appSettingsRef.current);
+      const json = exportPreferencesJson(appSettingsRef.current, { compact: true });
       await authCtx.fb.savePreferencesBackupToCloud(json);
       pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupSavedToast'), 'ok');
     } catch {
@@ -1758,8 +1772,8 @@ export function App() {
         pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupEmptyToast'), 'info');
         return;
       }
-      const parsed = parseImportedPreferencesJson(backup.preferencesJson);
-      handleImportPreferences(parsed);
+      const envelope = parseImportedPreferencesEnvelope(backup.preferencesJson);
+      handleImportPreferences(envelope.preferences, { replace: envelope.isFullParkingBackup });
       pushToast(t(curLang, 'cloudBackupTitle'), t(curLang, 'cloudBackupRestoredToast'), 'ok');
     } catch {
       pushToast(
@@ -3257,7 +3271,7 @@ export function App() {
                 style={{ gap: 3, padding: '2px 6px' }}
                 title={t(lang, 'nearbyTitle')}
               >
-                <Compass size={11} />
+                <Target size={11} />
                 <select
                   aria-label={t(lang, 'nearbyTitle')}
                   value={appSettings.nearbyEnabled ? String(appSettings.nearbyRadiusMeters) : '0'}
@@ -3627,7 +3641,7 @@ export function App() {
                     onClick={handleEditActiveSession}
                     title={t(lang, 'editAlarmBtn')}
                   >
-                    <Clock size={12} /> {t(lang, 'editAlarmBtn')}
+                    <BellRing size={12} /> {t(lang, 'editAlarmBtn')}
                   </button>
                   <button
                     type="button"
@@ -3651,7 +3665,7 @@ export function App() {
                     }}
                     title={t(lang, 'iLeft')}
                   >
-                    <Trash2 size={12} /> {t(lang, 'iLeft')}
+                    <CheckCircle2 size={12} /> {t(lang, 'iLeft')}
                   </button>
                 </div>
               </div>
@@ -3752,7 +3766,7 @@ export function App() {
                       )
                     }
                   >
-                    <Copy size={12} /> {t(lang, 'openBlinkay')} ({activeSession.blinkayAddress})
+                    <CreditCard size={12} /> {t(lang, 'openBlinkay')} ({activeSession.blinkayAddress})
                   </button>
                 )}
                 {(appSettings.promptParkingNotePhoto || parkedPhotoDataUrl) && (
@@ -3930,7 +3944,7 @@ export function App() {
                           className="btn"
                           onClick={() => handleCopyBlinkay(blinkayAddr, `${p.calle} ${p.alt}`)}
                         >
-                          <Copy size={13} /> Blinkay: {blinkayAddr}
+                          <CreditCard size={13} /> Blinkay: {blinkayAddr}
                         </button>
                       )}
                       <button

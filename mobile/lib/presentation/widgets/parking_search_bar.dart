@@ -370,7 +370,7 @@ class _ParkingSearchBarState extends State<ParkingSearchBar> {
                         dense: true,
                         visualDensity: VisualDensity.compact,
                         leading: Icon(
-                          Icons.location_city_rounded,
+                          Icons.apartment_rounded,
                           size: 17,
                           color: theme.colorScheme.primary,
                         ),

@@ -832,6 +832,7 @@ class StoredPreferences {
     bool clearResidentMiba = false,
     bool clearAlarmToneUri = false,
     bool clearTtsVoiceName = false,
+    bool clearBtCarDeviceName = false,
   }) {
     final mergedMap = <String, dynamic>{
       ...toJson(),
@@ -851,6 +852,10 @@ class StoredPreferences {
     if (clearTtsVoiceName ||
         (patch.ttsVoiceName != null && patch.ttsVoiceName!.trim().isEmpty)) {
       mergedMap.remove('ttsVoiceName');
+    }
+    if (clearBtCarDeviceName ||
+        (patch.btCarDeviceName != null && patch.btCarDeviceName!.trim().isEmpty)) {
+      mergedMap.remove('btCarDeviceName');
     }
     if (patch.visibleLayerChips != null) {
       mergedMap['layerChipsVersion'] = currentChipsVersion;
@@ -1342,33 +1347,498 @@ StoredPreferences sanitizePreferences(Object? raw) {
   );
 }
 
+const String baquiaEcosystemBackupSchema = 'baquia-ecosystem-backup';
+const int baquiaEcosystemBackupVersion = 1;
+
+enum BaquiaBackupSourceApp { parking, alarm, radar, unknown }
+
+class ParsedPreferencesImport {
+  const ParsedPreferencesImport({
+    required this.preferences,
+    required this.isFullParkingBackup,
+    required this.sourceApp,
+  });
+
+  final StoredPreferences preferences;
+  final bool isFullParkingBackup;
+  final BaquiaBackupSourceApp sourceApp;
+}
+
+int _snapAutoDimSeconds(int seconds) {
+  if (seconds <= 0) return 0;
+  const presets = [30, 60, 120];
+  var best = presets.first;
+  var minDiff = (seconds - best).abs();
+  for (final p in presets) {
+    final diff = (seconds - p).abs();
+    if (diff < minDiff) {
+      best = p;
+      minDiff = diff;
+    }
+  }
+  return best;
+}
+
+String? _normalizeCrossAppPreferredNavApp(dynamic raw) {
+  if (raw is! String) return null;
+  switch (raw) {
+    case 'ask':
+      return 'ask';
+    case 'google_maps':
+    case 'googleMaps':
+      return 'google_maps';
+    case 'waze':
+      return 'waze';
+    case 'organic_maps':
+    case 'organicMaps':
+      return 'organic_maps';
+    case 'osmand':
+      return 'osmand';
+    default:
+      return null;
+  }
+}
+
+String? _normalizeCrossAppBackExit(dynamic raw) {
+  if (raw is! String) return null;
+  switch (raw) {
+    case 'doubleTap':
+    case 'double_tap':
+      return 'doubleTap';
+    case 'confirmDialog':
+    case 'confirm_dialog':
+      return 'confirmDialog';
+    case 'instant':
+      return 'instant';
+    default:
+      return null;
+  }
+}
+
+bool _isPortableAlarmToneUri(String? uri) {
+  if (uri == null) return false;
+  final trimmed = uri.trim();
+  return trimmed.isNotEmpty && !trimmed.startsWith('web-audio://');
+}
+
+Map<String, dynamic> buildParkingSharedBackup(StoredPreferences prefs) {
+  final shared = <String, dynamic>{};
+  if (prefs.themeMode != null) {
+    shared['themeMode'] = prefs.themeMode!.value;
+  } else if (prefs.darkMode != null) {
+    shared['themeMode'] = prefs.darkMode! ? 'dark' : 'light';
+  }
+  if (prefs.amoledBlack != null) shared['amoledBlack'] = prefs.amoledBlack;
+  if (prefs.language != null) shared['language'] = prefs.language!.value;
+  if (prefs.unitSystem != null) shared['unitSystem'] = prefs.unitSystem!.value;
+  if (prefs.coordinateFormat != null) {
+    shared['coordinateFormat'] = prefs.coordinateFormat!.value;
+  }
+  if (prefs.mapOrientation != null) {
+    shared['mapOrientation'] = prefs.mapOrientation!.value;
+  }
+  if (prefs.preferredNavApp != null) {
+    shared['preferredNavApp'] = prefs.preferredNavApp!.value;
+  }
+  if (prefs.keepScreenOnMode != null) {
+    shared['keepScreenOnMode'] = prefs.keepScreenOnMode!.value;
+  }
+  if (prefs.autoDimSeconds != null) {
+    shared['autoDimSeconds'] = prefs.autoDimSeconds;
+  }
+  if (prefs.backExitBehavior != null) {
+    shared['backExitBehavior'] = prefs.backExitBehavior!.value;
+  }
+  if (prefs.wifiOnlyHeavyDownloads != null) {
+    shared['wifiOnlyHeavyDownloads'] = prefs.wifiOnlyHeavyDownloads;
+  }
+  if (prefs.cacheMaxMb != null) shared['cacheMaxMb'] = prefs.cacheMaxMb;
+  if (prefs.offlineMode != null) shared['offlineMode'] = prefs.offlineMode;
+  if (prefs.uiScale != null) shared['uiScale'] = prefs.uiScale!.value;
+  if (prefs.highContrast != null) shared['highContrast'] = prefs.highContrast;
+  if (prefs.colorblindFriendly != null) {
+    shared['colorblindFriendly'] = prefs.colorblindFriendly;
+  }
+  if (prefs.reducedMotion != null) shared['reducedMotion'] = prefs.reducedMotion;
+  if (prefs.alertProfile != null) {
+    shared['alertProfile'] = prefs.alertProfile!.value;
+  }
+  if (prefs.alarmVolume != null) shared['alarmVolume'] = prefs.alarmVolume;
+  if (prefs.fadeInSeconds != null) shared['fadeInSeconds'] = prefs.fadeInSeconds;
+  if (prefs.vibrationPattern != null) {
+    shared['vibrationPattern'] = prefs.vibrationPattern!.value;
+  }
+  if (prefs.vibrationOnly != null) shared['vibrationOnly'] = prefs.vibrationOnly;
+  if (prefs.hapticAlerts != null) shared['hapticAlerts'] = prefs.hapticAlerts;
+  if (prefs.soundAlerts != null) shared['soundAlerts'] = prefs.soundAlerts;
+  if (prefs.ttsAlerts != null) shared['ttsAlerts'] = prefs.ttsAlerts;
+  if (prefs.ttsSpeechRate != null) shared['ttsSpeechRate'] = prefs.ttsSpeechRate;
+  if (prefs.ttsVoiceName != null && prefs.ttsVoiceName!.trim().isNotEmpty) {
+    shared['ttsVoiceName'] = prefs.ttsVoiceName!.trim();
+  }
+  if (prefs.ttsAudioDucking != null) {
+    shared['ttsAudioDucking'] = prefs.ttsAudioDucking;
+  }
+  if (prefs.ttsAudioChannel != null) {
+    shared['ttsAudioChannel'] = prefs.ttsAudioChannel!.value;
+  }
+  if (prefs.pauseMusicOnAlarm != null) {
+    shared['pauseMusicOnAlarm'] = prefs.pauseMusicOnAlarm;
+  }
+  if (prefs.duringCallBehavior != null) {
+    shared['duringCallBehavior'] = prefs.duringCallBehavior!.value;
+  }
+  if (prefs.nightQuietModeEnabled != null) {
+    shared['nightQuietModeEnabled'] = prefs.nightQuietModeEnabled;
+  }
+  if (prefs.nightQuietStartHour != null) {
+    shared['nightQuietStartHour'] = prefs.nightQuietStartHour;
+  }
+  if (prefs.nightQuietEndHour != null) {
+    shared['nightQuietEndHour'] = prefs.nightQuietEndHour;
+  }
+  if (prefs.snoozeMinutes != null) shared['snoozeMinutes'] = prefs.snoozeMinutes;
+  if (_isPortableAlarmToneUri(prefs.alarmToneUri)) {
+    shared['alarmToneUri'] = prefs.alarmToneUri!.trim();
+    if (prefs.alarmToneLabel != null && prefs.alarmToneLabel!.trim().isNotEmpty) {
+      shared['alarmToneLabel'] = prefs.alarmToneLabel!.trim();
+    }
+  }
+  if (prefs.vehicleProfile != null) {
+    shared['vehicleProfile'] = prefs.vehicleProfile!.value;
+  }
+  if (prefs.btCarDeviceName != null && prefs.btCarDeviceName!.trim().isNotEmpty) {
+    shared['btCarDeviceName'] = prefs.btCarDeviceName!.trim();
+  }
+  return shared;
+}
+
+StoredPreferences _mapSharedOrForeignToParking(Map<dynamic, dynamic> raw) {
+  final mapped = <String, dynamic>{};
+
+  final rawTheme = raw['themeMode'] ?? raw['themePreference'];
+  if (rawTheme == 'system' || rawTheme == 'light' || rawTheme == 'dark') {
+    mapped['themeMode'] = rawTheme;
+    if (rawTheme == 'dark') {
+      mapped['darkMode'] = true;
+    } else if (rawTheme == 'light') {
+      mapped['darkMode'] = false;
+    }
+  } else if (raw['darkTheme'] is bool) {
+    final isDark = raw['darkTheme'] as bool;
+    mapped['themeMode'] = isDark ? 'dark' : 'light';
+    mapped['darkMode'] = isDark;
+  } else if (raw['darkMode'] is bool) {
+    mapped['darkMode'] = raw['darkMode'];
+  }
+  if (raw['amoledBlack'] is bool) mapped['amoledBlack'] = raw['amoledBlack'];
+
+  final rawLang = raw['language'] ?? raw['languagePreference'] ?? raw['languageCode'];
+  if (rawLang == 'auto' || rawLang == 'system') {
+    mapped['language'] = 'system';
+  } else if (rawLang == 'es' || rawLang == 'en' || rawLang == 'pt') {
+    mapped['language'] = rawLang;
+  }
+
+  if (raw['unitSystem'] == 'metric' || raw['unitSystem'] == 'imperial') {
+    mapped['unitSystem'] = raw['unitSystem'];
+  }
+  if (raw['coordinateFormat'] == 'decimal' || raw['coordinateFormat'] == 'dms') {
+    mapped['coordinateFormat'] = raw['coordinateFormat'];
+  }
+  final rawOrient = raw['mapOrientation'] ?? raw['mapOrientationMode'];
+  if (rawOrient == 'northUp' || rawOrient == 'headingUp') {
+    mapped['mapOrientation'] = rawOrient;
+  } else if (rawOrient == 'manualLocked') {
+    mapped['mapOrientation'] = 'northUp';
+  }
+  final navApp = _normalizeCrossAppPreferredNavApp(raw['preferredNavApp']);
+  if (navApp != null) mapped['preferredNavApp'] = navApp;
+
+  if (raw['keepScreenOnMode'] is String) {
+    mapped['keepScreenOnMode'] = raw['keepScreenOnMode'];
+  }
+  if (raw['autoDimSeconds'] is num && (raw['autoDimSeconds'] as num).isFinite) {
+    mapped['autoDimSeconds'] = _snapAutoDimSeconds((raw['autoDimSeconds'] as num).round());
+  }
+  final backExit = _normalizeCrossAppBackExit(raw['backExitBehavior']);
+  if (backExit != null) mapped['backExitBehavior'] = backExit;
+  if (raw['wifiOnlyHeavyDownloads'] is bool) {
+    mapped['wifiOnlyHeavyDownloads'] = raw['wifiOnlyHeavyDownloads'];
+  }
+  if (raw['cacheMaxMb'] is num && (raw['cacheMaxMb'] as num).isFinite) {
+    mapped['cacheMaxMb'] = raw['cacheMaxMb'];
+  }
+  if (raw['offlineMode'] is bool) mapped['offlineMode'] = raw['offlineMode'];
+  if (raw['uiScale'] is String) mapped['uiScale'] = raw['uiScale'];
+  if (raw['highContrast'] is bool) mapped['highContrast'] = raw['highContrast'];
+  if (raw['colorblindFriendly'] is bool) {
+    mapped['colorblindFriendly'] = raw['colorblindFriendly'];
+  }
+  if (raw['reducedMotion'] is bool) mapped['reducedMotion'] = raw['reducedMotion'];
+
+  final rawProfile = raw['alertProfile'] ?? raw['alarmProfile'];
+  if (rawProfile == 'soft' || rawProfile == 'medium' || rawProfile == 'intense') {
+    mapped['alertProfile'] = rawProfile;
+  }
+  if (raw['alarmVolume'] is num) mapped['alarmVolume'] = raw['alarmVolume'];
+  if (raw['fadeInSeconds'] is num) mapped['fadeInSeconds'] = raw['fadeInSeconds'];
+  if (raw['vibrationPattern'] is String) {
+    mapped['vibrationPattern'] = raw['vibrationPattern'];
+  }
+  if (raw['vibrationOnly'] is bool) mapped['vibrationOnly'] = raw['vibrationOnly'];
+
+  final rawHaptic = raw['hapticAlerts'] ?? raw['vibrateAlerts'];
+  if (rawHaptic is bool) {
+    mapped['hapticAlerts'] = rawHaptic;
+    if (mapped['vibrationPattern'] == null) {
+      mapped['vibrationPattern'] = rawHaptic ? 'rapidPulses' : 'off';
+    }
+  } else if (raw['vibrationPattern'] is String) {
+    mapped['hapticAlerts'] = raw['vibrationPattern'] != 'off';
+  }
+  final rawSound = raw['soundAlerts'] ?? raw['beepAlertsEnabled'];
+  if (rawSound is bool) {
+    mapped['soundAlerts'] = rawSound;
+  } else if (raw['vibrationOnly'] is bool) {
+    mapped['soundAlerts'] = !(raw['vibrationOnly'] as bool);
+  }
+  final rawTts = raw['ttsAlerts'] ?? raw['ttsEnabled'] ?? raw['voiceAlertsEnabled'];
+  if (rawTts is bool) mapped['ttsAlerts'] = rawTts;
+
+  if (raw['ttsSpeechRate'] is num) mapped['ttsSpeechRate'] = raw['ttsSpeechRate'];
+  if (raw['ttsVoiceName'] is String && (raw['ttsVoiceName'] as String).trim().isNotEmpty) {
+    mapped['ttsVoiceName'] = (raw['ttsVoiceName'] as String).trim();
+  }
+  if (raw['ttsAudioDucking'] is bool) mapped['ttsAudioDucking'] = raw['ttsAudioDucking'];
+  if (raw['ttsAudioChannel'] is String) mapped['ttsAudioChannel'] = raw['ttsAudioChannel'];
+  if (raw['pauseMusicOnAlarm'] is bool) {
+    mapped['pauseMusicOnAlarm'] = raw['pauseMusicOnAlarm'];
+  }
+  if (raw['duringCallBehavior'] is String) {
+    mapped['duringCallBehavior'] = raw['duringCallBehavior'];
+  }
+
+  if (raw['nightQuietModeEnabled'] is bool) {
+    mapped['nightQuietModeEnabled'] = raw['nightQuietModeEnabled'];
+  }
+  if (raw['nightQuietStartHour'] is num) {
+    mapped['nightQuietStartHour'] = raw['nightQuietStartHour'];
+  }
+  if (raw['nightQuietEndHour'] is num) {
+    mapped['nightQuietEndHour'] = raw['nightQuietEndHour'];
+  }
+  if (raw['snoozeMinutes'] is num) mapped['snoozeMinutes'] = raw['snoozeMinutes'];
+
+  if (raw['alarmToneUri'] is String &&
+      _isPortableAlarmToneUri(raw['alarmToneUri'] as String)) {
+    mapped['alarmToneUri'] = (raw['alarmToneUri'] as String).trim();
+    if (raw['alarmToneLabel'] is String &&
+        (raw['alarmToneLabel'] as String).trim().isNotEmpty) {
+      mapped['alarmToneLabel'] = (raw['alarmToneLabel'] as String).trim();
+    }
+  }
+
+  if (raw['vehicleProfile'] == 'car' ||
+      raw['vehicleProfile'] == 'moto' ||
+      raw['vehicleProfile'] == 'utility') {
+    mapped['vehicleProfile'] = raw['vehicleProfile'];
+  } else if (raw['vehicleProfile'] == 'truck') {
+    mapped['vehicleProfile'] = 'utility';
+  }
+  final rawBt = raw['btCarDeviceName'] ?? raw['bluetoothCarName'];
+  if (rawBt is String && rawBt.trim().isNotEmpty) {
+    mapped['btCarDeviceName'] = rawBt.trim();
+  }
+
+  final sanitized = sanitizePreferences(mapped);
+
+  if (sanitized.alertProfile != null ||
+      sanitized.alarmVolume != null ||
+      sanitized.fadeInSeconds != null ||
+      sanitized.vibrationPattern != null ||
+      sanitized.vibrationOnly != null ||
+      sanitized.soundAlerts != null ||
+      sanitized.hapticAlerts != null ||
+      sanitized.ttsAlerts != null) {
+    final pid = sanitized.alertProfile ?? AlertProfile.medium;
+    final profiles = Map<AlertProfile, AlertProfileConfig>.from(
+      resolveAlertProfiles(null),
+    );
+    final baseCfg = profiles[pid]!;
+    profiles[pid] = baseCfg.copyWith(
+      alarmVolume: sanitized.alarmVolume,
+      fadeInSeconds: sanitized.fadeInSeconds,
+      vibrationPattern: sanitized.vibrationPattern,
+      vibrationOnly: sanitized.vibrationOnly,
+      soundAlerts: sanitized.soundAlerts,
+      hapticAlerts: sanitized.hapticAlerts,
+      ttsAlerts: sanitized.ttsAlerts,
+    );
+    final updatedJson = sanitized.toJson();
+    updatedJson['alertProfiles'] = {
+      for (final entry in profiles.entries) entry.key.value: entry.value.toJson(),
+    };
+    return sanitizePreferences(updatedJson);
+  }
+
+  return sanitized;
+}
+
 String exportPreferencesJson(
   StoredPreferences prefs, {
   DateTime? exportedAt,
+  bool compact = false,
 }) {
-  final sanitized = sanitizePreferences(prefs.toJson());
-  final payload = {
+  final rawMap = prefs.toJson();
+  if (rawMap['visibleLayerChips'] != null && rawMap['layerChipsVersion'] == null) {
+    rawMap['layerChipsVersion'] = currentChipsVersion;
+  }
+  var sanitized = sanitizePreferences(rawMap);
+  final sanitizedMap = sanitized.toJson();
+  if (sanitized.alarmToneUri != null &&
+      !_isPortableAlarmToneUri(sanitized.alarmToneUri)) {
+    sanitizedMap.remove('alarmToneUri');
+    sanitizedMap.remove('alarmToneLabel');
+    sanitized = sanitizePreferences(sanitizedMap);
+  }
+  final payload = <String, dynamic>{
+    'schema': baquiaEcosystemBackupSchema,
+    'schemaVersion': baquiaEcosystemBackupVersion,
+    'sourceApp': 'parking',
     'app': 'baquia-estacionar',
     'version': 1,
     'exportedAt': (exportedAt ?? DateTime.now().toUtc()).toIso8601String(),
-    'preferences': sanitized.toJson(),
+    'shared': buildParkingSharedBackup(sanitized),
+    'apps': <String, dynamic>{
+      'parking': <String, dynamic>{
+        'version': 1,
+        'preferences': sanitizedMap,
+      },
+    },
+    'preferences': sanitizedMap,
   };
-  return const JsonEncoder.withIndent('  ').convert(payload);
+  return compact
+      ? jsonEncode(payload)
+      : const JsonEncoder.withIndent('  ').convert(payload);
 }
 
-StoredPreferences parseImportedPreferencesJson(String text) {
+ParsedPreferencesImport parseImportedPreferencesEnvelope(String text) {
   final dynamic parsed = jsonDecode(text);
   if (parsed is! Map) {
     throw const FormatException('Archivo de configuración inválido.');
   }
-  final source = parsed['preferences'] is Map ? parsed['preferences'] : parsed;
-  final sanitized = sanitizePreferences(source);
-  if (sanitized.isEmpty) {
+
+  // 1. Unified Baquía Ecosystem Backup format
+  if (parsed['schema'] == baquiaEcosystemBackupSchema) {
+    final version = parsed['schemaVersion'] is num
+        ? (parsed['schemaVersion'] as num).toInt()
+        : 1;
+    if (version > baquiaEcosystemBackupVersion) {
+      throw FormatException('Versión de respaldo no soportada ($version).');
+    }
+    final rawSource = parsed['sourceApp'];
+    final sourceApp = rawSource == 'parking'
+        ? BaquiaBackupSourceApp.parking
+        : rawSource == 'alarm'
+            ? BaquiaBackupSourceApp.alarm
+            : rawSource == 'radar'
+                ? BaquiaBackupSourceApp.radar
+                : BaquiaBackupSourceApp.unknown;
+
+    final apps = parsed['apps'] is Map ? parsed['apps'] as Map : null;
+    final parkingSection =
+        apps?['parking'] is Map ? apps!['parking'] as Map : null;
+    final parkingPrefsRaw = parkingSection?['preferences'] is Map
+        ? parkingSection!['preferences']
+        : parsed['preferences'] is Map
+            ? parsed['preferences']
+            : null;
+    if (parkingPrefsRaw is Map) {
+      final sanitized = sanitizePreferences(parkingPrefsRaw);
+      if (!sanitized.isEmpty) {
+        return ParsedPreferencesImport(
+          preferences: sanitized,
+          isFullParkingBackup: true,
+          sourceApp: BaquiaBackupSourceApp.parking,
+        );
+      }
+    }
+
+    if (parsed['shared'] is Map) {
+      final mapped = _mapSharedOrForeignToParking(parsed['shared'] as Map);
+      if (!mapped.isEmpty) {
+        return ParsedPreferencesImport(
+          preferences: mapped,
+          isFullParkingBackup: false,
+          sourceApp: sourceApp,
+        );
+      }
+    }
     throw const FormatException(
-      'El archivo no contiene preferencias válidas de Baquía Estacionar.',
+      'El archivo no contiene preferencias compatibles con Baquía Estacionar.',
     );
   }
-  return sanitized;
+
+  // 2. Legacy GPS_Parking format
+  if (parsed['preferences'] is Map) {
+    final sanitized = sanitizePreferences(parsed['preferences']);
+    if (sanitized.isEmpty) {
+      throw const FormatException(
+        'El archivo no contiene preferencias válidas de Baquía Estacionar.',
+      );
+    }
+    return ParsedPreferencesImport(
+      preferences: sanitized,
+      isFullParkingBackup: true,
+      sourceApp: BaquiaBackupSourceApp.parking,
+    );
+  }
+
+  // 3. Legacy GPS_Radar (`schema: "baquia-radar-config-v1"`) or Legacy GPS_Alarm (`settings: { ... }`)
+  if (parsed['settings'] is Map) {
+    final settingsMap = parsed['settings'] as Map;
+    final isRadar = parsed['schema'] == 'baquia-radar-config-v1' ||
+        settingsMap.containsKey('speedToleranceKmh') ||
+        settingsMap.containsKey('enabledTypes');
+    final mapped = _mapSharedOrForeignToParking(settingsMap);
+    if (mapped.isEmpty) {
+      throw const FormatException(
+        'El archivo no contiene preferencias compatibles con Baquía Estacionar.',
+      );
+    }
+    return ParsedPreferencesImport(
+      preferences: mapped,
+      isFullParkingBackup: false,
+      sourceApp:
+          isRadar ? BaquiaBackupSourceApp.radar : BaquiaBackupSourceApp.alarm,
+    );
+  }
+
+  // 4. Bare map (direct Parking JSON or cross-app shared keys)
+  final direct = sanitizePreferences(parsed);
+  if (!direct.isEmpty) {
+    return ParsedPreferencesImport(
+      preferences: direct,
+      isFullParkingBackup: true,
+      sourceApp: BaquiaBackupSourceApp.parking,
+    );
+  }
+  final fallback = _mapSharedOrForeignToParking(parsed);
+  if (!fallback.isEmpty) {
+    return ParsedPreferencesImport(
+      preferences: fallback,
+      isFullParkingBackup: false,
+      sourceApp: BaquiaBackupSourceApp.unknown,
+    );
+  }
+  throw const FormatException(
+    'El archivo no contiene preferencias válidas de Baquía Estacionar.',
+  );
+}
+
+StoredPreferences parseImportedPreferencesJson(String text) {
+  return parseImportedPreferencesEnvelope(text).preferences;
 }
 
 class PreferencesRepository {
@@ -1396,6 +1866,7 @@ class PreferencesRepository {
     bool clearResidentMiba = false,
     bool clearAlarmToneUri = false,
     bool clearTtsVoiceName = false,
+    bool clearBtCarDeviceName = false,
   }) async {
     final current = load();
     final merged = current.merge(
@@ -1403,6 +1874,7 @@ class PreferencesRepository {
       clearResidentMiba: clearResidentMiba,
       clearAlarmToneUri: clearAlarmToneUri,
       clearTtsVoiceName: clearTtsVoiceName,
+      clearBtCarDeviceName: clearBtCarDeviceName,
     );
     try {
       await _prefs.setString(prefsStorageKey, jsonEncode(merged.toJson()));
@@ -1413,7 +1885,11 @@ class PreferencesRepository {
   }
 
   Future<StoredPreferences> replaceAll(StoredPreferences prefs) async {
-    final sanitized = sanitizePreferences(prefs.toJson());
+    final rawMap = prefs.toJson();
+    if (rawMap['visibleLayerChips'] != null && rawMap['layerChipsVersion'] == null) {
+      rawMap['layerChipsVersion'] = currentChipsVersion;
+    }
+    final sanitized = sanitizePreferences(rawMap);
     try {
       await _prefs.setString(prefsStorageKey, jsonEncode(sanitized.toJson()));
     } catch (_) {

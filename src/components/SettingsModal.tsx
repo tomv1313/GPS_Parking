@@ -22,9 +22,11 @@ import {
   RotateCcw,
   Save,
   Search,
+  Settings,
   ShieldCheck,
   Sliders,
   Square,
+  Target,
   Trash2,
   Upload,
   Volume2,
@@ -48,7 +50,7 @@ import {
   applyAlertProfile,
   exportPreferencesJson,
   isAlertProfileCustomized,
-  parseImportedPreferencesJson,
+  parseImportedPreferencesEnvelope,
   resetAlertProfiles,
   saveAlertProfileConfig,
   type AlarmTone,
@@ -159,9 +161,10 @@ interface SettingsModalProps {
       clearResidentMiba?: boolean;
       clearAlarmToneUri?: boolean;
       clearTtsVoiceName?: boolean;
+      clearBtCarDeviceName?: boolean;
     },
   ) => void;
-  onImportAll: (prefs: StoredPreferences) => void;
+  onImportAll: (prefs: StoredPreferences, options?: { replace?: boolean }) => void;
   onResetDefaults: () => void;
   onToggleFullscreen: () => void;
   onSetResidentMibaHere: () => void;
@@ -288,8 +291,8 @@ export function SettingsModal({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = parseImportedPreferencesJson(await file.text());
-      onImportAll(parsed);
+      const envelope = parseImportedPreferencesEnvelope(await file.text());
+      onImportAll(envelope.preferences, { replace: envelope.isFullParkingBackup });
       onNotify(t(lang, 'importJsonBtn'), t(lang, 'jsonImportedToast'), 'ok');
     } catch (err) {
       onNotify(
@@ -489,7 +492,7 @@ export function SettingsModal({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sliders size={16} color="var(--accent)" />
+            <Settings size={16} color="var(--accent)" />
             <div>
               <strong style={{ fontSize: 15 }}>{t(lang, 'settingsTitle')}</strong>
               <div style={{ fontSize: 11, color: 'var(--muted)' }}>
@@ -525,7 +528,7 @@ export function SettingsModal({
             className={`quick-tool-btn ${settings.nearbyEnabled ? 'active' : ''}`}
             onClick={() => onChange({ nearbyEnabled: !settings.nearbyEnabled })}
           >
-            <Compass size={13} />
+            <Target size={13} />
             {fmtRadius(settings.nearbyRadiusMeters)}
           </button>
           <button
@@ -1227,7 +1230,7 @@ export function SettingsModal({
                     className="btn chip"
                     onClick={() => audioFileInputRef.current?.click()}
                   >
-                    <Upload size={12} /> {t(lang, 'songAudioBtn')}
+                    <Music size={12} /> {t(lang, 'songAudioBtn')}
                   </button>
                 )}
                 {(settings.alarmToneUri || settings.alarmToneLabel) && (

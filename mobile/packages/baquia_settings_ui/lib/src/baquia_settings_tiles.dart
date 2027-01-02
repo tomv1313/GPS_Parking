@@ -525,7 +525,7 @@ class BaquiaTonePickerTile<T> extends StatelessWidget {
                   key: phoneTonesButtonKey,
                   onPressed: enabled ? onPickSystemRingtone : null,
                   icon: const Icon(
-                    Icons.notifications_active_outlined,
+                    Icons.ring_volume_outlined,
                     size: 18,
                   ),
                   label: Text(phoneTonesLabel),

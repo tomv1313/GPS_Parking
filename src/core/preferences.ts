@@ -704,16 +704,313 @@ export function loadPreferences(): StoredPreferences {
   }
 }
 
+export const BAQUIA_ECOSYSTEM_BACKUP_SCHEMA = 'baquia-ecosystem-backup';
+export const BAQUIA_ECOSYSTEM_BACKUP_VERSION = 1;
+
+export type BaquiaBackupSourceApp = 'parking' | 'alarm' | 'radar' | 'unknown';
+
+export interface ParsedPreferencesImport {
+  preferences: StoredPreferences;
+  isFullParkingBackup: boolean;
+  sourceApp: BaquiaBackupSourceApp;
+}
+
+function snapAutoDimSeconds(seconds: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  const presets = [30, 60, 120];
+  let best = presets[0];
+  let minDiff = Math.abs(seconds - best);
+  for (const p of presets) {
+    const diff = Math.abs(seconds - p);
+    if (diff < minDiff) {
+      best = p;
+      minDiff = diff;
+    }
+  }
+  return best;
+}
+
+function normalizeCrossAppPreferredNavApp(raw: unknown): PreferredNavApp | undefined {
+  if (typeof raw !== 'string') return undefined;
+  switch (raw) {
+    case 'ask':
+      return 'ask';
+    case 'google_maps':
+    case 'googleMaps':
+      return 'google_maps';
+    case 'waze':
+      return 'waze';
+    case 'organic_maps':
+    case 'organicMaps':
+      return 'organic_maps';
+    case 'osmand':
+      return 'osmand';
+    default:
+      return undefined;
+  }
+}
+
+function normalizeCrossAppBackExit(raw: unknown): BackExitBehavior | undefined {
+  if (typeof raw !== 'string') return undefined;
+  switch (raw) {
+    case 'doubleTap':
+    case 'double_tap':
+      return 'doubleTap';
+    case 'confirmDialog':
+    case 'confirm_dialog':
+      return 'confirmDialog';
+    case 'instant':
+      return 'instant';
+    default:
+      return undefined;
+  }
+}
+
+function isPortableAlarmToneUri(uri: string | undefined): boolean {
+  if (!uri) return false;
+  const trimmed = uri.trim();
+  return trimmed.length > 0 && !trimmed.startsWith('web-audio://');
+}
+
+export function buildParkingSharedBackup(prefs: StoredPreferences): Record<string, unknown> {
+  const shared: Record<string, unknown> = {};
+  if (prefs.themeMode !== undefined) shared.themeMode = prefs.themeMode;
+  else if (prefs.darkMode !== undefined) shared.themeMode = prefs.darkMode ? 'dark' : 'light';
+  if (prefs.amoledBlack !== undefined) shared.amoledBlack = prefs.amoledBlack;
+  if (prefs.language !== undefined) shared.language = prefs.language;
+  if (prefs.unitSystem !== undefined) shared.unitSystem = prefs.unitSystem;
+  if (prefs.coordinateFormat !== undefined) shared.coordinateFormat = prefs.coordinateFormat;
+  if (prefs.mapOrientation !== undefined) shared.mapOrientation = prefs.mapOrientation;
+  if (prefs.preferredNavApp !== undefined) shared.preferredNavApp = prefs.preferredNavApp;
+  if (prefs.keepScreenOnMode !== undefined) shared.keepScreenOnMode = prefs.keepScreenOnMode;
+  if (prefs.autoDimSeconds !== undefined) shared.autoDimSeconds = prefs.autoDimSeconds;
+  if (prefs.backExitBehavior !== undefined) shared.backExitBehavior = prefs.backExitBehavior;
+  if (prefs.wifiOnlyHeavyDownloads !== undefined) {
+    shared.wifiOnlyHeavyDownloads = prefs.wifiOnlyHeavyDownloads;
+  }
+  if (prefs.cacheMaxMb !== undefined) shared.cacheMaxMb = prefs.cacheMaxMb;
+  if (prefs.offlineMode !== undefined) shared.offlineMode = prefs.offlineMode;
+  if (prefs.uiScale !== undefined) shared.uiScale = prefs.uiScale;
+  if (prefs.highContrast !== undefined) shared.highContrast = prefs.highContrast;
+  if (prefs.colorblindFriendly !== undefined) shared.colorblindFriendly = prefs.colorblindFriendly;
+  if (prefs.reducedMotion !== undefined) shared.reducedMotion = prefs.reducedMotion;
+  if (prefs.alertProfile !== undefined) shared.alertProfile = prefs.alertProfile;
+  if (prefs.alarmVolume !== undefined) shared.alarmVolume = prefs.alarmVolume;
+  if (prefs.fadeInSeconds !== undefined) shared.fadeInSeconds = prefs.fadeInSeconds;
+  if (prefs.vibrationPattern !== undefined) shared.vibrationPattern = prefs.vibrationPattern;
+  if (prefs.vibrationOnly !== undefined) shared.vibrationOnly = prefs.vibrationOnly;
+  if (prefs.hapticAlerts !== undefined) shared.hapticAlerts = prefs.hapticAlerts;
+  if (prefs.soundAlerts !== undefined) shared.soundAlerts = prefs.soundAlerts;
+  if (prefs.ttsAlerts !== undefined) shared.ttsAlerts = prefs.ttsAlerts;
+  if (prefs.ttsSpeechRate !== undefined) shared.ttsSpeechRate = prefs.ttsSpeechRate;
+  if (prefs.ttsVoiceName !== undefined) shared.ttsVoiceName = prefs.ttsVoiceName;
+  if (prefs.ttsAudioDucking !== undefined) shared.ttsAudioDucking = prefs.ttsAudioDucking;
+  if (prefs.ttsAudioChannel !== undefined) shared.ttsAudioChannel = prefs.ttsAudioChannel;
+  if (prefs.pauseMusicOnAlarm !== undefined) shared.pauseMusicOnAlarm = prefs.pauseMusicOnAlarm;
+  if (prefs.duringCallBehavior !== undefined) shared.duringCallBehavior = prefs.duringCallBehavior;
+  if (prefs.nightQuietModeEnabled !== undefined) {
+    shared.nightQuietModeEnabled = prefs.nightQuietModeEnabled;
+  }
+  if (prefs.nightQuietStartHour !== undefined) {
+    shared.nightQuietStartHour = prefs.nightQuietStartHour;
+  }
+  if (prefs.nightQuietEndHour !== undefined) {
+    shared.nightQuietEndHour = prefs.nightQuietEndHour;
+  }
+  if (prefs.snoozeMinutes !== undefined) shared.snoozeMinutes = prefs.snoozeMinutes;
+  if (isPortableAlarmToneUri(prefs.alarmToneUri)) {
+    shared.alarmToneUri = prefs.alarmToneUri;
+    if (prefs.alarmToneLabel) shared.alarmToneLabel = prefs.alarmToneLabel;
+  }
+  if (prefs.vehicleProfile !== undefined) shared.vehicleProfile = prefs.vehicleProfile;
+  if (prefs.btCarDeviceName !== undefined) shared.btCarDeviceName = prefs.btCarDeviceName;
+  return shared;
+}
+
+function mapSharedOrForeignToParking(raw: Record<string, unknown>): StoredPreferences {
+  const mapped: Record<string, unknown> = {};
+
+  // Theme
+  const rawTheme = raw.themeMode ?? raw.themePreference;
+  if (rawTheme === 'system' || rawTheme === 'light' || rawTheme === 'dark') {
+    mapped.themeMode = rawTheme;
+    if (rawTheme === 'dark') mapped.darkMode = true;
+    else if (rawTheme === 'light') mapped.darkMode = false;
+  } else if (typeof raw.darkTheme === 'boolean') {
+    mapped.themeMode = raw.darkTheme ? 'dark' : 'light';
+    mapped.darkMode = raw.darkTheme;
+  } else if (typeof raw.darkMode === 'boolean') {
+    mapped.darkMode = raw.darkMode;
+  }
+  if (typeof raw.amoledBlack === 'boolean') mapped.amoledBlack = raw.amoledBlack;
+
+  // Language ('auto' in Radar -> 'system' in Parking)
+  const rawLang = raw.language ?? raw.languagePreference ?? raw.languageCode;
+  if (rawLang === 'auto' || rawLang === 'system') mapped.language = 'system';
+  else if (rawLang === 'es' || rawLang === 'en' || rawLang === 'pt') mapped.language = rawLang;
+
+  // Units, coordinates, map orientation, nav app
+  if (raw.unitSystem === 'metric' || raw.unitSystem === 'imperial') {
+    mapped.unitSystem = raw.unitSystem;
+  }
+  if (raw.coordinateFormat === 'decimal' || raw.coordinateFormat === 'dms') {
+    mapped.coordinateFormat = raw.coordinateFormat;
+  }
+  const rawOrient = raw.mapOrientation ?? raw.mapOrientationMode;
+  if (rawOrient === 'northUp' || rawOrient === 'headingUp') {
+    mapped.mapOrientation = rawOrient;
+  } else if (rawOrient === 'manualLocked') {
+    mapped.mapOrientation = 'northUp';
+  }
+  const navApp = normalizeCrossAppPreferredNavApp(raw.preferredNavApp);
+  if (navApp) mapped.preferredNavApp = navApp;
+
+  // Display, screen awake, exit, storage, offline, accessibility
+  if (typeof raw.keepScreenOnMode === 'string') mapped.keepScreenOnMode = raw.keepScreenOnMode;
+  if (typeof raw.autoDimSeconds === 'number' && Number.isFinite(raw.autoDimSeconds)) {
+    mapped.autoDimSeconds = snapAutoDimSeconds(raw.autoDimSeconds);
+  }
+  const backExit = normalizeCrossAppBackExit(raw.backExitBehavior);
+  if (backExit) mapped.backExitBehavior = backExit;
+  if (typeof raw.wifiOnlyHeavyDownloads === 'boolean') {
+    mapped.wifiOnlyHeavyDownloads = raw.wifiOnlyHeavyDownloads;
+  }
+  if (typeof raw.cacheMaxMb === 'number' && Number.isFinite(raw.cacheMaxMb)) {
+    mapped.cacheMaxMb = raw.cacheMaxMb;
+  }
+  if (typeof raw.offlineMode === 'boolean') mapped.offlineMode = raw.offlineMode;
+  if (typeof raw.uiScale === 'string') mapped.uiScale = raw.uiScale;
+  if (typeof raw.highContrast === 'boolean') mapped.highContrast = raw.highContrast;
+  if (typeof raw.colorblindFriendly === 'boolean') {
+    mapped.colorblindFriendly = raw.colorblindFriendly;
+  }
+  if (typeof raw.reducedMotion === 'boolean') mapped.reducedMotion = raw.reducedMotion;
+
+  // Alert profile, audio, vibration, TTS
+  const rawProfile = raw.alertProfile ?? raw.alarmProfile;
+  if (rawProfile === 'soft' || rawProfile === 'medium' || rawProfile === 'intense') {
+    mapped.alertProfile = rawProfile;
+  }
+  if (typeof raw.alarmVolume === 'number' && Number.isFinite(raw.alarmVolume)) {
+    mapped.alarmVolume = raw.alarmVolume;
+  }
+  if (typeof raw.fadeInSeconds === 'number' && Number.isFinite(raw.fadeInSeconds)) {
+    mapped.fadeInSeconds = raw.fadeInSeconds;
+  }
+  if (typeof raw.vibrationPattern === 'string') mapped.vibrationPattern = raw.vibrationPattern;
+  if (typeof raw.vibrationOnly === 'boolean') mapped.vibrationOnly = raw.vibrationOnly;
+
+  const rawHaptic = raw.hapticAlerts ?? raw.vibrateAlerts;
+  if (typeof rawHaptic === 'boolean') {
+    mapped.hapticAlerts = rawHaptic;
+    if (mapped.vibrationPattern === undefined) {
+      mapped.vibrationPattern = rawHaptic ? 'rapidPulses' : 'off';
+    }
+  } else if (typeof raw.vibrationPattern === 'string') {
+    mapped.hapticAlerts = raw.vibrationPattern !== 'off';
+  }
+  const rawSound = raw.soundAlerts ?? raw.beepAlertsEnabled;
+  if (typeof rawSound === 'boolean') {
+    mapped.soundAlerts = rawSound;
+  } else if (typeof raw.vibrationOnly === 'boolean') {
+    mapped.soundAlerts = !raw.vibrationOnly;
+  }
+  const rawTts = raw.ttsAlerts ?? raw.ttsEnabled ?? raw.voiceAlertsEnabled;
+  if (typeof rawTts === 'boolean') mapped.ttsAlerts = rawTts;
+
+  if (typeof raw.ttsSpeechRate === 'number' && Number.isFinite(raw.ttsSpeechRate)) {
+    mapped.ttsSpeechRate = raw.ttsSpeechRate;
+  }
+  if (typeof raw.ttsVoiceName === 'string' && raw.ttsVoiceName.trim().length > 0) {
+    mapped.ttsVoiceName = raw.ttsVoiceName.trim();
+  }
+  if (typeof raw.ttsAudioDucking === 'boolean') mapped.ttsAudioDucking = raw.ttsAudioDucking;
+  if (typeof raw.ttsAudioChannel === 'string') mapped.ttsAudioChannel = raw.ttsAudioChannel;
+  if (typeof raw.pauseMusicOnAlarm === 'boolean') mapped.pauseMusicOnAlarm = raw.pauseMusicOnAlarm;
+  if (typeof raw.duringCallBehavior === 'string') mapped.duringCallBehavior = raw.duringCallBehavior;
+
+  // Quiet hours & snooze
+  if (typeof raw.nightQuietModeEnabled === 'boolean') {
+    mapped.nightQuietModeEnabled = raw.nightQuietModeEnabled;
+  }
+  if (typeof raw.nightQuietStartHour === 'number') {
+    mapped.nightQuietStartHour = raw.nightQuietStartHour;
+  }
+  if (typeof raw.nightQuietEndHour === 'number') {
+    mapped.nightQuietEndHour = raw.nightQuietEndHour;
+  }
+  if (typeof raw.snoozeMinutes === 'number') mapped.snoozeMinutes = raw.snoozeMinutes;
+
+  // Portable tone URI
+  if (typeof raw.alarmToneUri === 'string' && isPortableAlarmToneUri(raw.alarmToneUri)) {
+    mapped.alarmToneUri = raw.alarmToneUri.trim();
+    if (typeof raw.alarmToneLabel === 'string' && raw.alarmToneLabel.trim().length > 0) {
+      mapped.alarmToneLabel = raw.alarmToneLabel.trim();
+    }
+  }
+
+  // Vehicle profile ('truck' in Radar -> 'utility' in Parking) & BT car name
+  if (raw.vehicleProfile === 'car' || raw.vehicleProfile === 'moto' || raw.vehicleProfile === 'utility') {
+    mapped.vehicleProfile = raw.vehicleProfile;
+  } else if (raw.vehicleProfile === 'truck') {
+    mapped.vehicleProfile = 'utility';
+  }
+  const rawBt = raw.btCarDeviceName ?? raw.bluetoothCarName;
+  if (typeof rawBt === 'string' && rawBt.trim().length > 0) {
+    mapped.btCarDeviceName = rawBt.trim();
+  }
+
+  const sanitized = sanitizePreferences(mapped);
+
+  // Keep the selected alertProfile's config synchronized with imported alert values
+  if (
+    sanitized.alertProfile !== undefined ||
+    sanitized.alarmVolume !== undefined ||
+    sanitized.fadeInSeconds !== undefined ||
+    sanitized.vibrationPattern !== undefined ||
+    sanitized.vibrationOnly !== undefined ||
+    sanitized.soundAlerts !== undefined ||
+    sanitized.hapticAlerts !== undefined ||
+    sanitized.ttsAlerts !== undefined
+  ) {
+    const pid: AlertProfile = sanitized.alertProfile ?? 'medium';
+    const profiles = resolveAlertProfiles();
+    const baseCfg = profiles[pid];
+    profiles[pid] = {
+      ...baseCfg,
+      ...(sanitized.alarmVolume !== undefined ? { alarmVolume: sanitized.alarmVolume } : {}),
+      ...(sanitized.fadeInSeconds !== undefined ? { fadeInSeconds: sanitized.fadeInSeconds } : {}),
+      ...(sanitized.vibrationPattern !== undefined
+        ? { vibrationPattern: sanitized.vibrationPattern }
+        : {}),
+      ...(sanitized.vibrationOnly !== undefined ? { vibrationOnly: sanitized.vibrationOnly } : {}),
+      ...(sanitized.soundAlerts !== undefined ? { soundAlerts: sanitized.soundAlerts } : {}),
+      ...(sanitized.hapticAlerts !== undefined ? { hapticAlerts: sanitized.hapticAlerts } : {}),
+      ...(sanitized.ttsAlerts !== undefined ? { ttsAlerts: sanitized.ttsAlerts } : {}),
+    };
+    sanitized.alertProfiles = profiles;
+  }
+
+  return sanitized;
+}
+
 export function savePreferencesPatch(
   patch: Partial<StoredPreferences> & {
     clearResidentMiba?: boolean;
     clearAlarmToneUri?: boolean;
     clearTtsVoiceName?: boolean;
+    clearBtCarDeviceName?: boolean;
   },
 ): void {
   try {
     const current = loadPreferences();
-    const { clearResidentMiba, clearAlarmToneUri, clearTtsVoiceName, ...restPatch } = patch;
+    const {
+      clearResidentMiba,
+      clearAlarmToneUri,
+      clearTtsVoiceName,
+      clearBtCarDeviceName,
+      ...restPatch
+    } = patch;
     const base: Record<string, unknown> = { ...current, ...restPatch };
     if (clearResidentMiba) {
       delete base.residentMibaLat;
@@ -728,6 +1025,12 @@ export function savePreferencesPatch(
     if (clearTtsVoiceName || (typeof patch.ttsVoiceName === 'string' && patch.ttsVoiceName.trim() === '')) {
       delete base.ttsVoiceName;
     }
+    if (
+      clearBtCarDeviceName ||
+      (typeof patch.btCarDeviceName === 'string' && patch.btCarDeviceName.trim() === '')
+    ) {
+      delete base.btCarDeviceName;
+    }
     if (patch.visibleLayerChips !== undefined) {
       base.layerChipsVersion = CURRENT_CHIPS_VERSION;
     }
@@ -739,7 +1042,11 @@ export function savePreferencesPatch(
 }
 
 export function replaceAllPreferences(prefs: StoredPreferences): StoredPreferences {
-  const sanitized = sanitizePreferences(prefs);
+  const input: StoredPreferences =
+    prefs.visibleLayerChips !== undefined && prefs.layerChipsVersion === undefined
+      ? { ...prefs, layerChipsVersion: CURRENT_CHIPS_VERSION }
+      : prefs;
+  const sanitized = sanitizePreferences(input);
   try {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(sanitized));
   } catch {
@@ -756,31 +1063,154 @@ export function clearAllPreferences(): void {
   }
 }
 
-export function exportPreferencesJson(prefs: StoredPreferences): string {
-  return JSON.stringify(
-    {
-      app: 'baquia-estacionar',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      preferences: sanitizePreferences(prefs),
+export function exportPreferencesJson(
+  prefs: StoredPreferences,
+  options?: { compact?: boolean },
+): string {
+  const prepared: StoredPreferences = {
+    ...prefs,
+    ...(prefs.visibleLayerChips !== undefined && prefs.layerChipsVersion === undefined
+      ? { layerChipsVersion: CURRENT_CHIPS_VERSION }
+      : {}),
+  };
+  const sanitized = sanitizePreferences(prepared);
+  // Strip volatile browser blob sentinel URI on export/cloud backup so Android never receives a dead URI.
+  if (sanitized.alarmToneUri && !isPortableAlarmToneUri(sanitized.alarmToneUri)) {
+    delete sanitized.alarmToneUri;
+    delete sanitized.alarmToneLabel;
+  }
+  const payload = {
+    schema: BAQUIA_ECOSYSTEM_BACKUP_SCHEMA,
+    schemaVersion: BAQUIA_ECOSYSTEM_BACKUP_VERSION,
+    sourceApp: 'parking' as const,
+    app: 'baquia-estacionar',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    shared: buildParkingSharedBackup(sanitized),
+    apps: {
+      parking: {
+        version: 1,
+        preferences: sanitized,
+      },
     },
-    null,
-    2,
-  );
+    preferences: sanitized,
+  };
+  return options?.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2);
+}
+
+export function parseImportedPreferencesEnvelope(text: string): ParsedPreferencesImport {
+  const parsed = JSON.parse(text) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Archivo de configuración inválido.');
+  }
+
+  // 1. Unified Baquía Ecosystem Backup format (`schema: "baquia-ecosystem-backup"`)
+  if (parsed.schema === BAQUIA_ECOSYSTEM_BACKUP_SCHEMA) {
+    const version = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
+    if (version > BAQUIA_ECOSYSTEM_BACKUP_VERSION) {
+      throw new Error(`Versión de respaldo no soportada (${version}).`);
+    }
+    const rawSource = parsed.sourceApp;
+    const sourceApp: BaquiaBackupSourceApp =
+      rawSource === 'parking' || rawSource === 'alarm' || rawSource === 'radar'
+        ? rawSource
+        : 'unknown';
+    const apps =
+      parsed.apps && typeof parsed.apps === 'object'
+        ? (parsed.apps as Record<string, unknown>)
+        : undefined;
+    const parkingSection =
+      apps?.parking && typeof apps.parking === 'object'
+        ? (apps.parking as Record<string, unknown>)
+        : undefined;
+    const parkingPrefsRaw =
+      parkingSection?.preferences && typeof parkingSection.preferences === 'object'
+        ? parkingSection.preferences
+        : parsed.preferences && typeof parsed.preferences === 'object'
+          ? parsed.preferences
+          : undefined;
+
+    if (parkingPrefsRaw) {
+      const sanitized = sanitizePreferences(parkingPrefsRaw);
+      if (Object.keys(sanitized).length > 0) {
+        return {
+          preferences: sanitized,
+          isFullParkingBackup: true,
+          sourceApp: 'parking',
+        };
+      }
+    }
+
+    const sharedRaw =
+      parsed.shared && typeof parsed.shared === 'object'
+        ? (parsed.shared as Record<string, unknown>)
+        : undefined;
+    if (sharedRaw) {
+      const mapped = mapSharedOrForeignToParking(sharedRaw);
+      if (Object.keys(mapped).length > 0) {
+        return {
+          preferences: mapped,
+          isFullParkingBackup: false,
+          sourceApp,
+        };
+      }
+    }
+    throw new Error('El archivo no contiene preferencias compatibles con Baquía Estacionar.');
+  }
+
+  // 2. Legacy GPS_Parking format (`app: "baquia-estacionar"` or `{ preferences: ... }`)
+  if (parsed.preferences && typeof parsed.preferences === 'object') {
+    const sanitized = sanitizePreferences(parsed.preferences);
+    if (Object.keys(sanitized).length === 0) {
+      throw new Error('El archivo no contiene preferencias válidas de Baquía Estacionar.');
+    }
+    return {
+      preferences: sanitized,
+      isFullParkingBackup: true,
+      sourceApp: 'parking',
+    };
+  }
+
+  // 3. Legacy GPS_Radar (`schema: "baquia-radar-config-v1"`) or Legacy GPS_Alarm (`settings: { ... }`)
+  if (parsed.settings && typeof parsed.settings === 'object') {
+    const settingsObj = parsed.settings as Record<string, unknown>;
+    const isRadar =
+      parsed.schema === 'baquia-radar-config-v1' ||
+      'speedToleranceKmh' in settingsObj ||
+      'enabledTypes' in settingsObj;
+    const mapped = mapSharedOrForeignToParking(settingsObj);
+    if (Object.keys(mapped).length === 0) {
+      throw new Error('El archivo no contiene preferencias compatibles con Baquía Estacionar.');
+    }
+    return {
+      preferences: mapped,
+      isFullParkingBackup: false,
+      sourceApp: isRadar ? 'radar' : 'alarm',
+    };
+  }
+
+  // 4. Bare preferences object (direct Parking JSON or cross-app map)
+  const sanitizedDirect = sanitizePreferences(parsed);
+  if (Object.keys(sanitizedDirect).length > 0) {
+    return {
+      preferences: sanitizedDirect,
+      isFullParkingBackup: true,
+      sourceApp: 'parking',
+    };
+  }
+  const mappedFallback = mapSharedOrForeignToParking(parsed);
+  if (Object.keys(mappedFallback).length > 0) {
+    return {
+      preferences: mappedFallback,
+      isFullParkingBackup: false,
+      sourceApp: 'unknown',
+    };
+  }
+  throw new Error('El archivo no contiene preferencias válidas de Baquía Estacionar.');
 }
 
 export function parseImportedPreferencesJson(text: string): StoredPreferences {
-  const parsed = JSON.parse(text) as Record<string, unknown>;
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Archivo de configuración inválido.');
-  }
-  const source =
-    parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : parsed;
-  const sanitized = sanitizePreferences(source);
-  if (Object.keys(sanitized).length === 0) {
-    throw new Error('El archivo no contiene preferencias válidas de Baquía Estacionar.');
-  }
-  return sanitized;
+  return parseImportedPreferencesEnvelope(text).preferences;
 }
 
 export function loadSearchHistory(): SearchHistoryItem[] {

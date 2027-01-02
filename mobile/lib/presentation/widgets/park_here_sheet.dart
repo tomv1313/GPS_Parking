@@ -363,7 +363,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
   }
 
   IconData get _sourceIcon => switch (widget.draft.source) {
-        ParkHereSource.selectedCurb => Icons.route_rounded,
+        ParkHereSource.selectedCurb => Icons.add_road_rounded,
         ParkHereSource.selectedPoint => Icons.push_pin_outlined,
         ParkHereSource.gpsLocation => Icons.my_location_rounded,
         ParkHereSource.mapCenter => Icons.center_focus_strong_rounded,
@@ -622,7 +622,7 @@ class _ParkHereSheetState extends State<ParkHereSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Icon(
-                        Icons.swap_horiz_rounded,
+                        Icons.warning_amber_rounded,
                         size: 16,
                         color: Color(0xFFD97706),
                       ),

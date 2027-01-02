@@ -38,6 +38,7 @@ class ParkingSettingsScreen extends StatefulWidget {
     this.onSetResidentMibaHere,
     this.onBackupPreferencesToCloud,
     this.onRestorePreferencesFromCloud,
+    this.onImportEnvelope,
     this.searchHistoryCount = 0,
     this.onClearSearchHistory,
     this.cacheSizeLabel,
@@ -55,6 +56,7 @@ class ParkingSettingsScreen extends StatefulWidget {
   final ParkingAlarmService alarmService;
   final ValueChanged<StoredPreferences> onApplyPatch;
   final ValueChanged<StoredPreferences> onImportAll;
+  final ValueChanged<ParsedPreferencesImport>? onImportEnvelope;
   final Future<void> Function() onResetDefaults;
   final Future<ClockStatus> Function() onSyncClock;
   final ParkingAuthSession? authSession;
@@ -67,7 +69,7 @@ class ParkingSettingsScreen extends StatefulWidget {
   final Future<({double lat, double lng, String label})?> Function()?
       onSetResidentMibaHere;
   final Future<void> Function(String json)? onBackupPreferencesToCloud;
-  final Future<StoredPreferences?> Function()? onRestorePreferencesFromCloud;
+  final Future<ParsedPreferencesImport?> Function()? onRestorePreferencesFromCloud;
   final int searchHistoryCount;
   final Future<void> Function()? onClearSearchHistory;
   final String? cacheSizeLabel;
@@ -382,6 +384,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         saveSearchHistory: _saveSearchHistory,
         visibleLayerChips: _visibleLayerChips,
         layerChipOrder: _layerChipOrder,
+        layerChipsVersion: currentChipsVersion,
         uiScale: _uiScale,
         highContrast: _highContrast,
         colorblindFriendly: _colorblindFriendly,
@@ -849,9 +852,33 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     );
   }
 
+  bool _deriveDarkMode(StoredPreferences prefs) {
+    if (prefs.themeMode != null) {
+      return prefs.themeMode == ThemeModePref.dark ||
+          (prefs.themeMode == ThemeModePref.system &&
+              WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+                  Brightness.dark);
+    }
+    return prefs.darkMode ?? _darkMode;
+  }
+
+  void _applyImportedEnvelope(ParsedPreferencesImport envelope) {
+    if (widget.onImportEnvelope != null) {
+      widget.onImportEnvelope!(envelope);
+    } else {
+      widget.onImportAll(envelope.preferences);
+    }
+    final nextPrefs = envelope.isFullParkingBackup
+        ? envelope.preferences
+        : _currentSnapshot().merge(envelope.preferences);
+    setState(() {
+      _syncFromProps(_deriveDarkMode(nextPrefs), nextPrefs);
+    });
+  }
+
   Future<void> _handleImportJson(ParkingStrings tr) async {
     final controller = TextEditingController();
-    final imported = await showDialog<StoredPreferences>(
+    final imported = await showDialog<ParsedPreferencesImport>(
       context: context,
       builder: (dialogCtx) {
         String? errorText;
@@ -873,7 +900,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                     maxLines: 6,
                     decoration: InputDecoration(
                       border: const OutlineInputBorder(),
-                      hintText: '{"app": "baquia-estacionar", ...}',
+                      hintText: '{"schema": "baquia-ecosystem-backup", ...}',
                       errorText: errorText,
                     ),
                   ),
@@ -888,7 +915,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                   onPressed: () {
                     try {
                       final parsed =
-                          parseImportedPreferencesJson(controller.text);
+                          parseImportedPreferencesEnvelope(controller.text);
                       Navigator.of(dialogCtx).pop(parsed);
                     } catch (err) {
                       setDialogState(
@@ -909,13 +936,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     );
     controller.dispose();
     if (imported == null || !mounted) return;
-    widget.onImportAll(imported);
-    setState(() {
-      _syncFromProps(
-        imported.darkMode ?? _darkMode,
-        _currentSnapshot().merge(imported),
-      );
-    });
+    _applyImportedEnvelope(imported);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(tr.s('jsonImportedToast')),
@@ -960,7 +981,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
     if (_cloudBusy || widget.onBackupPreferencesToCloud == null) return;
     setState(() => _cloudBusy = true);
     try {
-      final json = exportPreferencesJson(_currentSnapshot());
+      final json = exportPreferencesJson(_currentSnapshot(), compact: true);
       await widget.onBackupPreferencesToCloud!(json);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -997,13 +1018,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         );
         return;
       }
-      widget.onImportAll(restored);
-      setState(() {
-        _syncFromProps(
-          restored.darkMode ?? _darkMode,
-          _currentSnapshot().merge(restored),
-        );
-      });
+      _applyImportedEnvelope(restored);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(tr.s('cloudRestoreSuccess')),
@@ -1291,7 +1306,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
         BaquiaSettingsCategoryItem(
           id: 'cloud',
           tileKey: const ValueKey('settings-hub-cloud'),
-          icon: Icons.verified_user_outlined,
+          icon: Icons.cloud_outlined,
           title: tr.s('catCloudOffline'),
           subtitle: _cloudOfflineSummary(tr),
           onTap: () =>
@@ -1590,7 +1605,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               },
             ),
           BaquiaSettingsOutlinedDropdownTile<BackExitBehavior>(
-            icon: Icons.arrow_back_rounded,
+            icon: Icons.exit_to_app_rounded,
             title: tr.s('backExitTitle'),
             subtitle: tr.s('backExitSub'),
             dropdownKey: const ValueKey('settings-back-exit-dropdown'),
@@ -1858,7 +1873,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             },
           ),
           BaquiaSettingsDropdownTile<DuringCallBehavior>(
-            icon: Icons.call_outlined,
+            icon: Icons.phone_in_talk_outlined,
             title: tr.s('duringCallTitle'),
             dropdownKey: const ValueKey('settings-during-call-dropdown'),
             value: _duringCallBehavior,
@@ -1892,7 +1907,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_ttsAlerts)
             BaquiaSettingsSliderTile(
-              icon: Icons.speed_rounded,
+              icon: Icons.slow_motion_video_outlined,
               title: tr.s('ttsSpeechRateTitle'),
               valueLabel: tr.s('ttsSpeechRateValue', {
                 'rate': _ttsSpeechRate.toStringAsFixed(2),
@@ -2068,7 +2083,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
             ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-escalated-reminders-tile'),
-            icon: Icons.notifications_active_outlined,
+            icon: Icons.repeat_rounded,
             title: tr.s('escalatedRemindersTitle'),
             subtitle: tr.s('escalatedRemindersSub'),
             value: _escalatedReminders,
@@ -2267,7 +2282,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           BaquiaSettingsSwitchTile(
             key: const ValueKey('settings-apply-vehicle-tile'),
-            icon: Icons.tune_rounded,
+            icon: Icons.filter_alt_outlined,
             title: tr.s('applyVehicleProfileTitle'),
             subtitle: tr.s('applyVehicleProfileSub'),
             value: _applyVehicleProfileToMap,
@@ -2508,7 +2523,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               ),
             ),
           BaquiaSettingsSwitchTile(
-            icon: Icons.radar_rounded,
+            icon: Icons.track_changes_rounded,
             title: tr.s('nearbyFilterTitle'),
             subtitle: tr.s('nearbyFilterSub', {
               'radius': _fmtRadius(_nearbyRadiusMeters),
@@ -2521,7 +2536,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
           ),
           if (_nearbyEnabled)
             BaquiaSettingsSliderTile(
-              icon: Icons.social_distance_rounded,
+              icon: Icons.adjust_rounded,
               title: tr.s('nearbyRadiusLabel', {
                 'radius': _fmtRadius(_nearbyRadiusMeters),
               }),
@@ -2574,7 +2589,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
               },
             ),
           BaquiaSettingsSegmentedTile<CoordinateFormat>(
-            icon: Icons.pin_drop_outlined,
+            icon: Icons.grid_3x3_rounded,
             title: tr.s('coordFormatTitle'),
             selected: _coordinateFormat,
             segments: [
@@ -2870,12 +2885,12 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
       BaquiaSettingsCard(
         children: [
           BaquiaSettingsActionTile(
-            icon: Icons.copy_all_rounded,
+            icon: Icons.file_download_outlined,
             title: tr.s('exportJsonBtn'),
             onTap: () => _handleExportJson(tr),
           ),
           BaquiaSettingsActionTile(
-            icon: Icons.download_rounded,
+            icon: Icons.file_open_outlined,
             title: tr.s('importJsonBtn'),
             onTap: () => _handleImportJson(tr),
           ),
@@ -2924,7 +2939,7 @@ class _ParkingSettingsScreenState extends State<ParkingSettingsScreen> {
                       Icon(
                         contact.isWhatsApp
                             ? Icons.chat_rounded
-                            : Icons.phone_in_talk_rounded,
+                            : Icons.call_rounded,
                         size: 20,
                         color: contact.isWhatsApp
                             ? const Color(0xFF16A34A)

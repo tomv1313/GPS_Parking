@@ -611,18 +611,16 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _autoOfferCalendarIcs = stored.autoOfferCalendarIcs ?? false;
         _alertProfile = stored.alertProfile ?? AlertProfile.medium;
         _alertProfiles = resolveAlertProfiles(stored.alertProfiles);
-        _alarmTone = stored.alarmTone ?? AlarmTone.defaultTone;
+        final activeProfCfg = _alertProfiles[_alertProfile]!;
+        _alarmTone = stored.alarmTone ?? activeProfCfg.alarmTone;
         _alarmToneUri = stored.alarmToneUri;
         _alarmToneLabel = stored.alarmToneLabel;
-        _alarmVolume = stored.alarmVolume ??
-            resolveAlertProfiles(stored.alertProfiles)[_alertProfile]!
-                .alarmVolume;
-        _fadeInSeconds = stored.fadeInSeconds ??
-            resolveAlertProfiles(stored.alertProfiles)[_alertProfile]!
-                .fadeInSeconds;
-        _vibrationPattern = stored.vibrationPattern ?? VibrationPattern.rapidPulses;
-        _vibrationOnly = stored.vibrationOnly ?? false;
-        _ttsAlerts = stored.ttsAlerts ?? false;
+        _alarmVolume = stored.alarmVolume ?? activeProfCfg.alarmVolume;
+        _fadeInSeconds = stored.fadeInSeconds ?? activeProfCfg.fadeInSeconds;
+        _vibrationPattern =
+            stored.vibrationPattern ?? activeProfCfg.vibrationPattern;
+        _vibrationOnly = stored.vibrationOnly ?? activeProfCfg.vibrationOnly;
+        _ttsAlerts = stored.ttsAlerts ?? activeProfCfg.ttsAlerts;
         _confirmFinishSession = stored.confirmFinishSession ?? true;
         _vehicleProfile = stored.vehicleProfile ?? VehicleProfile.car;
         _applyVehicleProfileToMap = stored.applyVehicleProfileToMap ?? true;
@@ -650,8 +648,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _colorblindFriendly = stored.colorblindFriendly ?? false;
         _highlightSelected = stored.highlightSelectedElement ?? true;
         _reducedMotion = stored.reducedMotion ?? false;
-        _hapticAlerts = stored.hapticAlerts ?? true;
-        _soundAlerts = stored.soundAlerts ?? true;
+        _hapticAlerts = stored.hapticAlerts ?? activeProfCfg.hapticAlerts;
+        _soundAlerts = stored.soundAlerts ?? activeProfCfg.soundAlerts;
         _offlineMode = stored.offlineMode ?? false;
         if (_applyVehicleProfileToMap &&
             (_vehicleProfile == VehicleProfile.moto ||
@@ -1070,7 +1068,8 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         _btCarDisconnectReminder = patch.btCarDisconnectReminder!;
       }
       if (patch.btCarDeviceName != null) {
-        _btCarDeviceName = patch.btCarDeviceName;
+        final trimmedBt = patch.btCarDeviceName!.trim();
+        _btCarDeviceName = trimmedBt.isEmpty ? null : trimmedBt;
       }
       if (patch.promptParkingNotePhoto != null) {
         _promptParkingNotePhoto = patch.promptParkingNotePhoto!;
@@ -1189,6 +1188,9 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
             patch.alarmToneUri != null && patch.alarmToneUri!.trim().isEmpty,
         clearTtsVoiceName:
             patch.ttsVoiceName != null && patch.ttsVoiceName!.trim().isEmpty,
+        clearBtCarDeviceName:
+            patch.btCarDeviceName != null &&
+            patch.btCarDeviceName!.trim().isEmpty,
       ),
     );
 
@@ -1214,6 +1216,126 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
         patch.hapticAlerts != null;
     final active = _activeSession;
     if (alertPrefsChanged && active != null && active.reminderEnabled) {
+      unawaited(
+        _scheduleSessionAlarm(
+          active,
+          showOngoing: _activeSessionShowOngoing,
+        ),
+      );
+    }
+  }
+
+  void _handleImportPreferencesEnvelope(ParsedPreferencesImport envelope) {
+    if (!envelope.isFullParkingBackup) {
+      _handleApplyPreferencesPatch(envelope.preferences);
+      return;
+    }
+    final stored = envelope.preferences;
+    final existingMapView = _prefsRepo?.load().mapView;
+    final toPersist = stored.mapView != null || existingMapView == null
+        ? stored
+        : StoredPreferences(mapView: existingMapView).merge(stored);
+
+    final resolvedThemeMode = stored.themeMode ??
+        (stored.darkMode == true ? ThemeModePref.dark : ThemeModePref.light);
+    final resolvedDark = resolvedThemeMode == ThemeModePref.dark ||
+        (resolvedThemeMode == ThemeModePref.system &&
+            WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+                Brightness.dark);
+    ref.read(themeModePrefProvider.notifier).setThemeMode(resolvedThemeMode);
+    ref.read(darkModeProvider.notifier).setDarkMode(resolvedDark);
+    ref.read(amoledBlackProvider.notifier).setAmoledBlack(stored.amoledBlack ?? false);
+    ref.read(uiScaleProvider.notifier).setUiScale(stored.uiScale ?? UiScale.normal);
+    ref.read(highContrastProvider.notifier).setHighContrast(stored.highContrast ?? false);
+    ref
+        .read(appLanguagePrefProvider.notifier)
+        .setLanguage(stored.language ?? AppLanguagePreference.system);
+
+    final resolvedProfiles = resolveAlertProfiles(stored.alertProfiles);
+    final profileId = stored.alertProfile ?? AlertProfile.medium;
+    final activeProfCfg = resolvedProfiles[profileId]!;
+
+    setState(() {
+      _themeMode = resolvedThemeMode;
+      _amoledBlack = stored.amoledBlack ?? false;
+      _languagePref = stored.language ?? AppLanguagePreference.system;
+      _unitSystem = stored.unitSystem ?? UnitSystem.metric;
+      _keepScreenOnMode = stored.keepScreenOnMode ?? KeepScreenOnMode.never;
+      _autoDimSeconds = stored.autoDimSeconds ?? 0;
+      _preferredNavApp = stored.preferredNavApp ?? PreferredNavApp.ask;
+      _ttsSpeechRate = stored.ttsSpeechRate ?? 1.0;
+      _ttsVoiceName = stored.ttsVoiceName;
+      _ttsAudioDucking = stored.ttsAudioDucking ?? true;
+      _ttsAudioChannel = stored.ttsAudioChannel ?? TtsAudioChannel.navigation;
+      _wifiOnlyHeavyDownloads = stored.wifiOnlyHeavyDownloads ?? false;
+      _cacheMaxMb = stored.cacheMaxMb ?? 150;
+      _backExitBehavior = stored.backExitBehavior ?? BackExitBehavior.doubleTap;
+      _uiScale = stored.uiScale ?? UiScale.normal;
+      _highContrast = stored.highContrast ?? false;
+      _stayHours = stored.stayHours ?? 3;
+      _remEnabled = stored.remEnabled ?? true;
+      _remLeadMin = stored.remLeadMin ?? 30;
+      _escalatedReminders = stored.escalatedReminders ?? false;
+      _secondaryLeadMin = stored.secondaryLeadMin ?? 10;
+      _nightBeforeAlertEnabled = stored.nightBeforeAlertEnabled ?? false;
+      _nightBeforeAlertHour = stored.nightBeforeAlertHour ?? 21;
+      _nightQuietModeEnabled = stored.nightQuietModeEnabled ?? false;
+      _nightQuietStartHour = stored.nightQuietStartHour ?? 23;
+      _nightQuietEndHour = stored.nightQuietEndHour ?? 7;
+      _snoozeMinutes = stored.snoozeMinutes ?? 10;
+      _pauseMusicOnAlarm = stored.pauseMusicOnAlarm ?? true;
+      _duringCallBehavior =
+          stored.duringCallBehavior ?? DuringCallBehavior.vibrateOnly;
+      _btCarDisconnectReminder = stored.btCarDisconnectReminder ?? false;
+      _btCarDeviceName = stored.btCarDeviceName;
+      _promptParkingNotePhoto = stored.promptParkingNotePhoto ?? false;
+      _autoOfferCalendarIcs = stored.autoOfferCalendarIcs ?? false;
+      _alertProfile = profileId;
+      _alertProfiles = resolvedProfiles;
+      _alarmTone = stored.alarmTone ?? activeProfCfg.alarmTone;
+      _alarmToneUri = stored.alarmToneUri;
+      _alarmToneLabel = stored.alarmToneLabel;
+      _alarmVolume = stored.alarmVolume ?? activeProfCfg.alarmVolume;
+      _fadeInSeconds = stored.fadeInSeconds ?? activeProfCfg.fadeInSeconds;
+      _vibrationPattern =
+          stored.vibrationPattern ?? activeProfCfg.vibrationPattern;
+      _vibrationOnly = stored.vibrationOnly ?? activeProfCfg.vibrationOnly;
+      _ttsAlerts = stored.ttsAlerts ?? activeProfCfg.ttsAlerts;
+      _confirmFinishSession = stored.confirmFinishSession ?? true;
+      _vehicleProfile = stored.vehicleProfile ?? VehicleProfile.car;
+      _applyVehicleProfileToMap = stored.applyVehicleProfileToMap ?? true;
+      _preferFreeOverMetered = stored.preferFreeOverMetered ?? false;
+      _avoidNightCrimeZones = stored.avoidNightCrimeZones ?? false;
+      _weatherRainAlertEnabled = stored.weatherRainAlertEnabled ?? true;
+      _weatherRainMinMm = stored.weatherRainMinMm ?? 3;
+      _weatherWindAlertEnabled = stored.weatherWindAlertEnabled ?? true;
+      _weatherWindMinKmh = stored.weatherWindMinKmh ?? 45;
+      _blinkayBudgetAlertEnabled = stored.blinkayBudgetAlertEnabled ?? false;
+      _blinkayMaxBudgetArs = stored.blinkayMaxBudgetArs ?? 3000;
+      _residentMibaEnabled = stored.residentMibaEnabled ?? false;
+      _residentMibaLat = stored.residentMibaLat;
+      _residentMibaLng = stored.residentMibaLng;
+      _residentMibaLabel = stored.residentMibaLabel;
+      _nearbyEnabled = stored.nearbyEnabled ?? false;
+      _nearbyRadiusMeters = stored.nearbyRadiusMeters ?? 500;
+      _nearbyAnchor = stored.nearbyAnchor ?? NearbyAnchorMode.auto;
+      _coordinateFormat = stored.coordinateFormat ?? CoordinateFormat.decimal;
+      _mapOrientation = stored.mapOrientation ?? MapOrientation.northUp;
+      _saveSearchHistory = stored.saveSearchHistory ?? true;
+      _visibleLayerChips = stored.visibleLayerChips ?? LayerChipKey.values;
+      _layerChipOrder = stored.layerChipOrder ?? LayerChipKey.values;
+      _colorblindFriendly = stored.colorblindFriendly ?? false;
+      _highlightSelected = stored.highlightSelectedElement ?? true;
+      _reducedMotion = stored.reducedMotion ?? false;
+      _hapticAlerts = stored.hapticAlerts ?? activeProfCfg.hapticAlerts;
+      _soundAlerts = stored.soundAlerts ?? activeProfCfg.soundAlerts;
+      _offlineMode = stored.offlineMode ?? false;
+    });
+    _syncKeepScreenOn();
+    _armAutoDimTimer();
+    unawaited(_prefsRepo?.replaceAll(toPersist));
+    final active = _activeSession;
+    if (active != null && active.reminderEnabled) {
       unawaited(
         _scheduleSessionAlarm(
           active,
@@ -2613,7 +2735,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           onRestorePreferencesFromCloud: () async {
             final backup = await cloud.loadPreferencesBackupFromCloud();
             if (backup == null) return null;
-            return parseImportedPreferencesJson(backup.preferencesJson);
+            return parseImportedPreferencesEnvelope(backup.preferencesJson);
           },
           searchHistoryCount: _searchHistory.length,
           onClearSearchHistory: _handleClearSearchHistory,
@@ -2623,6 +2745,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
           lang: lang,
           onApplyPatch: _handleApplyPreferencesPatch,
           onImportAll: _handleApplyPreferencesPatch,
+          onImportEnvelope: _handleImportPreferencesEnvelope,
           onResetDefaults: _handleResetPreferences,
           onSyncClock: () async {
             final st = await clock.syncOfficialClock();
@@ -2967,7 +3090,7 @@ class _ParkingHomeScreenState extends ConsumerState<ParkingHomeScreen>
                             ),
                             const SizedBox(width: 4),
                             _RoundMapButton(
-                              icon: Icons.tune_rounded,
+                              icon: Icons.settings_rounded,
                               tooltip: tr.s('settingsTooltip'),
                               isDark: darkMode,
                               highlighted: _nearbyEnabled ||

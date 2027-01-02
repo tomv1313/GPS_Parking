@@ -191,7 +191,7 @@ class StreetInspectBar extends StatelessWidget {
                       StreetInspectLinkId.mapillary =>
                         Icons.photo_camera_outlined,
                       StreetInspectLinkId.kartaview =>
-                        Icons.camera_alt_outlined,
+                        Icons.panorama_horizontal_outlined,
                       StreetInspectLinkId.satellite =>
                         Icons.satellite_alt_rounded,
                       StreetInspectLinkId.mapaba => Icons.map_outlined,

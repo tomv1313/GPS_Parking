@@ -260,7 +260,7 @@ class _TimeControlSheetState extends State<TimeControlSheet> {
               segments: [
                 ButtonSegment<bool>(
                   value: false,
-                  icon: const Icon(Icons.bolt_rounded, size: 16),
+                  icon: const Icon(Icons.sensors_rounded, size: 16),
                   label: Text(tr.s('live')),
                 ),
                 ButtonSegment<bool>(

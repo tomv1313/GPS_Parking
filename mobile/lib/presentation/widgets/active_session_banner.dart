@@ -280,7 +280,7 @@ class _ActiveSessionBannerState extends State<ActiveSessionBanner> {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    icon: const Icon(Icons.my_location_rounded, size: 15),
+                    icon: const Icon(Icons.place_rounded, size: 15),
                     label: Text(tr.s('goToCarBtn')),
                   ),
                   const SizedBox(width: 6),

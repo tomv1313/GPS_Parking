@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ExternalLink, X } from 'lucide-react';
+import { ExternalLink, Scale, X } from 'lucide-react';
 import { t, type AppLang } from '../core/i18n';
 
 interface LegalScrollwrapModalProps {
@@ -62,7 +62,7 @@ export function LegalScrollwrapModal({
       <div className="modal-card" style={{ maxWidth: 490 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 }}>
           <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <AlertTriangle size={16} color="#d97706" />
+            <Scale size={16} color="#d97706" />
             {t(lang, 'legalNoticeTitle')}
           </strong>
           {!mandatory && (
